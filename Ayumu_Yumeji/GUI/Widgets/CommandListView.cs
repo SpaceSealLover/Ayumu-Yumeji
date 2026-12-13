@@ -1,0 +1,489 @@
+using System.Numerics;
+using Hexa.NET.ImGui;
+using static Ayumu_Yumeji.GUI.UI;
+
+using Ayumu_Yumeji.Lcf;
+
+namespace Ayumu_Yumeji.GUI;
+
+internal sealed partial class CommandListView
+{
+    private EventCommand[] _commands = [];
+    private string[] _lines = [], _numbers = [];
+    private CommandKind[] _kinds = [];
+    private CommandText? _text;
+    private int _menuLine = -1;
+    private int _mark = -1;
+    private bool _scrollToMark;
+    private int _picked = -1;
+    private readonly HashSet<int> _chosen = [];
+    private int _anchor = -1;
+    private bool[] _lit = [];
+    private bool _litStale = true;
+    private bool _openMenu;
+    private bool _takeKeys;
+    private int _cursorLine = -1;
+    private int _focusedFrame = -2;
+
+    public Action<EventCommand[]>? Changed;
+
+    public bool Tools { get; init; } = true;
+
+    private bool _locked;
+
+    private static EventCommand[]? _clip;
+
+    private int _editHead = -1, _editCode;
+    private string _editText = "";
+    private readonly List<int> _editArgs = [];
+    private bool _openEdit;
+    private int _editNext = -1;
+    private List<MoveStep> _editRoute = [];
+    private bool _editRouteStale;
+    private readonly RouteEditor _route = new();
+    private readonly string[] _editChoices = ["", "", "", ""];
+    private bool _editChoicesStale;
+
+    private static CommandContext Rules(Workspace work, Game game, int mapId)
+    {
+        (int, int)? Size(int id) =>
+            work.MapInMemory?.Invoke(id) is { } open ? (open.Width, open.Height)
+            : work.Index?.MapSizes.TryGetValue(id, out var size) == true ? (size.Width, size.Height)
+            : game.HasMap(id) ? (int.MaxValue, int.MaxValue) : null;
+        var events = mapId > 0 && work.MapInMemory?.Invoke(mapId) is { } map ? new HashSet<int>(map.Events.Keys) : null;
+        return new CommandContext(game.Database, Size, mapId, events, (folder, name) => game.MediaPath(folder, name) != null);
+    }
+
+    private int _translationVersion = -1;
+
+    public void Set(EventCommand[] commands, CommandText text, Workspace work, int mapId)
+    {
+        if (ReferenceEquals(commands, _commands) && ReferenceEquals(text, _text) && _translationVersion == work.TranslationVersion) return;
+        bool same = ReferenceEquals(commands, _commands);
+        (_commands, _text, _translationVersion) = (commands, text, work.TranslationVersion);
+        _lines = text.Describe(commands, mapId, Battle);
+        _kinds = new CommandKind[commands.Length];
+        if (_numbers.Length != commands.Length) _numbers = [.. Enumerable.Range(1, commands.Length).Select(n => n.ToString())];
+        for (int i = 0; i < commands.Length; i++) _kinds[i] = CommandText.Kind(commands[i].Code);
+        if (!same)
+        {
+            _mark = -1;
+            if (_picked >= commands.Length) _picked = -1;
+            _chosen.Clear();
+            _anchor = _picked;
+            if (CommandEdit.Movable(commands, _picked)) _chosen.Add(CommandEdit.Head(commands, _picked));
+            _litStale = true;
+        }
+    }
+
+    private void Choose(int line)
+    {
+        _picked = _anchor = line;
+        _chosen.Clear();
+        if (CommandEdit.Movable(_commands, line)) _chosen.Add(CommandEdit.Head(_commands, line));
+        _litStale = true;
+    }
+
+    private void Toggle(int line)
+    {
+        _picked = _anchor = line;
+        if (CommandEdit.Movable(_commands, line))
+        {
+            int head = CommandEdit.Head(_commands, line);
+            if (!_chosen.Remove(head)) _chosen.Add(head);
+        }
+        _litStale = true;
+    }
+
+    private void Extend(int line)
+    {
+        if (_anchor < 0 || _anchor >= _commands.Length) _anchor = line;
+        _picked = line;
+        _chosen.Clear();
+        for (int k = Math.Min(_anchor, line); k <= Math.Max(_anchor, line); k++)
+            if (!CommandEdit.Continues(_commands[k].Code) && CommandEdit.Movable(_commands, k)) _chosen.Add(k);
+        if (_chosen.Count == 0 && CommandEdit.Movable(_commands, line)) _chosen.Add(CommandEdit.Head(_commands, line));
+        _litStale = true;
+    }
+
+    private void ChooseAll()
+    {
+        _chosen.Clear();
+        for (int k = 0; k < _commands.Length; k++)
+            if (!CommandEdit.Continues(_commands[k].Code) && CommandEdit.Movable(_commands, k)) _chosen.Add(k);
+        _anchor = 0;
+        _litStale = true;
+    }
+
+    private void Light()
+    {
+        if (!_litStale && _lit.Length == _commands.Length) return;
+        _litStale = false;
+        if (_lit.Length != _commands.Length) _lit = new bool[_commands.Length];
+        else Array.Clear(_lit);
+        foreach (int head in _chosen)
+        {
+            if (head < 0 || head >= _commands.Length) continue;
+            int end = CommandEdit.End(_commands, head);
+            for (int k = head; k < end; k++) _lit[k] = true;
+        }
+    }
+
+    private List<int> Tops()
+    {
+        var tops = new List<int>();
+        int covered = 0;
+        foreach (int head in _chosen.Order())
+        {
+            if (head < covered || head >= _commands.Length || !CommandEdit.Movable(_commands, head)) continue;
+            tops.Add(head);
+            covered = CommandEdit.End(_commands, head);
+        }
+        return tops;
+    }
+
+    public void Edit(int line) => _editNext = line;
+
+    public void Mark(int line)
+    {
+        _mark = line;
+        _scrollToMark = line >= 0;
+        if (line >= 0) (_picked, _anchor, _takeKeys) = (line, line, true);
+    }
+
+    public static Vector4 Color(CommandKind kind) => kind switch
+    {
+        CommandKind.Comment => Rgb(118, 158, 118),
+        CommandKind.Message => Rgb(232, 222, 170),
+        CommandKind.Flow => Rgb(120, 176, 255),
+        CommandKind.Data => Rgb(255, 178, 102),
+        CommandKind.Travel => Rgb(240, 132, 214),
+        CommandKind.Picture => Rgb(110, 204, 204),
+        CommandKind.Sound => Rgb(184, 156, 242),
+        CommandKind.Screen => Rgb(150, 196, 150),
+        CommandKind.Call => Rgb(255, 232, 110),
+        CommandKind.Character => Rgb(196, 200, 255),
+        CommandKind.System => Rgb(170, 170, 170),
+        _ => Rgb(223, 226, 232),
+    };
+
+    private static bool Follows(EventCommand c) => c.PartyTarget != null || c.Code == Cmd.CallEvent;
+
+    public void Draw(string id, Workspace work, int mapId, float height = 0f)
+    {
+        _mapId = mapId;
+        _locked = work.ReadOnly;
+        bool editable = Changed != null;
+        bool textual = Tools && work.Settings.Experiment("commands_as_text");
+        if (editable)
+        {
+            ImGui.BeginDisabled(_asText || _locked);
+            int line = _picked >= 0 && _picked < _commands.Length ? _picked : _commands.Length - 1;
+            if (Glyphs.Button("Add command...", Glyph.Add)) AskAdd(line);
+            if (textual)
+            {
+                ImGui.SameLine();
+                if (Glyphs.Button("Add from TKcode...", Glyph.Code)) AskGenerate(line);
+                if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    WrappedTooltip("Writes commands as TKcode, with TkoolBridge's repeats, sums and messages, and adds them at the chosen line.");
+            }
+            ImGui.EndDisabled();
+            ImGui.SameLine(0, OptionGap);
+            ImGui.AlignTextToFramePadding();
+        }
+        if (textual)
+        {
+            ImGui.Checkbox("As TKcode", ref _asText);
+            if (HelpHovered())
+                WrappedTooltip("Shows the commands as TKcode, the text TkoolBridge reads and writes, like MovePlace(5, 10, 7). Apply replaces the list with what the text says. F1 on a line shows what its numbers mean.");
+        }
+        else if (editable) ImGui.NewLine();
+        if (textual && _asText && work.Game is { } game)
+        {
+            DrawAsText(id, work, game, mapId, editable && !_locked, height);
+            return;
+        }
+        ImGui.BeginChild(id, new Vector2(0, height), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar);
+        if (_commands.Length == 0) ColoredText(Gray, "No commands.");
+        float indent = ImGui.CalcTextSize("  ").X;
+        float rowHeight = ImGui.GetTextLineHeightWithSpacing();
+        float textWidth = ImGui.CalcTextSize("Text").X, commentWidth = ImGui.CalcTextSize("Comment").X;
+        float numberWidth = ImGui.CalcTextSize("0").X * (Math.Max(3, _commands.Length.ToString().Length) + 0.5f);
+        if (_scrollToMark && _mark >= 0)
+        {
+            ImGui.SetScrollY(MathF.Max(0f, _mark * rowHeight - ImGui.GetWindowHeight() * 0.35f));
+            _scrollToMark = false;
+        }
+        bool take = _takeKeys && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
+        if (take)
+        {
+            _takeKeys = false;
+            if (_picked < 0 || _picked >= _commands.Length) ImGui.SetWindowFocus();
+        }
+        if (_editNext >= 0 && _editNext < _commands.Length)
+        {
+            BeginEdit(work, _editNext);
+            _editAdded = _editNextAdded;
+            (_editNext, _editNextAdded) = (-1, false);
+        }
+
+        Light();
+        var io = ImGui.GetIO();
+        uint frame = ImGui.GetColorU32(ImGuiCol.HeaderActive);
+        var clipper = ImGui.ImGuiListClipper();
+        clipper.Begin(_commands.Length, rowHeight);
+        if (take && _picked >= 0 && _picked < _commands.Length) clipper.IncludeItemByIndex(_picked);
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+            {
+                var c = _commands[i];
+                ImGui.PushID(i);
+                var at = ImGui.GetCursorScreenPos();
+                if (i == _mark)
+                    ImGui.GetWindowDrawList().AddRectFilled(at, at + new Vector2(ImGui.GetContentRegionAvail().X + ImGui.GetScrollX(), rowHeight),
+                                                            ImGui.GetColorU32(ImGuiCol.HeaderActive));
+                bool lit = _lit[i];
+                bool pressed = ImGui.Selectable("##line", lit || (i == _picked && _chosen.Count == 0),
+                                                ImGuiSelectableFlags.AllowOverlap | ImGuiSelectableFlags.AllowDoubleClick);
+                if (i == _picked && !lit && _chosen.Count > 0) ImGui.GetWindowDrawList().AddOutline(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), frame);
+                if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
+                {
+                    if (io.KeyShift) Extend(i);
+                    else if (io.KeyCtrl) Toggle(i);
+                    else Choose(i);
+                    _cursorLine = i;
+                }
+                if (pressed && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
+                {
+                    if (!editable)
+                    {
+                        if (Follows(c)) Follow(c, work, mapId);
+                    }
+                    else if (CommandEdit.Movable(_commands, i)) BeginEdit(work, i);
+                    else AskAdd(i);
+                }
+                else if (pressed && io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.Space, false)) Toggle(i);
+                if (take && i == _picked)
+                {
+                    _cursorLine = i;
+                    ImGuiP.FocusItem();
+                }
+                else if (ImGui.IsItemFocused() && _cursorLine != i)
+                {
+                    _cursorLine = i;
+                    if (take) { }
+                    else if (io.KeyShift) Extend(i);
+                    else if (io.KeyCtrl) _picked = i;
+                    else Choose(i);
+                }
+                if (ImGui.IsItemHovered())
+                {
+                    if (ImGui.IsMouseReleased(ImGuiMouseButton.Right))
+                    {
+                        if (lit) _picked = i;
+                        else Choose(i);
+                        (_menuLine, _openMenu) = (i, true);
+                    }
+                    if (Follows(c) && !editable && HelpHovered()) ImGui.SetTooltip("Double-click or press Enter to follow.");
+                }
+                ImGui.SameLine(0, 0);
+                float start = ImGui.GetCursorPosX();
+                ImGui.SetCursorPosX(start + numberWidth - ImGui.CalcTextSize(_numbers[i]).X);
+                ColoredText(PrefixGray, _numbers[i]);
+                ImGui.SameLine(0, 0);
+                float further = c.Code == Cmd.MessageLine ? textWidth : c.Code == Cmd.CommentLine ? commentWidth : 0f;
+                ImGui.SetCursorPosX(start + numberWidth + ImGui.GetStyle().ItemSpacing.X + c.Indent * indent + further);
+                if (editable && c.Code is Cmd.EmptyLine or Cmd.End) ColoredText(PrefixGray, "@>");
+                else ColoredText(Color(_kinds[i]), _lines[i]);
+                ImGui.PopID();
+            }
+        clipper.End();
+        clipper.Destroy();
+
+        int now = ImGui.GetFrameCount();
+        if (ImGui.IsWindowFocused() && !io.WantTextInput)
+        {
+            Keys(work, mapId, stepped: _focusedFrame != now - 1);
+            _focusedFrame = now;
+        }
+        DrawMenu(work, mapId);
+        DrawEditor(work);
+        DrawAdd(work);
+        DrawGenerator(work);
+        ImGui.EndChild();
+    }
+
+    private int _addAt = -1;
+    private bool _openAdd;
+    private readonly ListFilter _addFilter = new();
+    private IReadOnlyList<(int Code, string Name)> _addable = [];
+
+    private void AskAdd(int line)
+    {
+        if (Changed == null || _locked || _commands.Length == 0) return;
+        (_addAt, _openAdd, _addFilter.Text) = (Math.Clamp(line, 0, _commands.Length - 1), true, "");
+    }
+
+    private void DrawAdd(Workspace work)
+    {
+        bool appearing = _openAdd, is2003 = work.Game?.Database.Is2003 ?? false;
+        if (_openAdd)
+        {
+            _openAdd = false;
+            _addFilter.Refresh();
+            _addable = CommandEdit.Addable(Battle, is2003);
+            ImGui.OpenPopup("Add command");
+        }
+        if (!BeginDialog("Add command")) return;
+        var all = _addable;
+        float width = Em(24f);
+        ImGui.SetNextItemWidth(width);
+        if (appearing) ImGui.SetKeyboardFocusHere();
+        InputHint("##add_filter", "Filter by name", ref _addFilter.Text, 64);
+        bool entered = EnterPressed();
+        _addFilter.Apply(all.Count, i => all[i].Name);
+        var rows = _addFilter.Rows;
+        int picked = entered && rows.Count > 0 ? rows[0] : -1;
+        ImGui.BeginChild("##add_rows", new Vector2(width, ImGui.GetTextLineHeightWithSpacing() * 16f), ImGuiChildFlags.Borders | ImGuiChildFlags.NavFlattened);
+        if (rows.Count == 0) ColoredText(Gray, "No command by that name.");
+        foreach (int i in rows)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, Color(CommandText.Kind(all[i].Code)));
+            if (ImGui.Selectable(Id(all[i].Name, "##add", all[i].Code.ToString()))) picked = i;
+            ImGui.PopStyleColor();
+        }
+        ImGui.EndChild();
+        if (picked >= 0 && _addAt >= 0 && _addAt < _commands.Length && Changed != null && !_locked)
+        {
+            var added = CommandEdit.NewCommand(all[picked].Code, is2003);
+            if (_mapId != 0 && CommandForms.Of(added[0].Code, is2003) is { } form)
+                foreach (var param in form.Params)
+                    if (param.Kind == ParamKind.Place && param.Index < added[0].Args.Length) added[0].Args[param.Index] = _mapId;
+            int at = CommandEdit.InsertPoint(_commands, _addAt);
+            if (HasEditor(added[0].Code, is2003)) (_editNext, _editNextAdded) = (at, true);
+            (_picked, _takeKeys) = (at + added.Length, true);
+            Changed(CommandEdit.Insert(_commands, _addAt, added));
+            ImGui.CloseCurrentPopup();
+        }
+        if (CancelButton()) _takeKeys = true;
+        ImGui.EndPopup();
+    }
+
+    private void Keys(Workspace work, int mapId, bool stepped)
+    {
+        var io = ImGui.GetIO();
+        bool picked = _picked >= 0 && _picked < _commands.Length, enter = !stepped && EnterKey();
+        if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.A, false)) ChooseAll();
+        else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.C, false)) CopyChosen();
+        else if (MenuKey() && picked) (_menuLine, _openMenu) = (_picked, true);
+        else if (Changed == null)
+        {
+            if (enter && picked && Follows(_commands[_picked])) Follow(_commands[_picked], work, mapId);
+        }
+        else if (ImGui.IsKeyPressed(ImGuiKey.Delete, false)) DeleteChosen();
+        else if (io.KeyCtrl && !_locked && ImGui.IsKeyPressed(ImGuiKey.X, false))
+        {
+            CopyChosen();
+            DeleteChosen();
+        }
+        else if (!picked) return;
+        else if (ImGui.IsKeyPressed(ImGuiKey.Insert, false)) AskAdd(_picked);
+        else if (enter)
+        {
+            if (CommandEdit.Movable(_commands, _picked)) BeginEdit(work, _picked);
+            else AskAdd(_picked);
+        }
+        else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.V, false)) Paste(_picked);
+    }
+
+    private void CopyChosen()
+    {
+        var tops = Tops();
+        if (tops.Count == 0) return;
+        var block = new List<EventCommand>();
+        foreach (int head in tops) block.AddRange(CommandEdit.Whole(_commands, head));
+        _clip = [.. block];
+    }
+
+    private void DeleteChosen()
+    {
+        var tops = Tops();
+        if (tops.Count == 0 || Changed == null || _locked) return;
+        var list = _commands;
+        for (int i = tops.Count - 1; i >= 0; i--) list = CommandEdit.Remove(list, tops[i]);
+        (_picked, _takeKeys) = (Math.Min(tops[0], list.Length - 1), true);
+        Changed(list);
+    }
+
+    private void Paste(int line)
+    {
+        if (_clip == null || Changed == null || _locked || line < 0 || line >= _commands.Length) return;
+        (_picked, _takeKeys) = (CommandEdit.InsertPoint(_commands, line) + _clip.Length, true);
+        Changed(CommandEdit.Insert(_commands, line, _clip));
+    }
+
+    private static void Follow(EventCommand c, Workspace work, int mapId)
+    {
+        if (c.PartyTarget is { } to)
+        {
+            work.OpenMap(new MapTarget(to.Map, to.X, to.Y));
+        }
+        else if (c.Code == Cmd.CallEvent && c.Arg(0) == 0)
+        {
+            work.OpenRecord(DbSections.CommonEvents, c.Arg(1));
+        }
+        else if (c.Code == Cmd.CallEvent && c.Arg(0) == 1 && mapId != 0 && c.Arg(1) < 10000)
+        {
+            work.OpenMap(new MapTarget(mapId, -1, -1, c.Arg(1)));
+        }
+    }
+
+    private void DrawMenu(Workspace work, int mapId)
+    {
+        if (_openMenu)
+        {
+            _openMenu = false;
+            ImGui.OpenPopup("##command_menu");
+        }
+        if (!ImGui.BeginPopup("##command_menu")) return;
+        if (_menuLine >= 0 && _menuLine < _commands.Length)
+        {
+            var c = _commands[_menuLine];
+            bool movable = CommandEdit.Movable(_commands, _menuLine), any = Tops().Count > 0;
+            if (Changed != null)
+            {
+                if (ImGui.MenuItem("Edit...", "Enter", false, movable)) BeginEdit(work, _menuLine);
+                if (ImGui.MenuItem("Add command above...", "Ins", false, !_locked)) AskAdd(_menuLine);
+                if (ImGui.MenuItem("Cut", "Ctrl+X", false, any && !_locked))
+                {
+                    CopyChosen();
+                    DeleteChosen();
+                }
+                if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) CopyChosen();
+                if (ImGui.MenuItem("Paste above", "Ctrl+V", false, _clip != null && !_locked)) Paste(_menuLine);
+                if (ImGui.MenuItem("Delete", "Del", false, any && !_locked)) DeleteChosen();
+                ImGui.Separator();
+            }
+            else
+            {
+                if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) CopyChosen();
+                ImGui.Separator();
+            }
+            if (ImGui.MenuItem("Copy line as text")) ImGui.SetClipboardText(_lines[_menuLine]);
+            if (ImGui.MenuItem("Copy all lines as text"))
+                ImGui.SetClipboardText(string.Join("\n", _commands.Select((cmd, i) => new string(' ', cmd.Indent * 2) + _lines[i])));
+            if (Follows(c) && ImGui.MenuItem("Follow")) Follow(c, work, mapId);
+            int sw = c.Code == Cmd.Switch && c.Arg(0) == 0 ? c.Arg(1) : c.Code == Cmd.Branch && c.Arg(0) == 0 ? c.Arg(1) : 0;
+            int variable = c.Code == Cmd.Variable && c.Arg(0) == 0 ? c.Arg(1) : c.Code == Cmd.Branch && c.Arg(0) == 1 ? c.Arg(1) : 0;
+            if (sw > 0 && ImGui.MenuItem($"Show uses of switch {sw:0000}"))
+            {
+                work.OpenRecord(DbSections.Switches, sw);
+            }
+            if (variable > 0 && ImGui.MenuItem($"Show uses of variable {variable:0000}"))
+            {
+                work.OpenRecord(DbSections.Variables, variable);
+            }
+        }
+        ImGui.EndPopup();
+    }
+}

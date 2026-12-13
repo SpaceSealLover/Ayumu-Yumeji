@@ -1,0 +1,729 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using Hexa.NET.ImGui;
+using static Ayumu_Yumeji.GUI.UI;
+
+using Ayumu_Yumeji.Lcf;
+
+namespace Ayumu_Yumeji.GUI;
+
+internal sealed partial class DatabaseTab(Workspace work) : ITab
+{
+    public string Title => "Database";
+
+    private readonly RecordForm _form = new(work);
+    private DbSection _section = DbSections.Actors;
+    private DbSection? _showSection;
+    private readonly Dictionary<string, int> _picked = [];
+    private readonly Dictionary<string, string> _filters = [];
+    private bool _onlySet, _scrollToPicked;
+    private readonly List<int> _rows = [];
+    private (DbSection? Section, string Filter, bool OnlySet, int Records, int Save) _rowsFor = (null, "", false, -1, -1);
+    private string[] _names = [], _shownNames = [];
+    private (DbSection? Section, int Records) _namesFor;
+    private readonly List<Use> _uses = [];
+    private (DbSection? Section, int Id, int Game, bool Indexed) _usesFor;
+    private string _usesFilter = "";
+    private readonly List<int> _usesShown = [];
+    private (DbSection? Section, int Id, int Game, bool Indexed, int Count, string Filter, int Translation) _usesShownFor;
+    private (Database? Of, int Records, int Translation) _shownOf;
+    private int _shownVersion;
+    private float _listWidth;
+    private Game? _game;
+    private (DbSection Section, List<ChunkList> Records)? _copied;
+    private int _copyCount = 1;
+    private bool _openRecordMenu, _openMultiCopy;
+
+    public int Unsaved => work.Game is { Database.Dirty: true } ? 1 : 0;
+
+    public IEnumerable<string> UnsavedFiles => work.Game is { Database.Dirty: true } game ? [Path.GetFileName(game.Database.Path)] : [];
+
+    public void SaveAll() => Save();
+
+    public void Discard()
+    {
+        if (work.Game is { Database.Dirty: true }) work.ReloadDatabase();
+    }
+
+    private void Save(bool force = false)
+    {
+        if (work.Game is not { } game || !game.Database.Dirty) return;
+        var database = game.Database;
+        try
+        {
+            string? backup = database.Save(work.Settings.SaveBackups, force);
+            work.Log.Log($"Saved {Path.GetFileName(game.Database.Path)}" + (backup != null ? $"; the old file is kept as {Path.GetFileName(backup)}." : "."));
+            work.GameChanged();
+            work.Reindex();
+        }
+        catch (FileChangedException ex) when (!force)
+        {
+            work.AskOverwrite(ex, () =>
+            {
+                if (ReferenceEquals(work.Game?.Database, database)) Save(force: true);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            work.Log.LogError($"Could not save {Path.GetFileName(game.Database.Path)}: {ex.Message}");
+        }
+    }
+
+    private static bool HasValues(DbSection section) =>
+        section == DbSections.Switches || section == DbSections.Variables || section == DbSections.Items;
+
+    public void Draw()
+    {
+        var game = work.Game;
+        if (game == null)
+        {
+            ColoredText(Gray, "Open a game on the Game tab first.");
+            return;
+        }
+        var db = game.Database;
+        if (work.ReadOnly && db.Dirty)
+        {
+            work.ReloadDatabase();
+            return;
+        }
+        if (!ReferenceEquals(_game, game))
+        {
+            _game = game;
+            _picked.Clear();
+            _rowsFor = (null, "", false, -1, -1);
+            _namesFor = (null, -1);
+            _copied = null;
+        }
+        _form.Bind(game);
+        if (work.Asks.Take(out RecordAsk record)) Ask(record.Section, record.Id);
+        if (work.Asks.Take(out SectionAsk asked))
+            foreach (var section in DbSections.All)
+                if (section.Key == asked.Key) (_showSection, _section) = (section, section);
+        var io = ImGui.GetIO();
+        if (!io.WantTextInput && db.Refresh()) work.GameChanged();
+        if (io.KeyCtrl && !io.WantTextInput && ImGui.IsKeyPressed(ImGuiKey.S, false) && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup)) Save();
+
+        DrawSections(db);
+        if (!_section.IsTable)
+        {
+            ImGui.BeginChild("##db_struct", Vector2.Zero, ImGuiChildFlags.None, ImGuiWindowFlags.HorizontalScrollbar);
+            var single = db.Single(_section);
+            _page = _section.Key;
+            _form.Touched = false;
+            if (_section == DbSections.System) DrawSystem(game, single);
+            else if (_section == DbSections.Terms) DrawTerms(single);
+            else if (_section == DbSections.Battle) DrawBattle(game, db, single);
+            if (_form.Touched) db.Touch(_section);
+            _graphics.Draw(game, work);
+            ImGui.EndChild();
+            return;
+        }
+
+        float avail = ImGui.GetContentRegionAvail().X;
+        if (_listWidth <= 0f) _listWidth = Math.Clamp(avail * 0.17f, Em(14f), Em(19f));
+        float buttons = MathF.Max(Glyphs.Width("Copy", Glyph.Copy), MathF.Max(Glyphs.Width("Paste", Glyph.Paste), Glyphs.Width("Clear", Glyph.Clear)));
+        var style = ImGui.GetStyle();
+        float least = MathF.Max(Em(13f), buttons * 3f + style.ItemInnerSpacing.X * 2f);
+        float page = Em(WidestPage) + style.ScrollbarSize + Split + style.ItemSpacing.X * 2f;
+        _listWidth = Math.Clamp(_listWidth, least, MathF.Max(least, avail - page));
+        ImGui.BeginChild("##db_list", new Vector2(_listWidth, 0));
+        DrawList(db);
+        ImGui.EndChild();
+        ImGui.SameLine();
+        _listWidth += Splitter("##db_split", new Vector2(Split, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
+        ImGui.SameLine();
+        ImGui.BeginChild("##db_detail", new Vector2(0, 0));
+        DrawDetail(game, db);
+        ImGui.EndChild();
+    }
+
+    private void Ask(DbSection section, int id)
+    {
+        (_showSection, _section) = (section, section);
+        _filters[section.Key] = "";
+        _picked[section.Key] = id;
+        (_onlySet, _scrollToPicked, _focusPicked) = (false, true, section.IsTable);
+    }
+
+    private bool _focusPicked;
+
+    private void DrawSections(Database db)
+    {
+        const string readOnly = "The game is open read-only.";
+        var style = ImGui.GetStyle();
+        float inner = style.ItemInnerSpacing.X, buttons = Glyphs.Width("Save database", Glyph.Save) + inner + Glyphs.Width("Revert", Glyph.Revert);
+        float bar = ImGui.GetContentRegionAvail().X - buttons - style.ItemSpacing.X, names = 0f;
+        int tabs = 0;
+        foreach (var section in DbSections.All)
+        {
+            if (section.Only2003 && !db.Is2003) continue;
+            names += TextWidth(section.Label);
+            tabs++;
+        }
+        float note = TextWidth(readOnly) + style.ItemSpacing.X;
+        bool beside = work.ReadOnly && bar - note >= names + inner * (tabs - 1) + tabs * 2f * (style.FramePadding.X + 1f);
+        if (beside) bar -= note;
+        ImGui.BeginChild("##db_sections", new Vector2(MathF.Max(1f, bar), ImGui.GetFrameHeight()), ImGuiChildFlags.None,
+                         ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        float room = (bar - names - inner * (tabs - 1)) / (tabs * 2f) - 1f;
+        ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(Math.Clamp(MathF.Floor(room), 2f, style.FramePadding.X), style.FramePadding.Y));
+        if (ImGui.BeginTabBar("##database_parts", ImGuiTabBarFlags.FittingPolicyScroll))
+        {
+            foreach (var section in DbSections.All)
+            {
+                if (section.Only2003 && !db.Is2003) continue;
+                var flags = _showSection == section ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+                if (!ImGui.BeginTabItem(section.Label, ref Unsafe.NullRef<bool>(), flags)) continue;
+                if (_showSection == null || _showSection == section) _section = section;
+                ImGui.EndTabItem();
+            }
+            ImGui.EndTabBar();
+        }
+        ImGui.PopStyleVar();
+        _showSection = null;
+        ImGui.EndChild();
+        ImGui.SameLine();
+        if (beside)
+        {
+            ImGui.AlignTextToFramePadding();
+            ColoredText(Gray, readOnly);
+            ImGui.SameLine();
+        }
+        ImGui.BeginDisabled(!db.Dirty || work.ReadOnly);
+        if (Glyphs.Button("Save database", Glyph.Save, filled: db.Dirty)) Save();
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            WrappedTooltip(work.ReadOnly ? readOnly : $"Saves {Path.GetFileName(db.Path)} and keeps a backup of the old file. Ctrl+S");
+        ImGui.SameLine(0, inner);
+        if (Glyphs.Button("Revert", Glyph.Revert)) ImGui.OpenPopup("Revert database");
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Discards every change since the database was last saved.");
+        ImGui.EndDisabled();
+        if (work.ReadOnly && !beside)
+        {
+            ImGui.PushTextWrapPos(0f);
+            ColoredText(Gray, readOnly);
+            ImGui.PopTextWrapPos();
+        }
+
+        if (BeginDialog("Revert database"))
+        {
+            ImGui.TextUnformatted("Discard every change to the database since it was last saved?");
+            ImGui.Spacing();
+            if (Theme.DangerButton("Revert", DialogButton))
+            {
+                work.ReloadDatabase();
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.SameLine();
+            CancelButton();
+            ImGui.SetItemDefaultFocus();
+            ImGui.EndPopup();
+        }
+    }
+
+    private int ShownVersion(Database db)
+    {
+        if (_shownOf != (db, db.Version, work.TranslationVersion)) (_shownOf, _shownVersion) = ((db, db.Version, work.TranslationVersion), _shownVersion + 1);
+        return _shownVersion;
+    }
+
+    private string[] Names(Database db)
+    {
+        if (_namesFor == (_section, ShownVersion(db))) return _shownNames;
+        _namesFor = (_section, ShownVersion(db));
+        var table = db.Table(_section);
+        _names = new string[db.Count(_section) + 1];
+        Array.Fill(_names, "");
+        foreach (var (id, record) in table)
+            if (id >= 0 && id < _names.Length) _names[id] = record.Str(1, db.Encoding);
+        _shownNames = Array.ConvertAll(_names, work.Term);
+        return _shownNames;
+    }
+
+    private bool IsSet(SaveFile save, int id) =>
+        _section == DbSections.Switches ? save.Switch(id) : _section == DbSections.Variables ? save.Variable(id) != 0 : save.ItemCount(id) > 0;
+
+    private int _newCount;
+    private const float WidestPage = 58f, Split = 6f;
+
+    private void DrawList(Database db)
+    {
+        var style = ImGui.GetStyle();
+        var save = work.Save;
+        string key = _section.Key;
+        string filter = _filters.GetValueOrDefault(key, "");
+        bool values = save != null && HasValues(_section);
+        float clear = ClearButtonSize + style.ItemInnerSpacing.X, only = values ? OptionRow.ControlWidth("Only set", null) + style.ItemSpacing.X : 0f;
+        ImGui.SetNextItemWidth(-(clear + only));
+        if (InputHint("##db_filter", FittingHint("Filter by name or number", "Filter"), ref filter, 128)) _filters[key] = filter;
+        ImGui.SameLine(0, style.ItemInnerSpacing.X);
+        if (ClearButton("×##clear_db_filter", "Clear the filter", ref filter)) _filters[key] = filter;
+        if (values)
+        {
+            ImGui.SameLine();
+            ImGui.Checkbox("Only set", ref _onlySet);
+            if (HelpHovered()) ImGui.SetTooltip("List only switches that are on, variables that aren't 0, and items held in the open save.");
+        }
+
+        string[] names = Names(db);
+        var listed = (_section, filter.Trim(), _onlySet && values, ShownVersion(db), _onlySet ? work.SaveVersion : 0);
+        if (listed != _rowsFor)
+        {
+            _rowsFor = listed;
+            _rows.Clear();
+            string text = listed.Item2;
+            foreach (int id in db.Table(_section).Keys)
+            {
+                if (id < 1 || id >= names.Length) continue;
+                if (text.Length > 0 && !names[id].Contains(text, StringComparison.OrdinalIgnoreCase) && !_names[id].Contains(text, StringComparison.OrdinalIgnoreCase) &&
+                    !id.ToString("0000").Contains(text, StringComparison.Ordinal)) continue;
+                if (listed.Item3 && !IsSet(save!, id)) continue;
+                _rows.Add(id);
+            }
+        }
+        int picked = _picked.GetValueOrDefault(key);
+        if (!db.Table(_section).ContainsKey(picked) && _rows.Count > 0) _picked[key] = picked = _rows[0];
+
+        bool many = _section != DbSections.Switches && _section != DbSections.Variables;
+        var io = ImGui.GetIO();
+        bool free = !io.WantTextInput && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
+        bool keys = ImGui.IsWindowFocused(ImGuiFocusedFlags.ChildWindows) && ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows) && free;
+        float footer = ImGui.GetFrameHeightWithSpacing() * (many ? 3f : 2f);
+        if (ImGui.BeginTable(NumberedTable("##db_table", names.Length - 1), values ? 3 : 2, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, -footer)))
+        {
+            ImGui.TableSetupScrollFreeze(0, 1);
+            NumberColumn("No.", names.Length - 1);
+            ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
+            if (values) ControlColumn("In save", _section == DbSections.Switches ? ImGui.GetFrameHeight() : NumberWidth);
+            HeadersRow();
+            if (_scrollToPicked)
+            {
+                int at = _rows.IndexOf(picked);
+                float row = (values ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight()) + style.CellPadding.Y * 2f;
+                if (at >= 0) ImGui.SetScrollY(MathF.Max(0f, at * row - ImGui.GetWindowHeight() * 0.3f));
+                _scrollToPicked = false;
+            }
+            var clipper = ImGui.ImGuiListClipper();
+            clipper.Begin(_rows.Count);
+            if (_focusPicked && _rows.IndexOf(picked) is >= 0 and int target) clipper.IncludeItemByIndex(target);
+            while (clipper.Step())
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                {
+                    int id = _rows[i];
+                    ImGui.PushID(id);
+                    ImGui.TableNextRow();
+                    ImGui.TableNextColumn();
+                    if (RowSelectable(Id(id.ToString("0000"), ""), id == picked, framed: values, overlap: true)) _picked[key] = picked = id;
+                    if (_focusPicked && id == picked)
+                    {
+                        _focusPicked = false;
+                        ImGuiP.FocusItem();
+                    }
+                    if (ImGui.IsItemHovered() && ImGui.IsMouseReleased(ImGuiMouseButton.Right)) (_picked[key], picked, _openRecordMenu) = (id, id, true);
+                    ImGui.TableNextColumn();
+                    if (values) ImGui.AlignTextToFramePadding();
+                    TextFitted(names[id]);
+                    if (values)
+                    {
+                        ImGui.TableNextColumn();
+                        DrawValue(save!, id);
+                    }
+                    ImGui.PopID();
+                }
+            clipper.End();
+            clipper.Destroy();
+            if (free && ImGui.IsWindowFocused()) keys = true;
+            EndGrid();
+        }
+
+        DrawRecordTools(db, picked, many, keys);
+
+        int count = db.Count(_section);
+        ImGui.BeginDisabled(work.ReadOnly);
+        bool resizing = ImGui.Button("Maximum number...", new Vector2(Fill, 0f));
+        ImGui.EndDisabled();
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled) && work.ReadOnly) WrappedTooltip("The game is open read-only.");
+        if (resizing)
+        {
+            _newCount = count;
+            ImGui.OpenPopup("Maximum number");
+        }
+        if (!BeginDialog("Maximum number")) return;
+        CountBox(_section.Label, "##count", ref _newCount);
+        _newCount = Math.Clamp(_newCount, 1, Math.Max(count, DbSections.Most(_section)));
+        if (_newCount < count)
+            ColoredText(Yellow, count == _newCount + 1 ? $"Record {count} is deleted." : $"Records {_newCount + 1} to {count} are deleted.");
+        ImGui.Spacing();
+        ImGui.BeginDisabled(_newCount == count || work.ReadOnly);
+        if (Theme.PrimaryButton("OK", DialogButton) || _newCount != count && !work.ReadOnly && EnterInBox())
+        {
+            db.Resize(_section, _newCount);
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        CancelButton();
+        ImGui.EndPopup();
+    }
+
+    private static void CountBox(string label, string id, ref int value)
+    {
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(label);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(MathF.Max(NumberWidth, DialogButton.X * 2f - TextWidth(label)));
+        if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
+        ImGui.InputInt(id, ref value, 0, 0);
+    }
+
+    private enum RecordTool { None, Copy, Paste, Clear }
+
+    private void DrawRecordTools(Database db, int picked, bool many, bool keys)
+    {
+        var io = ImGui.GetIO();
+        var table = db.Table(_section);
+        bool any = table.ContainsKey(picked), held = _copied is { } copied && copied.Section == _section;
+        var tool = RecordTool.None;
+        if (keys && any)
+        {
+            if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.C, false)) tool = RecordTool.Copy;
+            else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.V, false)) tool = RecordTool.Paste;
+            else if (ImGui.IsKeyPressed(ImGuiKey.Delete, false)) tool = RecordTool.Clear;
+        }
+
+        float inner = ImGui.GetStyle().ItemInnerSpacing.X, third = MathF.Floor((ImGui.GetContentRegionAvail().X - inner * 2f) / 3f);
+        ImGui.BeginDisabled(!any);
+        if (Glyphs.Button("Copy", Glyph.Copy, width: third)) tool = RecordTool.Copy;
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+C");
+        ImGui.EndDisabled();
+        ImGui.SameLine(0, inner);
+        ImGui.BeginDisabled(!any || !held || work.ReadOnly);
+        if (Glyphs.Button("Paste", Glyph.Paste, width: third)) tool = RecordTool.Paste;
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            WrappedTooltip("Replaces the selected record with the copied one. Several copied records replace the ones that follow too, adding records at the end if needed. Ctrl+V");
+        ImGui.EndDisabled();
+        ImGui.SameLine(0, inner);
+        ImGui.BeginDisabled(!any || work.ReadOnly);
+        if (Glyphs.Button("Clear", Glyph.Clear, width: Fill)) tool = RecordTool.Clear;
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Resets every field to a new record's defaults. Del");
+        ImGui.EndDisabled();
+        ImGui.BeginDisabled(!any);
+        if (many && ImGui.Button("Multi-copy...", new Vector2(Fill, 0f))) _openMultiCopy = true;
+        ImGui.EndDisabled();
+
+        if (_openRecordMenu)
+        {
+            _openRecordMenu = false;
+            ImGui.OpenPopup("##record_menu");
+        }
+        if (ImGui.BeginPopup("##record_menu"))
+        {
+            if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) tool = RecordTool.Copy;
+            if (ImGui.MenuItem("Paste", "Ctrl+V", false, any && held && !work.ReadOnly)) tool = RecordTool.Paste;
+            if (ImGui.MenuItem("Clear", "Del", false, any && !work.ReadOnly)) tool = RecordTool.Clear;
+            if (many)
+            {
+                ImGui.Separator();
+                if (ImGui.MenuItem("Multi-copy...", "", false, any)) _openMultiCopy = true;
+            }
+            ImGui.EndPopup();
+        }
+
+        if (tool == RecordTool.Copy) CopyRecords(db, picked, 1);
+        else if (tool == RecordTool.Paste && !work.ReadOnly) PasteRecords(db, picked);
+        else if (tool == RecordTool.Clear && any && !work.ReadOnly)
+        {
+            table[picked] = [];
+            db.Touch(_section);
+        }
+
+        int most = Math.Max(1, db.Count(_section) - picked + 1);
+        if (_openMultiCopy)
+        {
+            (_openMultiCopy, _copyCount) = (false, most);
+            ImGui.OpenPopup("Multi-copy");
+        }
+        if (!BeginDialog("Multi-copy")) return;
+        CountBox(_section.Label, "##items", ref _copyCount);
+        _copyCount = Math.Clamp(_copyCount, 1, most);
+        ImGui.Spacing();
+        if (Theme.PrimaryButton("OK", DialogButton) || EnterInBox())
+        {
+            CopyRecords(db, picked, _copyCount);
+            ImGui.CloseCurrentPopup();
+        }
+        ImGui.SameLine();
+        CancelButton();
+        ImGui.EndPopup();
+    }
+
+    private static ChunkList Copy(ChunkList record)
+    {
+        var copy = new ChunkList();
+        foreach (var field in record) copy.Add(new Chunk(field.Id, field.Data.ToArray()));
+        return copy;
+    }
+
+    private void CopyRecords(Database db, int first, int count)
+    {
+        var table = db.Table(_section);
+        int last = Math.Min(db.Count(_section), first + count - 1);
+        var records = new List<ChunkList>();
+        for (int id = first; id <= last; id++) records.Add(table.TryGetValue(id, out var record) ? Copy(record) : []);
+        if (records.Count > 0) _copied = (_section, records);
+    }
+
+    private void PasteRecords(Database db, int first)
+    {
+        if (work.ReadOnly) return;
+        if (_copied is not { } copied || copied.Section != _section) return;
+        var table = db.Table(_section);
+        for (int i = 0; i < copied.Records.Count && first + i <= DbSections.Most(_section); i++) table[first + i] = Copy(copied.Records[i]);
+        db.Touch(_section);
+    }
+
+    private void DrawValue(SaveFile save, int id)
+    {
+        ImGui.BeginDisabled(work.ReadOnly);
+        bool changed;
+        if (_section == DbSections.Switches)
+        {
+            bool on = save.Switch(id);
+            if (changed = ImGui.Checkbox("##on", ref on)) save.SetSwitch(id, on);
+        }
+        else if (_section == DbSections.Variables)
+        {
+            int value = save.Variable(id);
+            ImGui.SetNextItemWidth(Fill);
+            if (changed = NumberInput("##value", ref value, work.Game?.Runtime.Note(Measure.Variable, value))) save.SetVariable(id, value);
+        }
+        else
+        {
+            int count = save.ItemCount(id);
+            ImGui.SetNextItemWidth(Fill);
+            if (changed = NumberInput("##count", ref count, work.Game?.Runtime.Note(Measure.Items, count))) save.SetItem(id, count);
+        }
+        ImGui.EndDisabled();
+        if (changed) work.SaveChanged();
+    }
+
+    private void DrawDetail(Game game, Database db)
+    {
+        int id = _picked.GetValueOrDefault(_section.Key);
+        if (!db.Table(_section).TryGetValue(id, out var record))
+        {
+            ColoredText(Gray, "No records.");
+            return;
+        }
+        var def = LcfSchema.Struct(_section.Struct);
+        long path = HashCode.Combine(_section.Chunk, id);
+        ImGui.PushID(id);
+        bool changed = false;
+        if (_section == DbSections.CommonEvents)
+        {
+            if (ImGui.BeginTabBar("##ce_tabs"))
+            {
+                if (ImGui.BeginTabItem("Common event"))
+                {
+                    ImGui.BeginChild("##fields", Vector2.Zero, ImGuiChildFlags.None, ImGuiWindowFlags.HorizontalScrollbar);
+                    _form.Touched = false;
+                    _page = _section.Key;
+                    DrawCommonEvent(record, path);
+                    changed |= _form.Touched;
+                    ImGui.EndChild();
+                    ImGui.EndTabItem();
+                }
+                if (ImGui.BeginTabItem("Called from"))
+                {
+                    DrawUses(game, id);
+                    ImGui.EndTabItem();
+                }
+                ImGui.EndTabBar();
+            }
+        }
+        else
+        {
+            ImGui.BeginChild("##fields", Vector2.Zero, ImGuiChildFlags.None, ImGuiWindowFlags.HorizontalScrollbar);
+            _form.Touched = false;
+            _page = _section.Key;
+            if (_section == DbSections.Actors) DrawActor(game, db, record);
+            else if (_section == DbSections.Skills) DrawSkill(game, db, record);
+            else if (_section == DbSections.Switches || _section == DbSections.Variables) DrawNamed(game, def, record);
+            else if (_section == DbSections.Items) DrawItem(game, db, record);
+            else if (_section == DbSections.Enemies) DrawEnemy(game, db, record, path);
+            else if (_section == DbSections.Troops) DrawTroop(game, db, record, path);
+            else if (_section == DbSections.Elements) DrawElement(game, record);
+            else if (_section == DbSections.States) DrawState(game, db, record);
+            else if (_section == DbSections.Animations) DrawAnimation(game, db, record);
+            else if (_section == DbSections.Terrain) DrawTerrain(game, record);
+            else if (_section == DbSections.Tilesets) DrawTileset(game, record);
+            else if (_section == DbSections.Classes) DrawClass(game, db, record);
+            else if (_section == DbSections.BattlerAnimations) DrawBattler(game, db, record, path);
+            changed |= _form.Touched;
+            _graphics.Draw(game, work);
+            ImGui.EndChild();
+        }
+        ImGui.PopID();
+        if (changed) db.Touch(_section);
+    }
+
+    private string UseText(Use use)
+    {
+        if (use.Kind == UseKind.PageCondition) return "page condition";
+        if (use.Kind == UseKind.Pointer) return "points at another";
+        if (_section == DbSections.Switches)
+            return use.Kind == UseKind.Write ? use.Op switch { 0 => "turns ON", 1 => "turns OFF", _ => "toggles" } : use.Op == 0 ? "if ON" : "if OFF";
+        if (_section == DbSections.Variables)
+            return use.Kind == UseKind.Write
+                ? (use.Op < 6 ? Writes[use.Op] : "writes") + (use.Value == int.MinValue ? " ..." : " " + use.Value)
+                : use.Value == int.MinValue ? "reads" : "if " + (use.Op < 6 ? Compares[use.Op] : "?") + " " + use.Value;
+        if (_section == DbSections.Items) return use.Kind == UseKind.Write ? (use.Op == 0 ? "adds" : "removes") : "checks";
+        if (_section == DbSections.Skills) return use.Kind == UseKind.Write ? (use.Op == 0 ? "learns" : "forgets") : "checks";
+        if (_section == DbSections.States) return use.Kind == UseKind.Write ? (use.Op == 0 ? "adds" : "removes") : "checks";
+        return "calls";
+    }
+
+    private static readonly string[] Writes = ["=", "+=", "-=", "*=", "/=", "%="], Compares = ["==", ">=", "<=", ">", "<", "!="];
+
+    private readonly List<(DbSection Section, int Id, string Where, string What)> _references = [];
+    private (DbSection? Section, int Id, int Version) _referencesFor;
+
+    private void References(Database db, int id)
+    {
+        if (_referencesFor == (_section, id, ShownVersion(db))) return;
+        _referencesFor = (_section, id, ShownVersion(db));
+        _references.Clear();
+        bool element = _section == DbSections.Elements;
+        if (!element && _section != DbSections.States) return;
+        void Add(DbSection section, string kind, int record, string what) =>
+            _references.Add((section, record, $"{kind} {work.Label(record, db.Name(section, record))}", what));
+        var skill = LcfSchema.Struct("Skill").Field(element ? "attribute_effects" : "state_effects")!;
+        foreach (var (record, c) in db.Table(DbSections.Skills))
+            if (c.Get(skill.Id) is { } set && id - 1 < set.Length && set.Span[id - 1] != 0) Add(DbSections.Skills, "Skill", record, element ? "attack element" : "inflicts");
+        var itemDef = LcfSchema.Struct("Item");
+        var item = itemDef.Field(element ? "attribute_set" : "state_set")!;
+        var type = itemDef.Field("type")!;
+        foreach (var (record, c) in db.Table(DbSections.Items))
+            if (c.Get(item.Id) is { } set && id - 1 < set.Length && set.Span[id - 1] != 0)
+                Add(DbSections.Items, "Item", record, LcfValue.Int(c, type, db.Is2003) switch
+                {
+                    1 => element ? "attack element" : "inflicts",
+                    >= 2 and <= 5 => "resists",
+                    6 when !element => "removes",
+                    _ => element ? "element" : "state",
+                });
+        foreach (var (section, kind) in new[] { (DbSections.Actors, "Actor"), (DbSections.Enemies, "Enemy") })
+        {
+            var ranks = LcfSchema.Struct(section.Struct).Field(element ? "attribute_ranks" : "state_ranks")!;
+            foreach (var (record, c) in db.Table(section))
+            {
+                int[] held = LcfValue.Numbers(c, ranks);
+                if (id - 1 < held.Length && held[id - 1] != 2) Add(section, kind, record, "rate " + "ABCDE"[Math.Clamp(held[id - 1], 0, 4)]);
+            }
+        }
+    }
+
+    private void DrawUses(Game game, int id)
+    {
+        References(game.Database, id);
+        var index = work.Index;
+        bool events = _section != DbSections.Elements;
+        if (events && index == null && _references.Count == 0)
+        {
+            ColoredText(Gray, work.IndexBuilding ? "Reading the game's maps; uses show when it's done." : "Uses are not known.");
+            return;
+        }
+        if (_usesFor != (_section, id, work.GameVersion, index != null))
+        {
+            _usesFor = (_section, id, work.GameVersion, index != null);
+            _uses.Clear();
+            if (events && index != null)
+                _uses.AddRange(_section == DbSections.Switches ? index.SwitchUses(id)
+                    : _section == DbSections.Variables ? index.VariableUses(id)
+                    : _section == DbSections.Items ? index.Items.GetValueOrDefault(id) ?? []
+                    : _section == DbSections.Skills ? index.Skills.GetValueOrDefault(id) ?? []
+                    : _section == DbSections.States ? index.States.GetValueOrDefault(id) ?? []
+                    : index.CommonEventCalls.GetValueOrDefault(id) ?? []);
+        }
+        int count = _references.Count + _uses.Count;
+        if (count == 0)
+        {
+            ColoredText(Gray, "Nothing in the game uses it.");
+            return;
+        }
+        var style = ImGui.GetStyle();
+        ImGui.SetNextItemWidth(-(ClearButtonSize + style.ItemInnerSpacing.X));
+        InputHint("##uses_filter", FittingHint("Filter by name or number", "Filter"), ref _usesFilter, 128);
+        ImGui.SameLine(0, style.ItemInnerSpacing.X);
+        ClearButton("×##clear_uses_filter", "Clear the filter", ref _usesFilter);
+        var shown = ShownUses();
+        if (shown.Count == 0)
+        {
+            ColoredText(Gray, "No row matches.");
+            return;
+        }
+        if (!ImGui.BeginTable("##uses", 2, Grid | ImGuiTableFlags.ScrollY)) return;
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("Where", ImGuiTableColumnFlags.WidthFixed, MathF.Min(Em(26f), ImGui.GetContentRegionAvail().X - Em(9f)));
+        ImGui.TableSetupColumn("What", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableHeadersRow();
+        (DbSection Section, int Id)? open = null;
+        var clipper = ImGui.ImGuiListClipper();
+        clipper.Begin(shown.Count);
+        while (clipper.Step())
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+            {
+                int i = shown[row];
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ImGui.PushID(i);
+                if (i < _references.Count)
+                {
+                    var reference = _references[i];
+                    RowSelectable("##where");
+                    if ((ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) || EnterOnItem()) open = (reference.Section, reference.Id);
+                    ImGui.SameLine(0, 0);
+                    TextFitted(reference.Where);
+                    ImGui.PopID();
+                    ImGui.TableNextColumn();
+                    TextFitted(Gray, reference.What);
+                    continue;
+                }
+                var use = _uses[i - _references.Count];
+                RowSelectable("##where");
+                if ((ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) || EnterOnItem()) work.Open(use.At);
+                ImGui.SameLine(0, 0);
+                TextFitted(work.Place(use.At));
+                ImGui.PopID();
+                ImGui.TableNextColumn();
+                TextFitted(use.Kind == UseKind.Write ? CommandListView.Color(CommandKind.Data) : Gray, UseText(use));
+            }
+        clipper.End();
+        clipper.Destroy();
+        EndGrid();
+        if (open is { } to) Ask(to.Section, to.Id);
+    }
+
+    private List<int> ShownUses()
+    {
+        string filter = _usesFilter.Trim();
+        int count = _references.Count + _uses.Count;
+        var key = (_usesFor.Section, _usesFor.Id, _usesFor.Game, _usesFor.Indexed, count, filter, work.TranslationVersion);
+        if (key == _usesShownFor) return _usesShown;
+        _usesShownFor = key;
+        _usesShown.Clear();
+        for (int row = 0; row < count; row++)
+            if (filter.Length == 0 || RowMatches(row, filter)) _usesShown.Add(row);
+        return _usesShown;
+    }
+
+    private bool RowMatches(int row, string filter)
+    {
+        if (row < _references.Count)
+        {
+            var reference = _references[row];
+            return reference.Where.Contains(filter, StringComparison.OrdinalIgnoreCase) || reference.What.Contains(filter, StringComparison.OrdinalIgnoreCase);
+        }
+        var use = _uses[row - _references.Count];
+        return work.Place(use.At).Contains(filter, StringComparison.OrdinalIgnoreCase) || UseText(use).Contains(filter, StringComparison.OrdinalIgnoreCase);
+    }
+}

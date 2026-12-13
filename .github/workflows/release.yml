@@ -1,0 +1,65 @@
+name: Build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['*', '!latest']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      REF_TYPE: ${{ github.ref_type }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = $env:REF_TYPE -eq 'tag'
+          $name = if ($release) { $env:TAG } else { 'latest' }
+          $version = @(if ($release) { "-p:InformationalVersion=$env:TAG"; '-p:IncludeSourceRevisionInInformationalVersion=false' } else { "-p:SourceRevisionId=$env:GITHUB_SHA" })
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC" -Recurse -Filter vcruntime140_1.dll | Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC\d+\.CRT\\' -and $_.FullName -notmatch 'onecore' } | Select-Object -First 1
+          dotnet publish Ayumu_Yumeji/Ayumu_Yumeji.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishTrimmed=true -p:PublishReadyToRun=false `
+            -p:DebugType=none -p:DebugSymbols=false -p:SatelliteResourceLanguages=en `
+            -p:DebuggerSupport=false -p:EventSourceSupport=false "-p:VCRuntimeDir=$($crt.DirectoryName)" $version `
+            -o out
+          7z a -t7z -mx=9 -ms=on -mqs=on "Ayumu_Yumeji_$name.7z" ./out/Ayumu_Yumeji.exe
+          "ARCHIVE=Ayumu_Yumeji_$name.7z" >> $env:GITHUB_ENV
+
+      - name: Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $commit = $env:GITHUB_SHA.Substring(0, 7)
+          if ($env:REF_TYPE -eq 'tag') {
+            gh release view $env:TAG --json id 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+              gh release upload $env:TAG $env:ARCHIVE --clobber
+            }
+            else {
+              gh release create $env:TAG $env:ARCHIVE --title "Ayumu Yumeji $env:TAG" --notes "Built from $commit." --verify-tag
+            }
+          }
+          else {
+            git log -1 "--format=Built from ${commit}: %B" $env:GITHUB_SHA "--output=$env:RUNNER_TEMP/notes.md"
+            gh release delete latest --cleanup-tag --yes
+            gh release create latest $env:ARCHIVE --title "Latest build" --notes-file "$env:RUNNER_TEMP/notes.md" --target $env:GITHUB_SHA --prerelease
+          }

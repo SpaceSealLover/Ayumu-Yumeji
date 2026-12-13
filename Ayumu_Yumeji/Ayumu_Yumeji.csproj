@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows10.0.18362.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <Configurations>Debug;Release</Configurations>
+    <AssemblyTitle>Ayumu Yumeji</AssemblyTitle>
+    <Product>Ayumu Yumeji</Product>
+    <ApplicationIcon>..\icon.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeIdentifiers>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifiers>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+  </PropertyGroup>
+
+  <Target Name="CompileAheadOfTime" AfterTargets="Build" Condition="'$(RuntimeIdentifier)' == ''">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=$(NETCoreSdkRuntimeIdentifier);SelfContained=false;PublishReadyToRun=true;PublishSingleFile=false;PublishDir=$(TargetDir)" />
+  </Target>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ayumu_Yumeji.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ayumu_Yumeji.Core\Ayumu_Yumeji.Core.csproj" />
+    <ProjectReference Include="..\Ayumu_Yumeji.Lcf\Ayumu_Yumeji.Lcf.csproj" />
+    <ProjectReference Include="..\Ayumu_Yumeji.2kki\Ayumu_Yumeji.2kki.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Hexa.NET.ImGui" Version="2.2.9" />
+    <PackageReference Include="Hexa.NET.ImGui.Backends" Version="1.0.18" />
+    <PackageReference Include="Hexa.NET.ImGui.Backends.SDL3" Version="1.0.18" />
+    <PackageReference Include="Hexa.NET.SDL3" Version="1.2.17" />
+    <PackageReference Include="Hexa.NET.OpenGL3" Version="1.1.0" />
+    <PackageReference Include="Hexa.NET.Utilities" Version="2.2.12" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(PublishTrimmed)' == 'true'">
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PublishTrimmed)' == 'true'">
+    <TrimmerRootAssembly Include="Tomlyn" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(VCRuntimeDir)' != ''">
+    <None Include="$(VCRuntimeDir)\vcruntime140.dll;$(VCRuntimeDir)\vcruntime140_1.dll" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

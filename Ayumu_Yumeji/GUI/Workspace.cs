@@ -1,0 +1,525 @@
+using Ayumu_Yumeji.Config;
+using Ayumu_Yumeji.Core;
+using Ayumu_Yumeji.Lcf;
+
+namespace Ayumu_Yumeji.GUI;
+
+internal readonly record struct MapTarget(int Map, int X, int Y, int Event = 0, int Page = 0, int Line = -1);
+
+internal sealed class Workspace(AppSettings settings, ILogger log)
+{
+    public AppSettings Settings { get; } = settings;
+    public ILogger Log { get; } = log;
+
+    public Game? Game { get; private set; }
+    public CommandText? Text { get; private set; }
+    public GameIndex? Index { get; private set; }
+    public MapGraph? Graph { get; private set; }
+    public GameIndex? GraphIndex { get; private set; }
+    public bool GraphFailed { get; private set; }
+    public SaveFile? Save { get; private set; }
+    public Translation? Translation { get; private set; }
+    public int TranslationVersion { get; private set; }
+
+    public void Mount(Translation? translation)
+    {
+        Translation = translation;
+        Settings.Language = translation?.Code ?? "";
+        TranslationVersion++;
+        if (Game is { } game) MakeText(game);
+    }
+
+    public void TranslationChanged() => TranslationVersion++;
+
+    public string Term(string original) => Translation?.Term(original) ?? original;
+
+    public string MapName(string original) => Translation?.MapName(original) ?? original;
+
+    public string MapLabel(int id) => $"{id:0000} {MapName(Game!.Tree.Name(id))}";
+
+    public string Label(int id, string name) => $"{id:0000} {Term(name)}";
+
+    private void MakeText(Game game) => Text = new CommandText(game.Database, game.Tree, game.Encoding, Translation);
+
+    public int GameVersion { get; private set; }
+    public int SaveVersion { get; private set; }
+
+    public Asks Asks { get; } = new();
+
+    public void ShowTab(string title) => Asks.Put(new TabAsk(title));
+
+    public void OpenMap(MapTarget target)
+    {
+        Asks.Put(target);
+        ShowTab("Editor");
+    }
+
+    public void OpenRecord(DbSection section, int id)
+    {
+        Asks.Put(new RecordAsk(section, id));
+        ShowTab("Database");
+    }
+
+    public void Open(CommandPlace at)
+    {
+        if (at.InCommonEvent) OpenRecord(DbSections.CommonEvents, at.Event);
+        else OpenMap(new MapTarget(at.Map, -1, -1, at.Event, at.Page, at.Line));
+    }
+
+    public string Place(CommandPlace at)
+    {
+        string line = at.Line >= 0 ? $", line {at.Line + 1}" : "";
+        return at.InCommonEvent
+            ? $"Common event {Label(at.Event, Game!.Database.CommonEventName(at.Event))}{line}"
+            : $"{Text!.MapName(at.Map)}  EV{at.Event:0000} page {at.Page}{line}";
+    }
+
+    public void AskExplorer(int select = 0, int from = 0, bool onlyRoutes = false, bool show = false)
+    {
+        Asks.Peek(out ExplorerAsk was);
+        Asks.Put(new ExplorerAsk(select != 0 ? select : was.Select, from != 0 ? from : was.From, onlyRoutes || was.OnlyRoutes));
+        if (show) ShowTab("Explorer");
+    }
+
+    public Previews Previews { get; } = new();
+
+    public SoundPlayer Sounds { get; } = new();
+
+    public void PlaySound(string folder, string name, int volume = 100, int tempo = 100, int balance = 50, int fadeIn = 0)
+    {
+        Sounds.Stop();
+        if (Game is not { } game || name.Length == 0 || name == "(OFF)") return;
+        if (game.FilePath(folder, name) is not { } path) Log.LogError($"{folder}\\{name} is not in the game folder.");
+        else if (Sounds.Play(path, volume, tempo, balance, fadeIn, Loops(folder)) is { } why) Log.LogError($"Could not play {folder}\\{name}: {why}");
+    }
+
+    public bool Loops(string folder) => folder == "Music" && Settings.LoopMusic;
+
+    public bool IsPlaying(string folder, string name) =>
+        Sounds.Playing && Game?.FilePath(folder, name) is { } path && string.Equals(path, Sounds.Path, StringComparison.OrdinalIgnoreCase);
+
+    public string GameKey { get; private set; } = "";
+
+    public NumberAllocator Numbers { get; private set; } = new();
+
+    public GameProfile Profile { get; private set; } = GameProfile.Unknown;
+
+    public bool IsYume2kki => ReferenceEquals(Profile, Yume2kki.Yume2kkiGame.Profile);
+
+    public GameData Data { get; private set; } = new(AppContext.BaseDirectory, "none");
+
+    public Func<int> UnsavedMaps = static () => 0;
+    public Func<string, int> UnsavedIn = static _ => 0;
+    public Func<int, bool> IsCenter = static _ => false;
+    public Action<int, bool> SetCenter = static (_, _) => { };
+    public Func<int, bool> IsDebugRoom = static _ => false;
+    public Action<int, bool> SetDebugRoom = static (_, _) => { };
+    public Action? AfterUnsaved;
+    public string? UnsavedTab;
+
+    public Func<int, Map?>? MapInMemory;
+
+    public readonly Queue<(FileChangedException Change, Action Overwrite)> Changed = new();
+
+    public void AskOverwrite(FileChangedException changed, Action overwrite)
+    {
+        foreach (var (waiting, _) in Changed)
+            if (string.Equals(waiting.FilePath, changed.FilePath, StringComparison.OrdinalIgnoreCase)) return;
+        Changed.Enqueue((changed, overwrite));
+    }
+
+    public bool ReadOnly => Game?.ReadOnly == true;
+
+    public void Guard(Action action, string? tab = null)
+    {
+        if ((tab == null ? UnsavedMaps() : UnsavedIn(tab)) == 0) action();
+        else (AfterUnsaved, UnsavedTab) = (action, tab);
+    }
+
+    private readonly Background<GameIndex> _indexer = new();
+
+    public bool IndexBuilding => _indexer.Running;
+
+    public void Frame()
+    {
+        if (_indexer.TryTake(out var index, out var error)) IndexBuilt(index, error);
+        else if (_indexer.Progress is var (done, total)) ShowProgress(_indexer, done, total, "Reading maps");
+        if (Game is { } game && Index is { } indexed) MakeGraph(game, indexed);
+    }
+
+    private readonly Background<MapGraph> _grapher = new();
+    private (GameIndex Index, int Version)? _graphFor;
+
+    private void MakeGraph(Game game, GameIndex index)
+    {
+        int version = GameVersion;
+        if (_graphFor is not { } making || !ReferenceEquals(making.Index, index) || making.Version != version)
+        {
+            var snapshot = GameSnapshot.Take(game);
+            (_graphFor, making, GraphFailed) = ((index, version), (index, version), false);
+            _grapher.Start((cancel, _) => MapGraph.Build(snapshot, index, cancel));
+        }
+        if (!_grapher.TryTake(out var graph, out var error)) return;
+        if (graph != null) (Graph, GraphIndex) = (graph, making.Index);
+        else
+        {
+            GraphFailed = true;
+            Log.LogError("Could not make the map graph: " + error);
+        }
+    }
+
+    private object? _progressBy;
+    private (int Done, int Total) _progressShown;
+
+    public void ShowProgress(object by, int done, int total, string label)
+    {
+        if (ReferenceEquals(_progressBy, by) && _progressShown == (done, total)) return;
+        (_progressBy, _progressShown) = (by, (done, total));
+        Log.SetProgress(total == 0 ? 100 : done * 100.0 / total, done, total, 0, 0, label);
+    }
+
+    public void EndProgress(object by)
+    {
+        if (!ReferenceEquals(_progressBy, by)) return;
+        _progressBy = null;
+        Log.ClearProgress();
+    }
+
+    public void SaveChanged() => SaveVersion++;
+
+    private PageOverlay? _pages;
+    private int _pagesSave;
+
+    public PageOverlay Pages
+    {
+        get
+        {
+            IPageState under = Settings.PagesFromSave && Save is { } save ? save : Game!.Database.NewGame;
+            if (_pages == null || !ReferenceEquals(_pages.Under, under) || _pagesSave != SaveVersion)
+                (_pages, _pagesSave) = (_pages?.On(under) ?? new PageOverlay(under), SaveVersion);
+            return _pages;
+        }
+        set => _pages = value;
+    }
+
+    public bool OpenGame(string folder, bool readOnly = false)
+    {
+        folder = folder.Trim().Trim('"');
+        if (folder.Length == 0) return false;
+        try
+        {
+            var game = Lcf.Game.Open(folder, Settings.CodePage, readOnly);
+            string key = GameIdentity.KeyOf(game, AppContext.BaseDirectory);
+            var data = new GameData(AppContext.BaseDirectory, key);
+            if (Settings.Experiment("contributions") && ContributionsTab.DeltaOf(data) is { } delta)
+            {
+                if (Directory.Exists(delta)) game = Lcf.Game.Open(folder, Settings.CodePage, readOnly, [delta]);
+                else Log.LogWarning($"The delta folder {delta} is missing, so the game opened without contribution mode.");
+            }
+            CloseGame();
+            Game = game;
+            GameKey = key;
+            Data = data;
+            Numbers = new NumberAllocator();
+            if (game.Delta != null)
+                try { PlayFolder.Seed(game, data.Play(game.Folder)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.LogWarning($"Could not copy the saves to play with: {ex.Message}"); }
+            Profile = GameProfiles.Of(game);
+            Translation = null;
+            if (Settings.Language.Length > 0 &&
+                Lcf.Translation.Folders(game).FirstOrDefault(f => Path.GetFileName(f) == Settings.Language) is { } language)
+                Translation = Lcf.Translation.Of(game, language);
+            MakeText(game);
+            TranslationVersion++;
+            if (!string.Equals(Settings.GameFolder, game.Folder, StringComparison.OrdinalIgnoreCase))
+            {
+                Playtest.Forget(Settings);
+                MapsTab.Forget(Settings);
+            }
+            Settings.GameFolder = game.Folder;
+            Settings.Remember(game.Folder);
+            GameVersion++;
+            Log.Log($"Opened {LogText.White(game.Title)}: {Words.Counted(game.MapFiles.Count, "map")}, {Words.Counted(game.Database.SwitchCount, "switch")}, " +
+                    $"{Words.Counted(game.Database.VariableCount, "variable")}, {Words.Counted(game.Database.CommonEvents.Count, "common event")}, " +
+                    $"code page {game.Encoding.CodePage}, RPG Maker {(game.Database.Is2003 ? "2003" : "2000")}" +
+                    (readOnly ? ", read-only" : "") + (game.Delta is not { } layer ? "." : readOnly ? $", with the delta folder {layer} on top." : $", saving changes to the delta folder {layer}."));
+            _readAll = true;
+            BuildIndex(game);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
+                                       or NotSupportedException)
+        {
+            Log.LogError($"Could not open {folder}: {ex.Message}");
+            return false;
+        }
+    }
+
+    public void CloseGame()
+    {
+        _indexer.Cancel();
+        _grapher.Cancel();
+        EndProgress(_indexer);
+        (Graph, GraphIndex, _graphFor, GraphFailed) = (null, null, null, false);
+        Game = null;
+        GameKey = "";
+        _readAll = true;
+        _changedMaps.Clear();
+        Asks.Clear();
+        Text = null;
+        Index = null;
+        Save = null;
+        _pages = null;
+        Translation = null;
+        Profile = GameProfile.Unknown;
+        Previews.Clear();
+        Sounds.Stop();
+        GameVersion++;
+        SaveVersion++;
+    }
+
+    public void ReloadDatabase()
+    {
+        if (Game is not { } game) return;
+        try
+        {
+            game.ReloadDatabase();
+            MakeText(game);
+            GameVersion++;
+            Log.Log("Reverted the database to its saved file.");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            Log.LogError($"Could not read {Path.GetFileName(game.Database.Path)} again: {ex.Message}");
+        }
+    }
+
+    public void GameChanged() => GameVersion++;
+
+    public void SetStart(int who, int map, int x, int y)
+    {
+        if (ReadOnly || Game is not { } game || game.Tree.StartOf(who) == (map, x, y)) return;
+        game.Tree.SetStartOf(who, map, x, y);
+        Log.Log(who == 0 ? $"New games now start on map {map:0000} at ({x}, {y})."
+                         : $"The {MapTree.VehicleNames[who - 1].ToLowerInvariant()} now starts on map {map:0000} at ({x}, {y}).");
+        WriteTree(game);
+    }
+
+    public void WriteTree(Game game, bool force = false)
+    {
+        if (!game.Tree.Dirty) return;
+        try
+        {
+            game.Tree.Save(Settings.SaveBackups, force);
+            GameChanged();
+        }
+        catch (FileChangedException ex) when (!force)
+        {
+            AskOverwrite(ex, () =>
+            {
+                if (ReferenceEquals(Game, game)) WriteTree(game, force: true);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.LogError($"Could not save the map tree: {ex.Message}");
+        }
+    }
+
+    public string SaveFolder(Game game) => game.Delta == null ? game.Folder : Data.Play(game.Folder);
+
+    private string? Root(Game game)
+    {
+        if (game.Delta == null) return game.Folder;
+        string folder = Data.Play(game.Folder);
+        try
+        {
+            PlayFolder.Sync(game, folder);
+            return folder;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.LogError($"Could not put the game and its delta folder together to play: {ex.Message}");
+            return null;
+        }
+    }
+
+    public void Play((int Map, int X, int Y)? at, bool testMode)
+    {
+        if (Game is not { } game || Root(game) is not { } root) return;
+        string? player = Playtest.Player(this, game);
+        string own = Path.Combine(root, "RPG_RT.exe");
+        bool easy = player != null;
+        if (!easy && (at != null || !File.Exists(own)))
+        {
+            Log.LogWarning(at != null ? "Starting on a chosen square needs EasyRPG Player. Put Player.exe in the game folder, or choose it in Settings under Game files."
+                                      : "There is no EasyRPG Player or RPG_RT.exe to start the game with. Put Player.exe in the game folder, or choose it in Settings under Game files.");
+            return;
+        }
+        if (Playtest.Arguments(this, game, easy, at, testMode, out string problem) is not { } arguments)
+        {
+            Log.LogWarning(problem);
+            return;
+        }
+        if (UnsavedMaps() > 0) Log.LogWarning("The game runs from its saved files, so unsaved changes aren't included.");
+        var start = new System.Diagnostics.ProcessStartInfo(player ?? own) { WorkingDirectory = root, UseShellExecute = false };
+        AddProjectPath(start, player, root);
+        foreach (string argument in arguments) start.ArgumentList.Add(argument);
+        try
+        {
+            System.Diagnostics.Process.Start(start)?.Dispose();
+            Log.Log($"Started {Path.GetFileName(start.FileName)} {string.Join(' ', start.ArgumentList)}");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Log.LogError($"Could not start {start.FileName}: {ex.Message}");
+        }
+    }
+
+    private static void AddProjectPath(System.Diagnostics.ProcessStartInfo start, string? player, string root)
+    {
+        if (player == null || string.Equals(Path.GetDirectoryName(player), Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase)) return;
+        start.ArgumentList.Add("--project-path");
+        start.ArgumentList.Add(root);
+    }
+
+    public void BattleTest(int troop)
+    {
+        if (Game is not { } game || Root(game) is not { } root) return;
+        string? player = Playtest.Player(this, game);
+        string own = Path.Combine(root, "RPG_RT.exe");
+        bool easy = player != null;
+        if (!easy && !File.Exists(own))
+        {
+            Log.LogWarning("There is no EasyRPG Player or RPG_RT.exe to run the battle test with. Put Player.exe in the game folder, or choose it in Settings under Game files.");
+            return;
+        }
+        var start = new System.Diagnostics.ProcessStartInfo(player ?? own) { WorkingDirectory = root, UseShellExecute = false };
+        AddProjectPath(start, player, root);
+        foreach (string argument in easy ? (string[])["--battle-test", troop.ToString()] : ["BattleTest", "HideTitle", Settings.PlayFullscreen ? "FullScreen" : "Window", troop.ToString()])
+            start.ArgumentList.Add(argument);
+        if (game.Database.Is2003)
+        {
+            var system = game.Database.Single(DbSections.System);
+            var def = LcfSchema.Struct("System");
+            if (LcfValue.Int(system, def.Field("battletest_terrain")!, true) > 0)
+                foreach (string key in (string[])["battletest_formation", "battletest_condition", "battletest_terrain"])
+                    start.ArgumentList.Add(LcfValue.Int(system, def.Field(key)!, true).ToString());
+        }
+        if (easy) start.ArgumentList.Add(Settings.PlayFullscreen ? "--fullscreen" : "--window");
+        if (easy && Translation is { } language)
+        {
+            start.ArgumentList.Add("--language");
+            start.ArgumentList.Add(language.Code);
+        }
+        try
+        {
+            System.Diagnostics.Process.Start(start)?.Dispose();
+            Log.Log($"Started a battle test with troop {troop:0000} {LogText.White(Term(game.Database.Name(DbSections.Troops, troop)))} " +
+                    $"({Path.GetFileName(start.FileName)} {string.Join(' ', start.ArgumentList)}).");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            Log.LogError($"Could not start {start.FileName}: {ex.Message}");
+        }
+    }
+
+    private readonly HashSet<int> _changedMaps = [];
+    private bool _readAll = true;
+
+    public void Reindex()
+    {
+        _readAll = true;
+        if (Game is { } game) BuildIndex(game);
+    }
+
+    public void Reindex(IEnumerable<int> maps)
+    {
+        _changedMaps.UnionWith(maps);
+        if (Game is { } game) BuildIndex(game);
+    }
+
+    private void BuildIndex(Game game)
+    {
+        var snapshot = GameSnapshot.Take(game);
+        var before = _readAll ? null : Index;
+        int[] changed = [.. _changedMaps];
+        _indexer.Start((cancel, progress) =>
+        {
+            var index = GameIndex.Update(snapshot, before, changed, (done, total) => progress(done, total), cancel);
+            Helper.ReclaimMemory();
+            return index;
+        });
+    }
+
+    private void IndexBuilt(GameIndex? index, Exception? error)
+    {
+        EndProgress(_indexer);
+        if (error != null)
+        {
+            Log.LogError("Could not read the maps: " + error);
+            return;
+        }
+        if (index == null || Game == null) return;
+        (_readAll, Index) = (false, index);
+        _changedMaps.Clear();
+        GameVersion++;
+        Log.Log($"Read {Words.Counted(index.MapCount, "map")}: {Words.Counted(index.EventCount, "event")}, {Words.Counted(index.CommandCount, "command")}.");
+        if (index.Failed.Count > 0)
+            Log.LogWarning($"{index.Failed.Count} maps could not be read: {string.Join(", ", index.Failed.Take(8).Select(f => f.ToString("0000")))}" +
+                           (index.Failed.Count > 8 ? "..." : ""));
+    }
+
+    public bool OpenSave(string path)
+    {
+        if (Game == null) return false;
+        try
+        {
+            Save = SaveFile.Load(path, Game.Encoding);
+            Settings.SaveFile = path;
+            SaveVersion++;
+            Log.Log($"Opened {LogText.White(Path.GetFileName(path))}: {Term(Save.HeroName)} level {Save.HeroLevel}, " +
+                    $"{Save.Switches.Count(on => on)} switches on, on map {Save.MapId:0000} at ({Save.X}, {Save.Y}).");
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or IndexOutOfRangeException)
+        {
+            Log.LogError($"Could not open {Path.GetFileName(path)}: {ex.Message}");
+            return false;
+        }
+    }
+
+    public void CloseSave()
+    {
+        Save = null;
+        SaveVersion++;
+    }
+
+    public bool WriteSave(string? path = null, bool force = false)
+    {
+        if (Save is not { } save) return false;
+        path ??= save.Path;
+        try
+        {
+            if (ReadOnly) throw new ReadOnlyGameException();
+            string? backup = save.Write(path, Settings.SaveBackups, force);
+            Log.Log($"Saved {LogText.White(Path.GetFileName(path))}" +
+                    (backup != null ? $"; the old file is kept as {Path.GetFileName(backup)}." : "."));
+            SaveVersion++;
+            return true;
+        }
+        catch (FileChangedException ex) when (!force)
+        {
+            AskOverwrite(ex, () =>
+            {
+                if (ReferenceEquals(Save, save)) WriteSave(path, force: true);
+            });
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.LogError($"Could not save {Path.GetFileName(path)}: {ex.Message}");
+            return false;
+        }
+    }
+}
