@@ -448,8 +448,8 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         LayerButton("Upper", Glyph.Upper, nameRest, EditLayer.Upper, "Draw tiles on the upper layer. F6");
         ImGui.SameLine(0, 1f);
         LayerButton("Events", Glyph.Events, nameRest, EditLayer.Events,
-            "Edit events: click to select, Ctrl+click to add or drop one, drag a box from an empty square to select several, " +
-            "drag to move, double-click an empty square to add one, right-click for more. " +
+            "Edit events: click to select, Ctrl+click to add or drop one, drag to move, double-click an empty square to add one, " +
+            "right-click for more. Turn on Select to select several with a box. " +
             "Del, Ctrl+X, Ctrl+C, and Ctrl+V work on the selected events; Ctrl+A selects every event. F7\n" +
             "On the map, the arrow keys move a cursor: Space selects, Enter works like a double-click, " +
             "Shift+arrow keys move the selected events, and Shift+F10 opens the menu.");
@@ -459,7 +459,8 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         ToolButton("Select", Glyph.Select, nameTools, Tool.Select, onTiles
             ? "Select an area to cut, copy, clear, or move. It takes both layers; squares it leaves get the selected lower tile.\n" +
               "With the keyboard, hold Shift and press the arrow keys to select."
-            : "Select events: click one, Ctrl+click to add or drop one, or drag a box from an empty square; Ctrl+drag adds. Drag selected events to move them.");
+            : "When this is on, dragging draws a box that selects the events in it, and Ctrl+drag adds to the selection. " +
+              "Dragging selected events still moves them.");
         ImGui.SameLine(0, 1f);
         ImGui.BeginDisabled(!onTiles);
         ToolButton("Pencil", Glyph.Pencil, nameTools, Tool.Pencil,
@@ -615,7 +616,11 @@ internal sealed partial class MapsTab(Workspace work) : ITab
     {
         bool off = Locked && tool != Tool.Select, onTiles = _layer != EditLayer.Events;
         ImGui.BeginDisabled(off);
-        if (Glyphs.Button(label, glyph, filled: onTiles ? _tool == tool : tool == Tool.Select, name: name) && onTiles) SetTool(tool);
+        if (Glyphs.Button(label, glyph, filled: onTiles ? _tool == tool : _selectsEvents && tool == Tool.Select, name: name))
+        {
+            if (onTiles) SetTool(tool);
+            else _selectsEvents = !_selectsEvents;
+        }
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip(off ? ReadOnlyHelp : help);
     }

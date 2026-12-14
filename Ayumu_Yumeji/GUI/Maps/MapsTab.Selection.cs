@@ -208,42 +208,41 @@ internal sealed partial class MapsTab
     private (int X, int Y) PasteAt(Map map, (int X, int Y)? at, int width, int height) =>
         at ?? (Math.Clamp((int)MathF.Floor(_center.X / 16f), 0, map.Width - 1) - width / 2, Math.Clamp((int)MathF.Floor(_center.Y / 16f), 0, map.Height - 1) - height / 2);
 
-    private static (int X, int Y) Corner(Map map, Vector2 topLeft, float tile)
+    private static (int X, int Y) SquareAt(Vector2 topLeft, float tile)
     {
         Vector2 mouse = (ImGui.GetIO().MousePos - topLeft) / tile;
-        return (Math.Clamp((int)MathF.Floor(mouse.X + 0.5f), 0, map.Width), Math.Clamp((int)MathF.Floor(mouse.Y + 0.5f), 0, map.Height));
+        return ((int)MathF.Floor(mouse.X), (int)MathF.Floor(mouse.Y));
     }
 
-    private void StartArea(Map map, Vector2 topLeft, float tile) => (_selecting, _selFrom) = (true, Corner(map, topLeft, tile));
+    private void StartArea(Vector2 topLeft, float tile) => (_selecting, _selFrom) = (true, SquareAt(topLeft, tile));
 
     private (int X, int Y, int Width, int Height)? DragArea(ImDrawListPtr dl, Map map, Vector2 topLeft, float tile, Vector2 viewMin, Vector2 viewMax)
     {
         if (!_selecting) return null;
-        var corner = Corner(map, topLeft, tile);
-        int x0 = Math.Min(_selFrom.X, corner.X), y0 = Math.Min(_selFrom.Y, corner.Y), x1 = Math.Max(_selFrom.X, corner.X), y1 = Math.Max(_selFrom.Y, corner.Y);
-        bool any = x1 > x0 && y1 > y0;
+        var to = SquareAt(topLeft, tile);
+        int x0 = Math.Max(0, Math.Min(_selFrom.X, to.X)), y0 = Math.Max(0, Math.Min(_selFrom.Y, to.Y));
+        int x1 = Math.Min(map.Width - 1, Math.Max(_selFrom.X, to.X)), y1 = Math.Min(map.Height - 1, Math.Max(_selFrom.Y, to.Y));
+        bool any = x1 >= x0 && y1 >= y0 && ImGuiP.IsMouseDragPastThreshold(ImGuiMouseButton.Left);
         if (ImGui.IsMouseDown(ImGuiMouseButton.Left))
         {
-            if (any) DrawDashes(dl, topLeft + new Vector2(x0, y0) * tile, topLeft + new Vector2(x1, y1) * tile, viewMin, viewMax);
+            if (any) DrawDashes(dl, topLeft + new Vector2(x0, y0) * tile, topLeft + new Vector2(x1 + 1, y1 + 1) * tile, viewMin, viewMax);
             return null;
         }
         _selecting = false;
-        return any ? (x0, y0, x1 - x0, y1 - y0) : null;
+        return any ? (x0, y0, x1 - x0 + 1, y1 - y0 + 1) : null;
     }
 
     private void SelectWithMouse(ImDrawListPtr dl, Map map, bool hovered, Vector2 topLeft, float tile, Vector2 viewMin, Vector2 viewMax)
     {
-        Vector2 mouse = (ImGui.GetIO().MousePos - topLeft) / tile;
-        (int X, int Y) square = ((int)MathF.Floor(mouse.X), (int)MathF.Floor(mouse.Y));
-        bool Inside() => _selection is { } on && square.X >= on.X && square.Y >= on.Y && square.X < on.X + on.Tiles.Width && square.Y < on.Y + on.Tiles.Height;
+        var square = SquareAt(topLeft, tile);
 
         if (hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
         {
-            if (Inside() && !Locked) (_selMoving, _selFrom) = (true, (square.X - _selection!.X, square.Y - _selection.Y));
+            if (InSelection(square) && !Locked) (_selMoving, _selFrom) = (true, (square.X - _selection!.X, square.Y - _selection.Y));
             else
             {
                 Deselect();
-                StartArea(map, topLeft, tile);
+                StartArea(topLeft, tile);
             }
         }
         bool held = ImGui.IsMouseDown(ImGuiMouseButton.Left);
@@ -260,12 +259,12 @@ internal sealed partial class MapsTab
         if (DragArea(dl, map, topLeft, tile, viewMin, viewMax) is { } dragged) SelectArea(map, dragged.X, dragged.Y, dragged.Width, dragged.Height);
         if (hovered && ImGui.IsMouseReleased(ImGuiMouseButton.Right) && !_panned)
         {
-            if (!Inside()) Deselect();
+            if (!InSelection(square)) Deselect();
             ImGui.OpenPopup("##tile_menu");
         }
         if (_selection is { } area)
         {
-            if (hovered && Inside() && !Locked) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeAll);
+            if (hovered && InSelection(square) && !Locked) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeAll);
             Vector2 min = topLeft + new Vector2(area.X, area.Y) * tile;
             DrawDashes(dl, min, min + new Vector2(area.Tiles.Width, area.Tiles.Height) * tile, viewMin, viewMax);
         }

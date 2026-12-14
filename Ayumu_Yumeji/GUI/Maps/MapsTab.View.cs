@@ -243,14 +243,14 @@ internal sealed partial class MapsTab
             if (hover is { } square)
             {
                 if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) DoubleClickSquare(map, square, ends);
-                else if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && ClickSquare(map, square, ends, drags: true)) StartArea(map, topLeft, tile);
+                else if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && ClickSquare(map, square, ends, drags: true)) StartArea(topLeft, tile);
                 if (ImGui.IsMouseReleased(ImGuiMouseButton.Right) && !_panned) OpenSquareMenu(map, square, null);
                 if (!MouseBusy && !ImGui.IsPopupOpen("##square_menu") && ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip)) HoverTip(map, square);
             }
             else if (pointer && !keys && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             {
                 if (!io.KeyCtrl) Choose(0);
-                StartArea(map, topLeft, tile);
+                if (_selectsEvents) StartArea(topLeft, tile);
             }
             if (ImGui.IsWindowFocused() && !io.WantTextInput && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup)) EventKeys(map, cursor ?? hover);
         }
@@ -475,23 +475,23 @@ internal sealed partial class MapsTab
     private bool ClickSquare(Map map, (int X, int Y) square, bool ends, bool drags)
     {
         var here = EventsAt(map, square).ToList();
-        bool adding = ImGui.GetIO().KeyCtrl;
+        bool adding = ImGui.GetIO().KeyCtrl, boxes = drags && _selectsEvents, grabbed = here.Exists(e => _chosen.Contains(e.Id));
         if (here.Count == 0)
         {
-            if (adding) return true;
-            if (ends && _leads.Arrivals.TryGetValue(square, out var arriving) && Array.Find(arriving, l => l.At.Map == map.Id) is { At.Map: > 0 } from)
+            if (adding) return boxes;
+            if (ends && !boxes && _leads.Arrivals.TryGetValue(square, out var arriving) && Array.Find(arriving, l => l.At.Map == map.Id) is { At.Map: > 0 } from)
             {
                 Select(from.At.Event);
                 return false;
             }
             Choose(0);
-            return true;
+            return boxes;
         }
         MapEvent picked;
         if (adding)
         {
             picked = here.Find(e => !_chosen.Contains(e.Id)) ?? here.Find(e => e.Id == _selected) ?? here[0];
-            if (!Toggle(picked.Id)) return false;
+            if (!Toggle(picked.Id)) return boxes;
         }
         else if (_chosen.Count > 1 && here.Find(e => _chosen.Contains(e.Id)) is { } grouped)
         {
@@ -509,6 +509,7 @@ internal sealed partial class MapsTab
             picked = index >= 0 && here.Count == 1 ? here[0] : here[(index + 1) % here.Count];
             if (picked.Id != _selected) Select(picked.Id);
         }
+        if (boxes && (adding || !grabbed || Locked)) return true;
         if (drags) (_dragEvent, _dragFrom) = (picked.Id, square);
         return false;
     }

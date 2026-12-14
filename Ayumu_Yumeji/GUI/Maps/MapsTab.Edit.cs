@@ -14,7 +14,7 @@ internal sealed partial class MapsTab
 
     private EditLayer _layer = EditLayer.Events;
     private Tool _tool = Tool.Pencil;
-    private bool _paletteUpper;
+    private bool _paletteUpper, _selectsEvents;
 
     private void SetLayer(EditLayer layer)
     {
