@@ -4,7 +4,7 @@ An alternate editor for RPG Maker 2000 and 2003 games with various extra adjustm
 
 ## New features
 
-- Game: opening a game read-only, opening an EasyRPG Editor project, EasyRPG Player's game settings (engine, patches, screen size)
+- Game: opening a game in a read-only view, opening an EasyRPG Editor project, EasyRPG Player's game settings (engine, patches, screen size)
 - Editor: a preview of the map a door or teleport leads to, game-style view for events, Conditions tab from where you can edit values, switches etc. that will immediately appear in said game-style view
 - Event commands: every Maniac Patch and EasyRPG Player command, Maniac Patch expressions written as text, and a mark on any command the game's RPG_RT.exe or EasyRPG Player settings won't run
 - Database: "Used in" lists that show where a record is used, the settings only EasyRPG Player uses, the Maniac Patch's string variables
