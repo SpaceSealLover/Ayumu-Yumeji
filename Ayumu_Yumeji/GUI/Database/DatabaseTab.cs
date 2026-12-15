@@ -18,7 +18,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
     private readonly Dictionary<string, string> _filters = [];
     private bool _onlySet, _scrollToPicked;
     private readonly List<int> _rows = [];
-    private (DbSection? Section, string Filter, bool OnlySet, int Records, int Save) _rowsFor = (null, "", false, -1, -1);
+    private (DbSection? Section, string Filter, bool OnlySet, int Records, int Save, PageOverlay? Pages) _rowsFor = (null, "", false, -1, -1, null);
     private string[] _names = [], _shownNames = [];
     private (DbSection? Section, int Records) _namesFor;
     private readonly List<Use> _uses = [];
@@ -72,6 +72,20 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
     private static bool HasValues(DbSection section) =>
         section == DbSections.Switches || section == DbSections.Variables || section == DbSections.Items;
 
+    private float SaveWidth => _section == DbSections.Switches ? ImGui.GetFrameHeight() : NumberWidth;
+
+    private static float ConditionWidth(NeedKind kind) => kind == NeedKind.Variable ? NumberWidth : ImGui.GetFrameHeight();
+
+    private float ListLeast(Database db)
+    {
+        var style = ImGui.GetStyle();
+        float cell = style.CellPadding.X * 2f;
+        float least = MathF.Max(TextWidth(db.Count(_section).ToString("0000")), HeaderWidth("No.")) + Em(6f) + cell * 2f + style.ScrollbarSize;
+        if (work.Save != null && HasValues(_section)) least += MathF.Max(SaveWidth, HeaderWidth("In save")) + cell;
+        if (ConditionValue.Kind(_section) is { } kind) least += MathF.Max(ConditionWidth(kind), HeaderWidth("Conditions")) + cell;
+        return least;
+    }
+
     public void Draw()
     {
         var game = work.Game;
@@ -90,7 +104,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         {
             _game = game;
             _picked.Clear();
-            _rowsFor = (null, "", false, -1, -1);
+            _rowsFor = (null, "", false, -1, -1, null);
             _namesFor = (null, -1);
             _copied = null;
         }
@@ -126,11 +140,12 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         float least = MathF.Max(Em(13f), buttons * 3f + style.ItemInnerSpacing.X * 2f);
         float page = Em(WidestPage) + style.ScrollbarSize + Split + style.ItemSpacing.X * 2f;
         _listWidth = Math.Clamp(_listWidth, least, MathF.Max(least, avail - page));
-        ImGui.BeginChild("##db_list", new Vector2(_listWidth, 0));
+        float fits = MathF.Max(least, ListLeast(db)), width = Math.Clamp(_listWidth, fits, MathF.Max(fits, avail - page));
+        ImGui.BeginChild("##db_list", new Vector2(width, 0));
         DrawList(db);
         ImGui.EndChild();
         ImGui.SameLine();
-        _listWidth += Splitter("##db_split", new Vector2(Split, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
+        if (Splitter("##db_split", new Vector2(Split, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true) is var moved and not 0f) _listWidth = width + moved;
         ImGui.SameLine();
         ImGui.BeginChild("##db_detail", new Vector2(0, 0));
         DrawDetail(game, db);
@@ -147,6 +162,9 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
 
     private bool _focusPicked;
 
+    private bool TabShown(DbSection section, Database db) =>
+        !(section.Only2003 && !db.Is2003) && (section != DbSections.StringVariables || work.Game?.Runtime.Maniac == true || db.Table(section).Count > 0);
+
     private void DrawSections(Database db)
     {
         const string readOnly = "The game is open read-only.";
@@ -156,7 +174,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         int tabs = 0;
         foreach (var section in DbSections.All)
         {
-            if (section.Only2003 && !db.Is2003) continue;
+            if (!TabShown(section, db)) continue;
             names += TextWidth(section.Label);
             tabs++;
         }
@@ -171,9 +189,13 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         {
             foreach (var section in DbSections.All)
             {
-                if (section.Only2003 && !db.Is2003) continue;
+                if (!TabShown(section, db)) continue;
                 var flags = _showSection == section ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
-                if (!ImGui.BeginTabItem(section.Label, ref Unsafe.NullRef<bool>(), flags)) continue;
+                string? beyond = section == DbSections.StringVariables ? work.Game?.Runtime.Uses(RuntimeSupport.StringVariables) : null;
+                BeginNote(beyond);
+                bool open = ImGui.BeginTabItem(section.Label, ref Unsafe.NullRef<bool>(), flags);
+                EndNote(beyond);
+                if (!open) continue;
                 if (_showSection == null || _showSection == section) _section = section;
                 ImGui.EndTabItem();
             }
@@ -239,8 +261,17 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         return _shownNames;
     }
 
-    private bool IsSet(SaveFile save, int id) =>
-        _section == DbSections.Switches ? save.Switch(id) : _section == DbSections.Variables ? save.Variable(id) != 0 : save.ItemCount(id) > 0;
+    private long Value(SaveFile save, int id) =>
+        _section == DbSections.Switches ? save.Switch(id) ? 1 : 0 : _section == DbSections.Variables ? save.Variable(id) : save.ItemCount(id);
+
+    private Comparison<int>? RecordOrder(string column, string[] names, SaveFile? save, NeedKind? kind, PageOverlay pages) => column switch
+    {
+        "No." => (a, b) => a.CompareTo(b),
+        "Name" => (a, b) => Natural.Compare(names[a], names[b]),
+        "In save" when save != null => (a, b) => Value(save, a).CompareTo(Value(save, b)),
+        "Conditions" when kind != null => (a, b) => pages.Value(kind.Value, a).CompareTo(pages.Value(kind.Value, b)),
+        _ => null,
+    };
 
     private int _newCount;
     private const float WidestPage = 58f, Split = 6f;
@@ -252,6 +283,9 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         string key = _section.Key;
         string filter = _filters.GetValueOrDefault(key, "");
         bool values = save != null && HasValues(_section);
+        var kind = ConditionValue.Kind(_section);
+        var pages = work.Pages;
+        bool framed = values || kind != null;
         float clear = ClearButtonSize + style.ItemInnerSpacing.X, only = values ? OptionRow.ControlWidth("Only set", null) + style.ItemSpacing.X : 0f;
         ImGui.SetNextItemWidth(-(clear + only));
         if (InputHint("##db_filter", FittingHint("Filter by name or number", "Filter"), ref filter, 128)) _filters[key] = filter;
@@ -265,8 +299,9 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         }
 
         string[] names = Names(db);
-        var listed = (_section, filter.Trim(), _onlySet && values, ShownVersion(db), _onlySet ? work.SaveVersion : 0);
-        if (listed != _rowsFor)
+        var listed = (_section, filter.Trim(), _onlySet && values, ShownVersion(db), values ? work.SaveVersion : 0, kind != null ? pages : null);
+        bool fresh = listed != _rowsFor;
+        if (fresh)
         {
             _rowsFor = listed;
             _rows.Clear();
@@ -276,29 +311,42 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
                 if (id < 1 || id >= names.Length) continue;
                 if (text.Length > 0 && !names[id].Contains(text, StringComparison.OrdinalIgnoreCase) && !_names[id].Contains(text, StringComparison.OrdinalIgnoreCase) &&
                     !id.ToString("0000").Contains(text, StringComparison.Ordinal)) continue;
-                if (listed.Item3 && !IsSet(save!, id)) continue;
+                if (listed.Item3 && Value(save!, id) == 0) continue;
                 _rows.Add(id);
             }
         }
         int picked = _picked.GetValueOrDefault(key);
         if (!db.Table(_section).ContainsKey(picked) && _rows.Count > 0) _picked[key] = picked = _rows[0];
+        int step = ImGui.IsKeyPressed(ImGuiKey.F5) ? 1 : ImGui.IsKeyPressed(ImGuiKey.F4) ? -1 : 0;
+        if (step != 0 && _rows.Count > 0 && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup))
+        {
+            int at = _rows.IndexOf(picked);
+            int to = at < 0 ? (step > 0 ? 0 : _rows.Count - 1) : Math.Clamp(at + step, 0, _rows.Count - 1);
+            if (to != at)
+            {
+                _picked[key] = picked = _rows[to];
+                _focusPicked = true;
+            }
+        }
 
-        bool many = _section != DbSections.Switches && _section != DbSections.Variables;
+        bool many = _section != DbSections.Switches && _section != DbSections.Variables && _section != DbSections.StringVariables;
         var io = ImGui.GetIO();
         bool free = !io.WantTextInput && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
         bool keys = ImGui.IsWindowFocused(ImGuiFocusedFlags.ChildWindows) && ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows) && free;
         float footer = ImGui.GetFrameHeightWithSpacing() * (many ? 3f : 2f);
-        if (ImGui.BeginTable(NumberedTable("##db_table", names.Length - 1), values ? 3 : 2, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, -footer)))
+        int columns = 2 + (values ? 1 : 0) + (kind != null ? 1 : 0);
+        if (ImGui.BeginTable(NumberedTable("##db_table", names.Length - 1), columns, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, -footer)))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             NumberColumn("No.", names.Length - 1);
             ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
-            if (values) ControlColumn("In save", _section == DbSections.Switches ? ImGui.GetFrameHeight() : NumberWidth);
-            HeadersRow();
+            if (values) ControlColumn("In save", SaveWidth);
+            if (kind != null) ControlColumn("Conditions", ConditionWidth(kind.Value));
+            HeadersRow("database", _rows, fresh, column => RecordOrder(column, names, save, kind, pages));
             if (_scrollToPicked)
             {
                 int at = _rows.IndexOf(picked);
-                float row = (values ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight()) + style.CellPadding.Y * 2f;
+                float row = (framed ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight()) + style.CellPadding.Y * 2f;
                 if (at >= 0) ImGui.SetScrollY(MathF.Max(0f, at * row - ImGui.GetWindowHeight() * 0.3f));
                 _scrollToPicked = false;
             }
@@ -312,7 +360,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
                     ImGui.PushID(id);
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    if (RowSelectable(Id(id.ToString("0000"), ""), id == picked, framed: values, overlap: true)) _picked[key] = picked = id;
+                    if (RowSelectable(Id(id.ToString("0000"), ""), id == picked, framed: framed, overlap: true)) _picked[key] = picked = id;
                     if (_focusPicked && id == picked)
                     {
                         _focusPicked = false;
@@ -320,12 +368,17 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
                     }
                     if (ImGui.IsItemHovered() && ImGui.IsMouseReleased(ImGuiMouseButton.Right)) (_picked[key], picked, _openRecordMenu) = (id, id, true);
                     ImGui.TableNextColumn();
-                    if (values) ImGui.AlignTextToFramePadding();
+                    if (framed) ImGui.AlignTextToFramePadding();
                     TextFitted(names[id]);
                     if (values)
                     {
                         ImGui.TableNextColumn();
                         DrawValue(save!, id);
+                    }
+                    if (kind != null)
+                    {
+                        ImGui.TableNextColumn();
+                        ConditionValue.Draw(work, kind.Value, id);
                     }
                     ImGui.PopID();
                 }
@@ -547,7 +600,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             _page = _section.Key;
             if (_section == DbSections.Actors) DrawActor(game, db, record);
             else if (_section == DbSections.Skills) DrawSkill(game, db, record);
-            else if (_section == DbSections.Switches || _section == DbSections.Variables) DrawNamed(game, def, record);
+            else if (_section == DbSections.Switches || _section == DbSections.Variables || _section == DbSections.StringVariables) DrawNamed(game, def, record);
             else if (_section == DbSections.Items) DrawItem(game, db, record);
             else if (_section == DbSections.Enemies) DrawEnemy(game, db, record, path);
             else if (_section == DbSections.Troops) DrawTroop(game, db, record, path);
@@ -576,8 +629,10 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             return use.Kind == UseKind.Write
                 ? (use.Op < 6 ? Writes[use.Op] : "writes") + (use.Value == int.MinValue ? " ..." : " " + use.Value)
                 : use.Value == int.MinValue ? "reads" : "if " + (use.Op < 6 ? Compares[use.Op] : "?") + " " + use.Value;
+        if (_section == DbSections.StringVariables) return use.Kind == UseKind.Write ? "writes" : "reads";
         if (_section == DbSections.Items) return use.Kind == UseKind.Write ? (use.Op == 0 ? "adds" : "removes") : "checks";
         if (_section == DbSections.Skills) return use.Kind == UseKind.Write ? (use.Op == 0 ? "learns" : "forgets") : "checks";
+        if (_section == DbSections.Actors) return use.Kind == UseKind.Write ? use.Op switch { 1 => "joins the party", 2 => "leaves the party", _ => "changes" } : "checks";
         if (_section == DbSections.States) return use.Kind == UseKind.Write ? (use.Op == 0 ? "adds" : "removes") : "checks";
         return "calls";
     }
@@ -639,7 +694,9 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             if (events && index != null)
                 _uses.AddRange(_section == DbSections.Switches ? index.SwitchUses(id)
                     : _section == DbSections.Variables ? index.VariableUses(id)
+                    : _section == DbSections.StringVariables ? index.StringUses(id)
                     : _section == DbSections.Items ? index.Items.GetValueOrDefault(id) ?? []
+                    : _section == DbSections.Actors ? index.Actors.GetValueOrDefault(id) ?? []
                     : _section == DbSections.Skills ? index.Skills.GetValueOrDefault(id) ?? []
                     : _section == DbSections.States ? index.States.GetValueOrDefault(id) ?? []
                     : index.CommonEventCalls.GetValueOrDefault(id) ?? []);
@@ -655,7 +712,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         InputHint("##uses_filter", FittingHint("Filter by name or number", "Filter"), ref _usesFilter, 128);
         ImGui.SameLine(0, style.ItemInnerSpacing.X);
         ClearButton("×##clear_uses_filter", "Clear the filter", ref _usesFilter);
-        var shown = ShownUses();
+        var shown = ShownUses(out bool fresh);
         if (shown.Count == 0)
         {
             ColoredText(Gray, "No row matches.");
@@ -665,7 +722,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Where", ImGuiTableColumnFlags.WidthFixed, MathF.Min(Em(26f), ImGui.GetContentRegionAvail().X - Em(9f)));
         ImGui.TableSetupColumn("What", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableHeadersRow();
+        HeadersRow("used_in", shown, fresh, UseOrder);
         (DbSection Section, int Id)? open = null;
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(shown.Count);
@@ -703,12 +760,13 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         if (open is { } to) Ask(to.Section, to.Id);
     }
 
-    private List<int> ShownUses()
+    private List<int> ShownUses(out bool fresh)
     {
         string filter = _usesFilter.Trim();
         int count = _references.Count + _uses.Count;
         var key = (_usesFor.Section, _usesFor.Id, _usesFor.Game, _usesFor.Indexed, count, filter, work.TranslationVersion);
-        if (key == _usesShownFor) return _usesShown;
+        fresh = key != _usesShownFor;
+        if (!fresh) return _usesShown;
         _usesShownFor = key;
         _usesShown.Clear();
         for (int row = 0; row < count; row++)
@@ -716,14 +774,17 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         return _usesShown;
     }
 
-    private bool RowMatches(int row, string filter)
+    private bool RowMatches(int row, string filter) =>
+        UseWhere(row).Contains(filter, StringComparison.OrdinalIgnoreCase) || UseWhat(row).Contains(filter, StringComparison.OrdinalIgnoreCase);
+
+    private string UseWhere(int row) => row < _references.Count ? _references[row].Where : work.Place(_uses[row - _references.Count].At);
+
+    private string UseWhat(int row) => row < _references.Count ? _references[row].What : UseText(_uses[row - _references.Count]);
+
+    private Comparison<int>? UseOrder(string column) => column switch
     {
-        if (row < _references.Count)
-        {
-            var reference = _references[row];
-            return reference.Where.Contains(filter, StringComparison.OrdinalIgnoreCase) || reference.What.Contains(filter, StringComparison.OrdinalIgnoreCase);
-        }
-        var use = _uses[row - _references.Count];
-        return work.Place(use.At).Contains(filter, StringComparison.OrdinalIgnoreCase) || UseText(use).Contains(filter, StringComparison.OrdinalIgnoreCase);
-    }
+        "Where" => ByText(_references.Count + _uses.Count, UseWhere),
+        "What" => ByText(_references.Count + _uses.Count, UseWhat),
+        _ => null,
+    };
 }

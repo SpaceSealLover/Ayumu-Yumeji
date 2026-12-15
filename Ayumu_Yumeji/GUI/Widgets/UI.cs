@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using Hexa.NET.ImGui;
 
@@ -103,12 +104,14 @@ internal static class UI
     private static readonly Dictionary<string, float> ColumnLeasts = [];
 
     public static void TextColumn(string label, float widest, ImGuiTableColumnFlags flags = ImGuiTableColumnFlags.None) =>
-        ImGui.TableSetupColumn(label, flags | ImGuiTableColumnFlags.WidthFixed, MathF.Max(widest, TextWidth(label)));
+        ImGui.TableSetupColumn(label, flags | ImGuiTableColumnFlags.WidthFixed, MathF.Max(widest, HeaderWidth(label)));
+
+    public static float HeaderWidth(string label) => TextWidth(label) is var text and > 0f ? text + SortRoom : 0f;
 
     public static void ControlColumn(string label, float width, bool stretch = false, float weight = 0f, ImGuiTableColumnFlags flags = ImGuiTableColumnFlags.None)
     {
         ImGui.TableSetupColumn(label, flags | (stretch ? ImGuiTableColumnFlags.WidthStretch : ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.NoResize),
-                               stretch ? weight : MathF.Max(width, TextWidth(label)));
+                               stretch ? weight : MathF.Max(width, HeaderWidth(label)));
         if (stretch) ColumnLeasts[label] = width;
     }
 
@@ -119,7 +122,7 @@ internal static class UI
         return new ImGuiTableColumnPtr((ImGuiTableColumn*)((byte*)table.Columns.Data + column * size));
     }
 
-    public static void HeadersRow()
+    public static void HeadersRow(string? sort = null)
     {
         var table = ImGuiP.GetCurrentTable();
         int count = table.ColumnsCount;
@@ -147,8 +150,146 @@ internal static class UI
         Hold(table, least, room);
         Span<float> kept = stackalloc float[count * 2];
         bool pinned = Pin(table, least, room, kept);
-        ImGui.TableHeadersRow();
+        Headers(table, sort);
         if (pinned) Unpin(table, least, kept);
+    }
+
+    public static Dictionary<string, (string Column, bool Down)> Sorts { get; set; } = [];
+
+    public static readonly StringComparer Natural = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
+
+    public static Comparison<int> ByText(int count, Func<int, string> text)
+    {
+        var texts = new string[count];
+        for (int i = 0; i < count; i++) texts[i] = text(i);
+        return (a, b) => Natural.Compare(texts[a], texts[b]);
+    }
+
+    private sealed class Order
+    {
+        public string? Clicked;
+        public (string Column, bool Down)? By;
+        public bool Waiting;
+        public object? Built, Shown;
+        public readonly HashSet<string> Columns = [];
+    }
+
+    private static readonly Dictionary<string, Order> Orders = [];
+
+    public static void HeadersRow<T>(string sort, List<T> rows, bool fresh, Func<string, Comparison<T>?> compare)
+    {
+        HeadersRow(sort);
+        var order = Orders[sort];
+        var by = Sorts.TryGetValue(sort, out var wanted) && order.Columns.Contains(wanted.Column) ? wanted : ((string Column, bool Down)?)null;
+        if (order.Built is not List<T> built || order.Shown is not List<T> shown)
+        {
+            (order.Built, order.Shown) = (built = [], shown = []);
+            fresh = true;
+        }
+        bool editing = ImGui.IsAnyItemActive();
+        fresh |= !rows.SequenceEqual(shown);
+        if (fresh)
+        {
+            built.Clear();
+            built.AddRange(rows);
+            if (by != null && by == order.By && editing && rows.Count == shown.Count && new HashSet<T>(shown).SetEquals(rows))
+            {
+                rows.Clear();
+                rows.AddRange(shown);
+                order.Waiting = true;
+                return;
+            }
+        }
+        else if (by == order.By && (!order.Waiting || editing)) return;
+        (order.By, order.Waiting) = (by, false);
+        rows.Clear();
+        rows.AddRange(built);
+        if (by is { } sorted && compare(sorted.Column) is { } compared) Stable(rows, compared, sorted.Down);
+        shown.Clear();
+        shown.AddRange(rows);
+    }
+
+    public static List<int> Sorted(string sort, int count, Func<string, Comparison<int>?> compare)
+    {
+        var rows = new List<int>(count);
+        for (int i = 0; i < count; i++) rows.Add(i);
+        if (Sorts.TryGetValue(sort, out var by) && compare(by.Column) is { } compared) Stable(rows, compared, by.Down);
+        return rows;
+    }
+
+    private static void Stable<T>(List<T> rows, Comparison<T> compare, bool down)
+    {
+        var placed = new (T Row, int At)[rows.Count];
+        for (int i = 0; i < placed.Length; i++) placed[i] = (rows[i], i);
+        Array.Sort(placed, (a, b) => compare(a.Row, b.Row) is var c and not 0 ? down ? -c : c : a.At.CompareTo(b.At));
+        for (int i = 0; i < placed.Length; i++) rows[i] = placed[i].Row;
+    }
+
+    private static void Headers(ImGuiTablePtr table, string? sort)
+    {
+        var order = sort == null ? null : Orders.TryGetValue(sort, out var kept) ? kept : Orders[sort] = new Order();
+        if (order?.Clicked is { } clicked)
+        {
+            order.Clicked = null;
+            if (!Sorts.TryGetValue(sort!, out var now) || now.Column != clicked) Sorts[sort!] = (clicked, false);
+            else if (!now.Down) Sorts[sort!] = (clicked, true);
+            else Sorts.Remove(sort!);
+        }
+        order?.Columns.Clear();
+        var by = sort != null && Sorts.TryGetValue(sort, out var chosen) ? chosen : default;
+        float height = ImGuiP.TableGetHeaderRowHeight(), room = SortRoom;
+        ImGui.TableNextRow(ImGuiTableRowFlags.Headers, height);
+        float top = ImGui.GetCursorScreenPos().Y;
+        uint plain = ImGui.GetColorU32(ImGuiCol.TableHeaderBg);
+        int count = table.ColumnsCount;
+        for (int i = 0; i < count; i++)
+        {
+            if (!ImGui.TableSetColumnIndex(i)) continue;
+            var flags = ImGui.TableGetColumnFlags(i);
+            string label = (flags & ImGuiTableColumnFlags.NoHeaderLabel) != 0 ? "" : ImGui.TableGetColumnNameS(i);
+            ImGui.PushID(i);
+            if (order == null || (flags & ImGuiTableColumnFlags.NoSort) != 0 || TextWidth(label) == 0f)
+            {
+                ImGui.PushStyleColor(ImGuiCol.HeaderHovered, plain);
+                ImGui.PushStyleColor(ImGuiCol.HeaderActive, plain);
+                ImGui.TableHeader(label);
+                ImGui.PopStyleColor(2);
+                ImGui.PopID();
+                continue;
+            }
+            float x = ImGui.GetCursorScreenPos().X;
+            string shown = Fit(label, ImGui.GetContentRegionAvail().X - (by.Column == label ? room : 0f));
+            ImGui.TableHeader(Id(shown, "###", label));
+            var column = TableColumn(table, i);
+            column.ContentMaxXHeadersIdeal = MathF.Max(column.ContentMaxXHeadersIdeal, x + TextWidth(label) + room);
+            var source = ImGui.GetCurrentContext().ActiveIdSource;
+            if (ImGui.IsItemDeactivated() && source == ImGuiInputSource.Mouse && MouseOver() || ImGui.IsItemActivated() && source != ImGuiInputSource.Mouse)
+                order.Clicked = label;
+            if (!ReferenceEquals(shown, label) && MouseOver()) WrappedTooltip(label);
+            order.Columns.Add(label);
+            if (by.Column == label) SortArrow(by.Down);
+            ImGui.PopID();
+        }
+        if (ImGui.IsMouseReleased(ImGuiMouseButton.Right) && ImGui.TableGetHoveredColumn() == count && ImGui.GetMousePos().Y is var y && y >= top && y < top + height)
+            ImGuiP.TableOpenContextMenu(count);
+    }
+
+    private static int ArrowSide => (int)MathF.Round(ImGui.GetFontSize() * 0.25f) * 2 + 1;
+
+    private static float SortRoom => ImGui.GetStyle().ItemInnerSpacing.X + ArrowSide;
+
+    private static void SortArrow(bool down)
+    {
+        Vector2 min = ImGui.GetItemRectMin(), max = ImGui.GetItemRectMax();
+        int side = ArrowSide, rows = side / 2 + 1;
+        float left = Whole(max.X - ImGui.GetStyle().CellPadding.X) - side, top = Whole((min.Y + max.Y - rows) * 0.5f);
+        var draw = ImGui.GetWindowDrawList();
+        uint color = ImGui.GetColorU32(ImGuiCol.Text);
+        for (int row = 0; row < rows; row++)
+        {
+            int inset = down ? row : rows - 1 - row;
+            draw.AddRectFilled(new Vector2(left + inset, top + row), new Vector2(left + side - inset, top + row + 1), color);
+        }
     }
 
     private static void Hold(ImGuiTablePtr table, ReadOnlySpan<float> least, float room)
@@ -338,6 +479,14 @@ internal static class UI
     // don't split numbers like -0.1.
     private const float TooltipWrapFontSizes = 25f;
 
+    public static bool BeginPanel(string name)
+    {
+        bool open = ImGui.Begin(name, ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoSavedSettings |
+            ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.AlwaysAutoResize);
+        ImGuiP.BringWindowToDisplayFront(ImGuiP.GetCurrentWindow());
+        return open;
+    }
+
     public static void WrappedTooltip(string desc)
     {
         ImGui.BeginTooltip();
@@ -472,14 +621,35 @@ internal static class UI
 
     public static Vector2 DialogAround(Vector2 inside) => inside + ImGui.GetStyle().WindowPadding * 2f + new Vector2(0f, ImGui.GetFrameHeight());
 
+    private static readonly Dictionary<uint, int> DialogOpenedAt = [];
+
     public static bool BeginDialog(string title)
     {
         var viewport = ImGui.GetMainViewport();
-        ImGui.SetNextWindowPos(viewport.WorkPos + viewport.WorkSize * 0.5f, ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
-        return ImGui.BeginPopupModal(title, ImGuiWindowFlags.AlwaysAutoResize);
+        uint id = ImGui.GetID(title);
+        int frame = ImGui.GetFrameCount();
+        bool settling = DialogOpenedAt.TryGetValue(id, out int openedAt) && frame - openedAt <= 1;
+        ImGui.SetNextWindowPos(viewport.WorkPos + viewport.WorkSize * 0.5f, settling ? ImGuiCond.Always : ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
+        if (!ImGui.BeginPopupModal(title, ImGuiWindowFlags.AlwaysAutoResize))
+        {
+            DialogOpenedAt.Remove(id);
+            return false;
+        }
+        if (ImGui.IsWindowAppearing()) DialogOpenedAt[id] = frame;
+        return true;
     }
 
     public static Vector2 DialogButton => new(Em(6f), 0f);
+
+    private const int MostListed = 12;
+
+    public static void DialogList(IReadOnlyList<string> names)
+    {
+        ImGui.Indent();
+        for (int i = 0; i < Math.Min(names.Count, MostListed); i++) ImGui.TextUnformatted(names[i]);
+        if (names.Count > MostListed) ImGui.TextUnformatted($"and {names.Count - MostListed} more");
+        ImGui.Unindent();
+    }
 
     public static bool CancelButton()
     {

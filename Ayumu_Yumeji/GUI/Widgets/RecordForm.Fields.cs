@@ -67,16 +67,17 @@ internal sealed partial class RecordForm
 
     public static void CloseRows() => EndFacts();
 
-    public bool TextBox(StructDef def, ChunkList c, string key, float width = Fill)
+    public bool TextBox(StructDef def, ChunkList c, string key, float width = Fill, string? hint = null)
     {
         var f = Field(def, key);
         string text = Text(c, f);
         ImGui.SetNextItemWidth(width);
         ImGui.BeginDisabled(Locked);
-        bool typed = Input(Id("##", key), ref text, 1024);
+        bool typed = hint == null ? Input(Id("##", key), ref text, 1024) : InputHint(Id("##", key), hint, ref text, 1024);
         ImGui.EndDisabled();
         if (!typed) return false;
-        LcfValue.SetText(c, f, text, _db.Encoding);
+        if (hint != null && text.Length == 0) c.Drop(f.Id);
+        else LcfValue.SetText(c, f, text, _db.Encoding);
         return Touched = true;
     }
 
@@ -90,6 +91,27 @@ internal sealed partial class RecordForm
         ImGui.EndDisabled();
         if (!typed) return false;
         LcfValue.SetInt(c, f, Math.Clamp(value, least, most));
+        return Touched = true;
+    }
+
+    public bool Optional(StructDef def, ChunkList c, string key, int least, int most, int usual, string hint, float width = Fill)
+    {
+        var f = Field(def, key);
+        int value = LcfValue.Int(c, f, _is2003);
+        string text = value == usual ? "" : value.ToString();
+        ImGui.SetNextItemWidth(width);
+        ImGui.BeginDisabled(Locked);
+        bool typed = InputHint(Id("##", key), hint, ref text, 16, ImGuiInputTextFlags.CharsDecimal);
+        ImGui.EndDisabled();
+        if (!typed) return false;
+        int to = usual;
+        if (text.Length > 0)
+        {
+            if (!int.TryParse(text, out int parsed)) return false;
+            to = Math.Clamp(parsed, least, most);
+        }
+        if (to == value) return false;
+        LcfValue.SetInt(c, f, to);
         return Touched = true;
     }
 
@@ -118,14 +140,14 @@ internal sealed partial class RecordForm
         return Touched = true;
     }
 
-    public bool Choice(StructDef def, ChunkList c, string key, string[] labels, float width = Fill)
+    public bool Choice(StructDef def, ChunkList c, string key, string[] labels, float width = Fill, int first = 0)
     {
         var f = Field(def, key);
-        int value = LcfValue.Int(c, f, _is2003);
+        int value = LcfValue.Int(c, f, _is2003) - first;
         ImGui.SetNextItemWidth(width);
         ImGui.BeginDisabled(Locked);
         int to = value;
-        if (ImGui.BeginCombo(Id("##", key), value >= 0 && value < labels.Length ? labels[value] : value.ToString()))
+        if (ImGui.BeginCombo(Id("##", key), value >= 0 && value < labels.Length ? labels[value] : (value + first).ToString()))
         {
             for (int i = 0; i < labels.Length; i++)
                 if (ImGui.Selectable(labels[i], i == value)) to = i;
@@ -133,7 +155,7 @@ internal sealed partial class RecordForm
         }
         ImGui.EndDisabled();
         if (to == value) return false;
-        LcfValue.SetInt(c, f, to);
+        LcfValue.SetInt(c, f, to + first);
         return Touched = true;
     }
 
@@ -255,7 +277,7 @@ internal sealed partial class RecordForm
     {
         bool playing = work.IsPlaying(folder, name);
         if (!PlayButton(id, playing)) return;
-        if (playing) work.Sounds.Stop();
+        if (playing) work.Player(folder).Stop();
         else work.PlaySound(folder, name, Part(sound, parts, "volume", 100), Part(sound, parts, "tempo", 100), Part(sound, parts, "balance", 50));
     }
 
@@ -395,11 +417,13 @@ internal readonly struct Bound(RecordForm form, StructDef def, ChunkList record)
     public string Str(string key) => form.Str(def, record, key);
     public void Set(string key, int value) => form.Set(def, record, key, value);
     public void Set(string key, string value) => form.Set(def, record, key, value);
-    public bool TextBox(string key, float width = Fill) => form.TextBox(def, record, key, width);
+    public bool TextBox(string key, float width = Fill, string? hint = null) => form.TextBox(def, record, key, width, hint);
+    public bool Optional(string key, int least, int most, int usual, string hint, float width = Fill) =>
+        form.Optional(def, record, key, least, most, usual, hint, width);
     public bool Number(string key, int least, int most, float width = 0f) => form.Number(def, record, key, least, most, width);
     public bool Slider(string key, int least, int most, float width = Fill, bool past = false) => form.Slider(def, record, key, least, most, width, past);
     public bool Check(string key, string label) => form.Check(def, record, key, label);
-    public bool Choice(string key, string[] labels, float width = Fill) => form.Choice(def, record, key, labels, width);
+    public bool Choice(string key, string[] labels, float width = Fill, int first = 0) => form.Choice(def, record, key, labels, width, first);
     public bool Radios(string key, string[] labels, bool down = false) => form.Radios(def, record, key, labels, down);
     public bool Pick(string key, float width = Fill, bool none = false) => form.Pick(def, record, key, width, none);
     public bool File(string key, float width = Fill) => form.File(def, record, key, width);

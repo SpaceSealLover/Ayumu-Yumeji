@@ -10,9 +10,18 @@ public sealed class PageOverlay : IPageState
 
     private PageOverlay(IPageState under, Dictionary<Fact, int> set) => (Under, _set) = (under, set);
 
+    public static PageOverlay From(IPageState under, IEnumerable<(NeedKind Kind, int Id, int Value)> facts)
+    {
+        var set = new Dictionary<Fact, int>();
+        foreach (var (kind, id, value) in facts) set[new Fact(kind, id)] = value;
+        return new PageOverlay(under, set);
+    }
+
     public IPageState Under { get; }
 
     public bool Changed => _set.Any(fact => Of(Under, fact.Key) != fact.Value);
+
+    public IEnumerable<(NeedKind Kind, int Id, int Value)> Facts => _set.Select(fact => (fact.Key.Kind, fact.Key.Id, fact.Value));
 
     public bool Switch(int id) => Value(new Fact(NeedKind.Switch, id)) != 0;
 
@@ -26,6 +35,19 @@ public sealed class PageOverlay : IPageState
 
     public PageOverlay On(IPageState under) => new(under, _set);
 
+    public int Value(NeedKind kind, int id) => Value(new Fact(kind, id));
+
+    public int Beneath(NeedKind kind, int id) => Of(Under, new Fact(kind, id));
+
+    public PageOverlay With(NeedKind kind, int id, int value)
+    {
+        var fact = new Fact(kind, id);
+        var set = new Dictionary<Fact, int>(_set);
+        if (value == Of(Under, fact)) set.Remove(fact);
+        else set[fact] = value;
+        return new PageOverlay(Under, set);
+    }
+
     public (PageOverlay? Shown, EventPage? Instead, bool Always) Show(MapEvent ev, EventPage page, bool is2003)
     {
         if (PageRules.Active(ev, this, is2003) == page) return (this, null, false);
@@ -34,10 +56,7 @@ public sealed class PageOverlay : IPageState
         var later = ev.Pages.GetRange(at + 1, ev.Pages.Count - at - 1);
         var read = new HashSet<Fact>();
         foreach (var c in later.Select(other => other.Condition).Append(wanted))
-        {
-            foreach (var literal in Literals(c)) read.Add(literal.Fact);
-            if (UsesVariable(c)) read.Add(new Fact(NeedKind.Variable, c.Variable));
-        }
+            foreach (var (_, kind, id) in PageRules.Reads(c, is2003)) read.Add(new Fact(kind, id));
         var set = _set.Where(fact => !read.Contains(fact.Key)).ToDictionary();
         var trial = new PageOverlay(Under, set);
         bool Holds(PageCondition c) => PageRules.Holds(c, trial, is2003);
@@ -51,11 +70,11 @@ public sealed class PageOverlay : IPageState
             return result;
         }
 
-        foreach (var (bit, fact, hold, _) in Literals(wanted))
+        foreach (var (bit, fact, hold, _) in Literals(wanted, is2003))
             if (!Holds(wanted with { Flags = bit })) set[fact] = hold;
 
         var plain = wanted with { Flags = wanted.Flags & ~PageCondition.UsesVariable };
-        var stuck = later.Where(other => !Literals(other.Condition).Any(literal =>
+        var stuck = later.Where(other => !Literals(other.Condition, is2003).Any(literal =>
             With(literal.Fact, literal.Fail, () => !Holds(other.Condition with { Flags = literal.Bit }) && Holds(plain)))).ToHashSet();
 
         PageCondition Own(int id) => UsesVariable(wanted) && wanted.Variable == id ? wanted with { Flags = PageCondition.UsesVariable } : PageCondition.None;
@@ -89,7 +108,7 @@ public sealed class PageOverlay : IPageState
         foreach (var other in later)
         {
             if (!Holds(other.Condition)) continue;
-            foreach (var (_, fact, _, fail) in Literals(other.Condition))
+            foreach (var (_, fact, _, fail) in Literals(other.Condition, is2003))
                 if (With(fact, fail, () => !Holds(other.Condition) && Holds(wanted)))
                 {
                     set[fact] = fail;
@@ -108,14 +127,14 @@ public sealed class PageOverlay : IPageState
 
     private static bool UsesVariable(PageCondition c) => (c.Flags & PageCondition.UsesVariable) != 0;
 
-    private static IEnumerable<(int Bit, Fact Fact, int Hold, int Fail)> Literals(PageCondition c)
+    private static IEnumerable<(int Bit, Fact Fact, int Hold, int Fail)> Literals(PageCondition c, bool is2003)
     {
-        if ((c.Flags & PageCondition.UsesSwitchA) != 0) yield return (PageCondition.UsesSwitchA, new Fact(NeedKind.Switch, c.SwitchA), 1, 0);
-        if ((c.Flags & PageCondition.UsesSwitchB) != 0) yield return (PageCondition.UsesSwitchB, new Fact(NeedKind.Switch, c.SwitchB), 1, 0);
-        if ((c.Flags & PageCondition.UsesItem) != 0) yield return (PageCondition.UsesItem, new Fact(NeedKind.Item, c.Item), 1, 0);
-        if ((c.Flags & PageCondition.UsesActor) != 0) yield return (PageCondition.UsesActor, new Fact(NeedKind.Actor, c.Actor), 1, 0);
-        if ((c.Flags & PageCondition.UsesTimer) != 0) yield return (PageCondition.UsesTimer, new Fact(NeedKind.Other, 1), c.Timer, c.Timer + 1);
-        if ((c.Flags & PageCondition.UsesTimer2) != 0) yield return (PageCondition.UsesTimer2, new Fact(NeedKind.Other, 2), c.Timer2, c.Timer2 + 1);
+        foreach (var (bit, kind, id) in PageRules.Reads(c, is2003))
+        {
+            if (bit == PageCondition.UsesVariable) continue;
+            int hold = kind != NeedKind.Other ? 1 : id == 1 ? c.Timer : c.Timer2;
+            yield return (bit, new Fact(kind, id), hold, kind != NeedKind.Other ? 0 : hold + 1);
+        }
     }
 
     private int Value(Fact fact) => _set.TryGetValue(fact, out int value) ? value : Of(Under, fact);

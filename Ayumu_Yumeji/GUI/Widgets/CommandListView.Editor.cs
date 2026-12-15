@@ -28,22 +28,25 @@ internal sealed partial class CommandListView
     // A Key Input with 10 arguments in an RPG Maker 2003 game was written by RPG Maker 2000 and uses its layout.
     private CommandDef? Form(int code, bool is2003) => CommandForms.Of(code, is2003 && !(code == Cmd.KeyInput && _editArgs.Count == 10));
 
-    private static bool HasEditor(int code, bool is2003) =>
-        !CommandEdit.Known(code) || CommandForms.Of(code, is2003) is { } def && (def.Params.Length > 0 || def.HasText);
+    private static bool HasEditor(int code, bool is2003, bool maniac, IReadOnlyList<int> args) =>
+        !CommandEdit.Known(code) ||
+        CommandForms.Of(code, is2003) is { } def && (def.HasText || Array.Exists(def.Params, param => !param.Maniac || maniac || param.ManiacHeld(args)));
 
     private void BeginEdit(Workspace work, int line)
     {
         if (work.Game is not { } game || !CommandEdit.Movable(_commands, line)) return;
-        bool is2003 = game.Database.Is2003;
+        bool is2003 = game.Runtime.Commands2003;
         int head = CommandEdit.Head(_commands, line);
         Choose(head);
-        if (!HasEditor(_commands[head].Code, is2003)) return;
+        if (!HasEditor(_commands[head].Code, is2003, game.Runtime.Maniac, _commands[head].Args)) return;
         _editAdded = false;
         _editHead = head;
         var c = _commands[_editHead];
         _editCode = c.Code;
         _editText = CommandEdit.Text(_commands, _editHead, game.Encoding);
         _editArgs.Clear();
+        _expressions.Clear();
+        _expressionErrors.Clear();
         _editArgs.AddRange(c.Args);
         if (c.Code is Cmd.Branch or Cmd.BattleBranch)
         {
@@ -57,18 +60,48 @@ internal sealed partial class CommandListView
             while (_editArgs.Count < 6) _editArgs.Add(0);
             while (_editArgs.Count < 10) _editArgs.Add(directions);
         }
+        _editOriginal = _editArgs.Count;
+        Array.Fill(_editPieces, "");
+        if (Form(c.Code, is2003) is { HasPieces: true } form)
+        {
+            string[] held = form.PieceTexts(_editText, _editArgs);
+            int at = 0;
+            foreach (var piece in form.Pieces(_editArgs)) _editPieces[piece.Index] = held[at++];
+        }
         _eventLabels.Clear();
         _placeLines.Clear();
         (_editRouteStale, _editChoicesStale, _tilesetStale) = (true, true, true);
         _openEdit = true;
     }
 
+    private void Pad(CommandDef def, int count)
+    {
+        while (_editArgs.Count < count) _editArgs.Add(def.Absent(_editArgs, _editArgs.Count));
+    }
+
+    private readonly string[] _editPieces = new string[TextPieces.Segments];
+
+    private string EditedText(CommandDef? def) =>
+        def is { HasPieces: true } ? string.Concat(def.Pieces(_editArgs).Select(piece => _editPieces[piece.Index]))
+        : def is { TextWhen.Length: > 0 } && !def.TextUsed(_editArgs) ? "" : _editText;
+
+    private int[] EditedArgs(CommandDef? def) => [.. _editArgs.Take(def?.Kept(_editArgs, _editOriginal) ?? _editArgs.Count)];
+
+    private bool _maniac;
+
     private bool Shown(ParamDef param, bool is2003) =>
-        param.Used(_editArgs) && (!param.Only2003 || is2003 || (param.Index < _editArgs.Count && _editArgs[param.Index] != 0));
+        param.Used(_editArgs) && (!param.Only2003 || is2003 || param.Read(_editArgs) != 0) &&
+        (!param.Maniac || _maniac || Form(_editCode, is2003)?.ManiacOnly(param, _editArgs) == true) && !(param.Plain && _maniac);
+
+    private bool TextShown(CommandDef def, bool is2003) =>
+        def.TextUsed(_editArgs) && !(def.TextAdded && def.TextWhen.All(when => when.Any(condition =>
+            Array.Exists(def.Params, param => param.Maniac && param.Slot == condition.Slot && !Shown(param, is2003)))));
 
     private bool ChoiceShown(ParamDef param, int choice, bool is2003) =>
-        is2003 || choice >= param.ChoiceOnly2003.Length || !param.ChoiceOnly2003[choice] ||
-        (param.Index < _editArgs.Count && _editArgs[param.Index] == param.First + choice);
+        param.Choices[choice].Length > 0 &&
+        (is2003 || choice >= param.ChoiceOnly2003.Length || !param.ChoiceOnly2003[choice] ||
+        param.Read(_editArgs) == param.First + choice) &&
+        (_maniac || choice >= param.ChoiceManiac.Length || !param.ChoiceManiac[choice] || param.Read(_editArgs) == param.First + choice);
 
     private void DrawEditor(Workspace work)
     {
@@ -89,7 +122,8 @@ internal sealed partial class CommandListView
             return;
         }
         var encoding = game.Encoding;
-        bool is2003 = game.Database.Is2003, lines = _editCode is Cmd.ShowMessage or Cmd.Comment;
+        bool is2003 = game.Runtime.Commands2003, lines = _editCode is Cmd.ShowMessage or Cmd.Comment or Cmd.Script;
+        _maniac = game.Runtime.Maniac;
         var def = Form(_editCode, is2003);
         bool focus = ImGui.IsWindowAppearing();
         Sources(game, work);
@@ -97,8 +131,12 @@ internal sealed partial class CommandListView
         {
             int need = def.TextIndex + 1;
             foreach (var param in def.Params)
-                if (Shown(param, is2003)) need = Math.Max(need, param.Index + param.Span);
-            while (_editArgs.Count < need) _editArgs.Add(0);
+                if (Shown(param, is2003))
+                {
+                    if (param.Kind == ParamKind.Expression && param.Shift >= 0) Anchor(def, param, is2003);
+                    need = Math.Max(need, param.At(_editArgs) + param.Length(_editArgs));
+                }
+            Pad(def, need);
         }
         _field = Layout(def, is2003, Em(lines ? 34f : 26f));
 
@@ -106,7 +144,7 @@ internal sealed partial class CommandListView
         if (def == null) label = LabelWidth("Text", "Parameters");
         else
         {
-            if (def.TextUsed(_editArgs)) label = LabelWidth(def.TextLabel);
+            if (TextShown(def, is2003)) label = LabelWidth(def.TextLabel);
             foreach (var param in def.Params)
                 if (!param.SameRow && Shown(param, is2003)) label = MathF.Max(label, LabelWidth(param.Kind == ParamKind.Flag ? param.Group : param.Label));
         }
@@ -144,7 +182,7 @@ internal sealed partial class CommandListView
             FormLabel("Text", label);
             ImGui.SetNextItemWidth(_field);
             Input("##text", ref _editText, 1024);
-            DrawParameters(label);
+            DrawParameters(label, 0);
         }
         else if (_editCode == Cmd.Teleport)
         {
@@ -159,7 +197,7 @@ internal sealed partial class CommandListView
         else
         {
             string? group = null;
-            bool text = def.TextUsed(_editArgs);
+            bool text = TextShown(def, is2003);
             foreach (var row in _rows)
             {
                 if (text && row.First >= def.TextAfter)
@@ -219,16 +257,18 @@ internal sealed partial class CommandListView
         bool enter = !_locked && EnterKey() && ImGui.GetFrameCount() - NamePicker.PickedAt > 1 && !(_editCode == Cmd.Teleport && _places.TookEnter) &&
                      (io.KeyCtrl ? ImGui.IsWindowFocused(ImGuiFocusedFlags.ChildWindows | ImGuiFocusedFlags.NoPopupHierarchy)
                                  : ImGui.IsWindowFocused() && !lines && (io.WantTextInput || !io.NavVisible));
-        var edited = new EventCommand(_editCode, 0, encoding.GetBytes(_editText), [.. _editArgs]);
+        var edited = new EventCommand(_editCode, 0, encoding.GetBytes(EditedText(def)), EditedArgs(def));
         var problems = CommandRules.Check(edited, Rules(work, game, _mapId));
         foreach (var problem in problems) ColoredText(problem.Error ? Red : Yellow, problem.Text);
+        string[] unreadable = [.. ExpressionErrors(def)];
+        foreach (string unread in unreadable) ColoredText(Red, unread);
         if (CommandRules.Note(edited, game.Runtime, is2003) is { } note)
         {
-            ImGui.PushTextWrapPos(0f);
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + label + _field);
             ColoredText(Theme.Beyond, note);
             ImGui.PopTextWrapPos();
         }
-        bool refused = problems.Exists(p => p.Error);
+        bool refused = problems.Exists(p => p.Error) || unreadable.Length > 0;
         ImGui.BeginDisabled(refused || _locked);
         bool ok = Theme.PrimaryButton("OK", DialogButton);
         ImGui.EndDisabled();
@@ -237,7 +277,7 @@ internal sealed partial class CommandListView
             // Older engines read one value for all four direction keys. Set it if any of them is allowed.
             if (_editCode == Cmd.KeyInput && def == CommandForms.Of(Cmd.KeyInput) && _editArgs.Count >= 10)
                 _editArgs[2] = _editArgs[6] != 0 || _editArgs[7] != 0 || _editArgs[8] != 0 || _editArgs[9] != 0 ? 1 : 0;
-            var replaced = CommandEdit.Replace(_commands, _editHead, _editCode, _editText, [.. _editArgs], encoding,
+            var replaced = CommandEdit.Replace(_commands, _editHead, _editCode, EditedText(def), EditedArgs(def), encoding,
                                                _editCode == Cmd.ShowChoice ? Options() : null);
             _picked = _editAdded ? Math.Min(CommandEdit.End(replaced, _editHead), replaced.Length - 1) : _editHead;
             _takeKeys = true;
@@ -256,39 +296,171 @@ internal sealed partial class CommandListView
         ImGui.EndPopup();
     }
 
-    private void DrawParameters(float label)
+    private void DrawParameters(float label, int from)
     {
         float inner = ImGui.GetStyle().ItemInnerSpacing.X;
-        for (int i = 0; i < _editArgs.Count; i++)
+        for (int i = from; i < _editArgs.Count; i++)
         {
-            if (i % 4 == 0) FormLabel(i == 0 ? "Parameters" : "", label);
+            if ((i - from) % 4 == 0) FormLabel(i == from ? "Parameters" : "", label);
             else ImGui.SameLine(0, inner);
             int value = _editArgs[i];
             ImGui.SetNextItemWidth(NumberWidth);
             if (ImGui.InputInt(Id("##number", i.ToString()), ref value, 0, 0)) _editArgs[i] = value;
         }
-        FormLabel(_editArgs.Count == 0 ? "Parameters" : "", label);
+        FormLabel(_editArgs.Count == from ? "Parameters" : "", label);
         if (ImGui.Button("Add")) _editArgs.Add(0);
         ImGui.SameLine(0, inner);
-        ImGui.BeginDisabled(_editArgs.Count == 0);
+        ImGui.BeginDisabled(_editArgs.Count == from);
         if (ImGui.Button("Remove")) _editArgs.RemoveAt(_editArgs.Count - 1);
         ImGui.EndDisabled();
     }
 
+    private void Anchor(CommandDef def, ParamDef param, bool is2003)
+    {
+        int floor = 0;
+        foreach (var other in def.Params)
+            if (other != param && Shown(other, is2003)) floor = Math.Max(floor, other.At(_editArgs) + other.Length(_editArgs));
+        if (param.Shift < _editArgs.Count && _editArgs[param.Shift] < floor) _editArgs[param.Shift] = floor;
+    }
+
+    private readonly Dictionary<int, string> _expressions = [], _expressionErrors = [];
+
+    private void DrawExpression(CommandDef def, ParamDef param, float label)
+    {
+        int key = Array.IndexOf(def.Params, param), at = param.At(_editArgs);
+        bool many = param.Kind == ParamKind.ExpressionList;
+        if (!_expressions.ContainsKey(key))
+        {
+            bool read = ManiacExpression.TryRead([.. _editArgs.Skip(at).Take(param.Length(_editArgs))], many, out string held, out var failure);
+            _expressions[key] = held;
+            if (!read) _expressionErrors[key] = failure.Text;
+        }
+        string text = _expressions[key];
+        FormLabel(param.Label, label);
+        var style = ImGui.GetStyle();
+        if (ImGui.InputTextMultiline(Id("##expression", key.ToString()), ref text, 2048, new Vector2(_field, ImGui.GetTextLineHeight() * 3f + style.FramePadding.Y * 2f)))
+        {
+            _expressions[key] = text;
+            if (!ManiacExpression.TryWrite(text, many, out int[] words, out var error)) _expressionErrors[key] = error.Text;
+            else
+            {
+                _expressionErrors.Remove(key);
+                int old = param.Length(_editArgs);
+                _editArgs.RemoveRange(at, old);
+                _editArgs.InsertRange(at, words);
+                if (param.Kind == ParamKind.Expression) _editArgs[at - 1] = words.Length;
+                foreach (var pointed in def.Params)
+                    if (pointed.Shift >= 0 && pointed != param && pointed.Used(_editArgs) && _editArgs[pointed.Shift] >= at + old)
+                        _editArgs[pointed.Shift] += words.Length - old;
+            }
+        }
+    }
+
+    private IEnumerable<string> ExpressionErrors(CommandDef? def) =>
+        def == null ? [] : _expressionErrors.Where(held => held.Key < def.Params.Length && def.Params[held.Key].Used(_editArgs)).Select(held => held.Value);
+
+    private void DrawEvents(ParamDef param, float label)
+    {
+        float inner = ImGui.GetStyle().ItemInnerSpacing.X, remove = ButtonWidth("Remove") + inner;
+        int first = param.At(_editArgs), count = param.Length(_editArgs);
+        for (int i = 0; i < count; i++)
+        {
+            FormLabel("", label);
+            ImGui.PushID(i);
+            int value = _editArgs[first + i];
+            DrawTarget(false, ref value, _field - remove);
+            _editArgs[first + i] = value;
+            ImGui.SameLine(0, inner);
+            bool removed = ImGui.Button("Remove");
+            ImGui.PopID();
+            if (!removed) continue;
+            _editArgs.RemoveAt(first + i);
+            _editArgs[param.Counted]--;
+            return;
+        }
+        FormLabel("", label);
+        if (!ImGui.Button("Add")) return;
+        _editArgs.Insert(first + count, 1);
+        _editArgs[param.Counted]++;
+    }
+
+    private void DrawResults(Game game, Workspace work, CommandDef def, ParamDef param, float label, bool is2003)
+    {
+        float inner = ImGui.GetStyle().ItemInnerSpacing.X, remove = ButtonWidth("Remove") + inner, kind = ChoiceFit(CommandForms.ResultNames);
+        int first = param.At(_editArgs), count = param.Length(_editArgs) / 2;
+        for (int i = 0; i < count; i++)
+        {
+            FormLabel(i == 0 ? param.Label : "", label);
+            ImGui.PushID(i);
+            int type = _editArgs[first + i * 2], id = _editArgs[first + i * 2 + 1];
+            ImGui.SetNextItemWidth(kind);
+            if (ImGui.BeginCombo("##type", type >= 0 && type < CommandForms.ResultNames.Length ? CommandForms.ResultNames[type] : type.ToString()))
+            {
+                for (int k = 0; k < CommandForms.ResultNames.Length; k++)
+                    if (ImGui.Selectable(CommandForms.ResultNames[k], k == type) && k != type) (_editArgs[first + i * 2], _editArgs[first + i * 2 + 1]) = (k, 1);
+                ImGui.EndCombo();
+            }
+            ImGui.SameLine(0, inner);
+            if (DrawParam(game, work, def, ResultPickers.ElementAtOrDefault(type) ?? ResultNumber, ref id, _field - kind - remove - inner, true, is2003))
+                _editArgs[first + i * 2 + 1] = id;
+            ImGui.SameLine(0, inner);
+            bool removed = ImGui.Button("Remove");
+            ImGui.PopID();
+            if (!removed) continue;
+            _editArgs.RemoveRange(first + i * 2, 2);
+            _editArgs[param.Counted]--;
+            return;
+        }
+        FormLabel(count == 0 ? param.Label : "", label);
+        if (!ImGui.Button("Add")) return;
+        _editArgs.InsertRange(first + count * 2, [2, 1]);
+        _editArgs[param.Counted]++;
+    }
+
+    private void DrawJson(float label)
+    {
+        bool pathText = _editArgs[8] == 0, jsonText = _editArgs[2] == 0;
+        int split = pathText ? Math.Clamp(_editArgs[9], 0, _editText.Length) : 0;
+        string path = pathText ? _editText[..split] : "", json = jsonText ? _editText[split..] : "";
+        bool typed = false;
+        if (pathText)
+        {
+            FormLabel("Path text", label);
+            ImGui.SetNextItemWidth(_field);
+            typed |= Input("##path", ref path, 1024);
+        }
+        if (jsonText)
+        {
+            FormLabel("JSON text", label);
+            ImGui.SetNextItemWidth(_field);
+            typed |= Input("##json", ref json, 4096);
+        }
+        if (!typed) return;
+        _editText = path + json;
+        if (pathText) _editArgs[9] = path.Length;
+        if (jsonText) _editArgs[3] = json.Length;
+    }
+
     private void DrawText(Game game, Workspace work, CommandDef def, float label, ref bool focus)
     {
+        if (_editCode == Cmd.ProcessJson)
+        {
+            DrawJson(label);
+            return;
+        }
         var style = ImGui.GetStyle();
         float inner = style.ItemInnerSpacing.X;
         FormLabel(def.TextLabel, label);
-        if (def.TextIndex >= 0)
+        string folder = def.FolderFor(_editArgs);
+        if (def.TextIndex >= 0 && !Resources.IsSound(folder))
         {
-            bool face = def.TextFolder == "FaceSet";
+            bool face = folder == "FaceSet";
             uint field = ImGui.GetID("##graphic");
             Vector2 size = face ? new Vector2(Em(6f)) : new Vector2(Em(4.5f), Em(6f));
             Vector2 at = GameArt.Box("##graphic", size);
             bool ask = ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
             int index = _editArgs[def.TextIndex];
-            if (_editText.Length > 0 && work.Previews.Get(game, def.TextFolder, _editText) is { } sheet)
+            if (_editText.Length > 0 && work.Previews.Get(game, folder, _editText) is { } sheet)
             {
                 var dl = ImGui.GetWindowDrawList();
                 if (face) GameArt.Face(dl, sheet, index, at + Vector2.One, size - new Vector2(2f));
@@ -300,7 +472,7 @@ internal sealed partial class CommandListView
             ImGui.TextUnformatted(_editText.Length == 0 ? "(none)" : _editText);
             ask |= ImGui.Button("Set...");
             ImGui.EndGroup();
-            if (ask) _graphics.Ask(field, def.TextLabel, def.TextFolder, _editText, index, face ? GraphicKind.Face : GraphicKind.Character);
+            if (ask) _graphics.Ask(field, def.TextLabel, folder, _editText, index, face ? GraphicKind.Face : GraphicKind.Character);
             if (_graphics.Took(field, out string name, out int picked)) (_editText, _editArgs[def.TextIndex]) = (name, picked);
             return;
         }
@@ -314,21 +486,21 @@ internal sealed partial class CommandListView
             if (_editCode == Cmd.ShowMessage) DrawMessage();
             else ImGui.InputTextMultiline("##text", ref _editText, 4096, new Vector2(_field, ImGui.GetTextLineHeight() * 8f + style.FramePadding.Y * 2f));
         }
-        else if (def.TextFolder.Length > 0)
+        else if (folder.Length > 0)
         {
-            bool audio = def.TextFolder is "Music" or "Sound";
+            bool audio = folder is "Music" or "Sound";
             string file = audio && _editText == "(OFF)" ? "" : _editText;
             ImGui.SetNextItemWidth(_field);
-            if (NamePicker.Name("##text", ref file, Files(game, def.TextFolder), audio ? "(OFF)" : "(none)", Pictures(game, work, def.TextFolder)))
+            if (NamePicker.Name("##text", ref file, Files(game, folder), audio ? "(OFF)" : "(none)", Pictures(game, work, folder)))
                 _editText = audio && file.Length == 0 ? "(OFF)" : file;
             if (!audio) return;
             ImGui.SameLine(0, inner);
-            bool playing = work.IsPlaying(def.TextFolder, _editText);
+            bool playing = work.IsPlaying(folder, _editText);
             if (!PlayButton("##play", playing)) return;
-            int at = _editCode switch { Cmd.PlayBgm => 1, Cmd.SystemBgm => 2, Cmd.SystemSe => 1, _ => 0 };
+            int at = _editCode switch { Cmd.PlayBgm => 1, Cmd.SystemBgm => 2, Cmd.SystemSe => 1, Cmd.AddMoveRoute => 2, _ => 0 };
             int Number(int index, int fallback) => index < _editArgs.Count ? _editArgs[index] : fallback;
-            if (playing) work.Sounds.Stop();
-            else work.PlaySound(def.TextFolder, _editText, Number(at, 100), Number(at + 1, 100), Number(at + 2, 50));
+            if (playing) work.Player(folder).Stop();
+            else work.PlaySound(folder, _editText, Number(at, 100), Number(at + 1, 100), Number(at + 2, 50));
         }
         else
         {
@@ -337,48 +509,11 @@ internal sealed partial class CommandListView
         }
     }
 
-    private const int FaceColumns = 38, PlainColumns = 50;
-    private const string Fifty = "00000000000000000000000000000000000000000000000000";
-    private string? _fixedFor;
-    private bool _fixed;
-
     private void DrawMessage()
     {
-        var style = ImGui.GetStyle();
-        var font = ImGuiApp.FixedFont;
-        if (_fixedFor != _editText) (_fixedFor, _fixed) = (_editText, !font.IsNull && Shows(font, _editText));
-        if (_fixed) ImGui.PushFont(font, 0f);
-        float column = _fixed ? ImGui.CalcTextSize(Fifty).X / Fifty.Length : ImGui.GetFontSize() * 0.5f;
-        uint id = ImGui.GetID("##text");
-        ImGui.InputTextMultiline("##text", ref _editText, 4096, new Vector2(_field, ImGui.GetTextLineHeight() * 4f + style.FramePadding.Y * 2f));
-        if (_fixed) ImGui.PopFont();
-
-        var typing = ImGuiP.GetActiveID() == id ? ImGuiP.GetInputTextState(id) : default;
-        float scrolled = typing.IsNull ? 0f : typing.Scroll.X;
-        var children = ImGuiP.GetCurrentWindow().DC.ChildWindows;
-        for (int i = 0; i < children.Size; i++)
-        {
-            var box = children[i];
-            if (box.ChildId != id) continue;
-            var dl = box.DrawList;
-            Vector2 min = box.InnerClipRect.Min, max = box.InnerClipRect.Max;
-            float left = box.Pos.X + style.FramePadding.X - scrolled;
-            uint grey = ImGui.GetColorU32(ImGuiCol.TextDisabled, 0.6f);
-            dl.PushClipRect(min, max, true);
-            foreach (int columns in (ReadOnlySpan<int>)[FaceColumns, PlainColumns])
-            {
-                float x = MathF.Round(left + columns * column);
-                dl.AddRectFilled(new Vector2(x, min.Y), new Vector2(x + 1f, max.Y), grey);
-            }
-            dl.PopClipRect();
-        }
-    }
-
-    private static bool Shows(ImFontPtr font, string text)
-    {
-        foreach (var rune in text.EnumerateRunes())
-            if (rune.Value >= 0x20 && !font.IsGlyphInFont((uint)rune.Value)) return false;
-        return true;
+        var guides = TextGuides.Begin(_editText, TextGuides.Message);
+        ImGui.InputTextMultiline("##text", ref _editText, 4096, new Vector2(_field, ImGui.GetTextLineHeight() * 4f + ImGui.GetStyle().FramePadding.Y * 2f));
+        guides.End("##text");
     }
 
     private void DrawRow(Game game, Workspace work, CommandDef def, Row row, float label, bool is2003, ref string? group, ref bool focus)
@@ -388,7 +523,27 @@ internal sealed partial class CommandListView
         var lead = def.Params[first];
         for (int k = first; k <= last; k++)
             if (k == first || Shown(def.Params[k], is2003))
-                while (_editArgs.Count < def.Params[k].Index + def.Params[k].Span) _editArgs.Add(0);
+                Pad(def, def.Params[k].At(_editArgs) + def.Params[k].Length(_editArgs));
+        if (lead.Kind == ParamKind.Events)
+        {
+            DrawEvents(lead, label);
+            return;
+        }
+        if (lead.Kind == ParamKind.Results)
+        {
+            DrawResults(game, work, def, lead, label, is2003);
+            return;
+        }
+        if (lead.Kind == ParamKind.Rest)
+        {
+            DrawParameters(label, lead.Index);
+            return;
+        }
+        if (lead.Kind is ParamKind.Expression or ParamKind.ExpressionTail or ParamKind.ExpressionList)
+        {
+            DrawExpression(def, lead, label);
+            return;
+        }
         if (lead.Kind == ParamKind.Flag)
         {
             FormLabel(lead.Group == group ? "" : lead.Group, label);
@@ -396,13 +551,19 @@ internal sealed partial class CommandListView
         }
         else
         {
+            if (lead.Group.Length > 0 && lead.Group != group)
+            {
+                ImGui.AlignTextToFramePadding();
+                ImGui.TextUnformatted(lead.Group);
+            }
             if (lead.Kind == ParamKind.Tile && Chipset(game, work) != null) ImGui.SetCursorPosY(ImGui.GetCursorPosY() + TileLift);
             FormLabel(lead.Label, label);
-            group = null;
+            group = lead.Group.Length > 0 ? lead.Group : null;
         }
 
         var (taken, open) = Measure(def, row, is2003);
         float share = open > 0 ? MathF.Max(Em(8f), (_field - taken) / open) : 0f;
+        float start = ImGui.GetCursorPosX();
 
         for (int k = first; k <= last; k++)
         {
@@ -411,24 +572,30 @@ internal sealed partial class CommandListView
             {
                 if (!Shown(param, is2003)) continue;
                 float pad = param.Label.Length > 0 ? _joint - TextWidth(param.Label) : 0f, before = MathF.Floor(pad * 0.5f);
-                ImGui.SameLine(0, inner + before);
+                if (param.Kind == ParamKind.Options && param.Label.Length == 0) ImGui.SameLine(MathF.Round(start + _field - Natural(param, false, is2003)), 0);
+                else ImGui.SameLine(0, inner + before);
                 if (param.Label.Length > 0)
                 {
                     ImGui.TextUnformatted(param.Label);
                     ImGui.SameLine(0, inner + pad - before);
                 }
             }
-            ImGui.PushID(param.Index * 64 + (int)param.Kind);
+            ImGui.PushID(HashCode.Combine(param.Index, param.Kind, param.Nibble, param.Shift));
             if (focus && param.Kind is not (ParamKind.Choice or ParamKind.Options or ParamKind.Flag or ParamKind.Target or ParamKind.Event or
                                             ParamKind.Slider or ParamKind.Place or ParamKind.Square or ParamKind.Tile or ParamKind.TintSample or
-                                            ParamKind.FlashSample))
+                                            ParamKind.FlashSample or ParamKind.Segment))
             {
                 ImGui.SetKeyboardFocusHere();
                 focus = false;
             }
-            int value = _editArgs[param.Index];
+            int value = param.Read(_editArgs), at = param.At(_editArgs);
             float natural = Natural(param, alone, is2003);
-            if (DrawParam(game, work, def, param, ref value, natural < 0f ? share : natural, alone, is2003)) _editArgs[param.Index] = value;
+            int previous = value;
+            if (DrawParam(game, work, def, param, ref value, natural < 0f ? share : natural, alone, is2003))
+            {
+                _editArgs[at] = param.Slot.Written(_editArgs[at], value);
+                if (param.Kind == ParamKind.Number) Follow(def, param.Index, previous, value);
+            }
             ImGui.PopID();
             if (param.After.Length > 0)
             {
@@ -436,6 +603,12 @@ internal sealed partial class CommandListView
                 ImGui.TextUnformatted(param.After);
             }
         }
+    }
+
+    private void Follow(CommandDef def, int source, int before, int after)
+    {
+        foreach (int echo in def.Echoing(source))
+            if (echo < _editArgs.Count && (_editArgs[echo] & 0xFF) == before) _editArgs[echo] = _editArgs[echo] & ~0xFF | after;
     }
 
     private readonly record struct Row(int First, int Last, bool Alone);
@@ -462,7 +635,9 @@ internal sealed partial class CommandListView
             _rows.Add(new Row(i, last, alone));
             var lead = def.Params[i];
             if (lead.Kind == ParamKind.Options && alone)
-                for (int c = 0, shown = 0; c < lead.Choices.Length; c++)
+            {
+                int shown = 0;
+                foreach (int c in lead.Listed)
                 {
                     if (!ChoiceShown(lead, c, is2003)) continue;
                     float radio = frame + inner + TextWidth(lead.Choices[c]);
@@ -470,8 +645,18 @@ internal sealed partial class CommandListView
                     else _radios[shown] = MathF.Max(_radios[shown], radio);
                     shown++;
                 }
+            }
             i = last;
         }
+        _combo = 0f;
+        foreach (var row in _rows)
+            for (int k = row.First; k <= row.Last; k++)
+            {
+                var param = def.Params[k];
+                if (k > row.First && !Shown(param, is2003)) continue;
+                if (param.Kind == ParamKind.Choice && !row.Alone) _combo = MathF.Max(_combo, ChoiceFit(param.Choices.Where(c => c.Length > 0)));
+                else if (param.Kind == ParamKind.Segment) _combo = MathF.Max(_combo, ChoiceFit(CommandForms.WordingNames));
+            }
         foreach (var row in _rows)
         {
             var (taken, open) = Measure(def, row, is2003);
@@ -499,7 +684,7 @@ internal sealed partial class CommandListView
 
     private float Tail(CommandDef def, bool is2003)
     {
-        float widest = def.TextUsed(_editArgs) && def.TextFolder is "Music" or "Sound" ? ImGui.GetFrameHeight() : 0f;
+        float widest = def.TextUsed(_editArgs) && def.FolderFor(_editArgs) is "Music" or "Sound" ? ImGui.GetFrameHeight() : 0f;
         foreach (var param in def.Params)
             if (InTail(param, is2003) && Shown(param, is2003)) widest = MathF.Max(widest, TextWidth(param.After));
         return widest > 0f ? ImGui.GetStyle().ItemInnerSpacing.X + widest : 0f;
@@ -523,7 +708,7 @@ internal sealed partial class CommandListView
             {
                 float width = 0f, rest = 0f;
                 int shown = 0;
-                for (int i = 0; i < param.Choices.Length; i++)
+                foreach (int i in param.Listed)
                 {
                     if (!ChoiceShown(param, i, is2003)) continue;
                     float radio = frame + inner + TextWidth(param.Choices[i]);
@@ -534,15 +719,16 @@ internal sealed partial class CommandListView
                 return width;
             }
             case ParamKind.Choice when !alone:
-            {
-                float width = 0f;
-                foreach (string choice in param.Choices) width = MathF.Max(width, TextWidth(choice));
-                return width + style.FramePadding.X * 2f + frame;
-            }
+                return MathF.Max(ChoiceFit(param.Choices), _combo);
             default:
                 return -1f;
         }
     }
+
+    private float _combo;
+
+    private static float ChoiceFit(IEnumerable<string> choices) =>
+        choices.Max(TextWidth) + ImGui.GetStyle().FramePadding.X * 2f + ImGui.GetFrameHeight();
 
     private List<string> Options()
     {
@@ -567,6 +753,7 @@ internal sealed partial class CommandListView
         (Func<int>, Func<int, string>, bool) Table(DbSection section) =>
             (() => game.Database.Count(section), id => work.Term(game.Database.Name(section, id)), DbSections.Grows(section));
         _sources[ParamKind.Switch] = Table(DbSections.Switches);
+        _sources[ParamKind.StringVariable] = Table(DbSections.StringVariables);
         _sources[ParamKind.Variable] = Table(DbSections.Variables);
         _sources[ParamKind.Item] = Table(DbSections.Items);
         _sources[ParamKind.Actor] = Table(DbSections.Actors);
@@ -636,14 +823,15 @@ internal sealed partial class CommandListView
                 break;
             }
             case ParamKind.Flag:
-                bool on = value != 0;
-                if (ImGui.Checkbox(Id(param.Label, "##v"), ref on)) value = on ? 1 : 0;
+                bool on = param.Mask == 0 ? value != 0 : (value & param.Mask) != 0;
+                if (ImGui.Checkbox(Id(param.Label, "##v"), ref on))
+                    value = param.Mask == 0 ? (on ? 1 : 0) : on ? value | param.Mask : value & ~param.Mask;
                 break;
             case ParamKind.Options:
             {
                 float rest = 0f;
                 int shown = 0;
-                for (int i = 0; i < param.Choices.Length; i++)
+                foreach (int i in param.Listed)
                 {
                     if (!ChoiceShown(param, i, is2003)) continue;
                     if (shown > 0) ImGui.SameLine(0, rest + Em(1.2f));
@@ -659,7 +847,7 @@ internal sealed partial class CommandListView
                 ImGui.SetNextItemWidth(width);
                 if (ImGui.BeginCombo("##v", at >= 0 && at < param.Choices.Length ? param.Choices[at] : value.ToString()))
                 {
-                    for (int i = 0; i < param.Choices.Length; i++)
+                    foreach (int i in param.Listed)
                         if (ChoiceShown(param, i, is2003) && ImGui.Selectable(param.Choices[i], i == at)) value = param.First + i;
                     ImGui.EndCombo();
                 }
@@ -685,6 +873,12 @@ internal sealed partial class CommandListView
             case ParamKind.Tile:
                 DrawTile(game, work, param, ref value);
                 break;
+            case ParamKind.Part:
+                DrawPart(def, param, width);
+                break;
+            case ParamKind.Segment:
+                DrawSegment(game, work, def, param, width, is2003);
+                break;
             case ParamKind.TintSample:
                 ColorSample.Tint(width, value, _editArgs[param.Index + 1], _editArgs[param.Index + 2], _editArgs[param.Index + 3]);
                 break;
@@ -708,6 +902,59 @@ internal sealed partial class CommandListView
                 break;
         }
         return value != before;
+    }
+
+    private void DrawPart(CommandDef def, ParamDef param, float width)
+    {
+        if (param.Reference >= 0) Pad(def, param.Reference + 1);
+        ImGui.SetNextItemWidth(width);
+        if (Input("##piece", ref _editPieces[param.Index], 1024) && param.Reference >= 0) _editArgs[param.Reference] = TextPieces.Length(_editPieces[param.Index]);
+    }
+
+    private static readonly ParamDef StringChoice = new(0, "", ParamKind.StringVariable, [], []), VariableChoice = new(0, "", ParamKind.Variable, [], []);
+
+    private static readonly ParamDef SwitchChoice = new(0, "", ParamKind.Switch, [], []), ResultNumber = new(0, "", ParamKind.Number, [], []);
+    private static readonly ParamDef[] ResultPickers = [SwitchChoice, VariableChoice, VariableChoice, VariableChoice, StringChoice, VariableChoice];
+
+    private void DrawSegment(Game game, Workspace work, CommandDef def, ParamDef param, float width, bool is2003)
+    {
+        var style = ImGui.GetStyle();
+        float inner = style.ItemInnerSpacing.X, combo = _combo;
+        var (modes, texts) = TextPieces.Split(_editText);
+        int part = param.Index, mode = modes[part];
+        ImGui.SetNextItemWidth(combo);
+        bool changed = false;
+        if (ImGui.BeginCombo("##mode", CommandForms.WordingNames[mode]))
+        {
+            for (int i = 0; i < CommandForms.WordingNames.Length; i++)
+                if (ImGui.Selectable(CommandForms.WordingNames[i], i == mode) && i != mode)
+                {
+                    modes[part] = i;
+                    texts[part] = i == 0 || param.Reference >= 0 ? "" : TextPieces.Reference(1);
+                    changed = true;
+                }
+            ImGui.EndCombo();
+        }
+        ImGui.SameLine(0, inner);
+        float rest = width - combo - inner;
+        if (mode == 0)
+        {
+            ImGui.SetNextItemWidth(rest);
+            if (param.Folder.Length > 0) changed |= NamePicker.Name("##text", ref texts[part], Files(game, param.Folder), "(none)", Pictures(game, work, param.Folder));
+            else changed |= Input("##text", ref texts[part], 1024);
+        }
+        else
+        {
+            Pad(def, param.Reference + 1);
+            int id = param.Reference >= 0 ? _editArgs[param.Reference] : TextPieces.Referred(texts[part]) ?? 0;
+            if (DrawParam(game, work, def, mode == 1 ? StringChoice : VariableChoice, ref id, rest, true, is2003))
+            {
+                if (param.Reference >= 0) _editArgs[param.Reference] = id;
+                else texts[part] = TextPieces.Reference(id);
+                changed = true;
+            }
+        }
+        if (changed) _editText = TextPieces.Join(modes, texts);
     }
 
     private int OwnMap(Game game, Workspace work) =>

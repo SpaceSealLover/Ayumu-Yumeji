@@ -8,12 +8,12 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class DatabaseTab
 {
-    private static readonly (string Name, string Chance)[] TerrainBattles =
+    private static readonly (string Name, string Chance, int Bit)[] TerrainBattles =
     [
-        ("Initiative", "special_back_party"), ("Back attack", "special_back_enemies"),
-        ("Surround attack", "special_lateral_party"), ("Pincer attack", "special_lateral_enemies"),
+        ("Preemptive attack", "special_back_party", 0), ("Back attack", "special_back_enemies", 1),
+        ("Pincer attack", "special_lateral_enemies", 3), ("Surprise attack", "special_lateral_party", 2),
     ];
-    private static readonly string[] TerrainBackgrounds = ["Background", "Frame"], TerrainGrids = ["Shallow", "Deep"];
+    private static readonly string[] TerrainBackgrounds = ["Battle background", "Background"], TerrainGrids = ["Shallow", "Deep"];
     private static readonly (string Name, string Key)[] TerrainGrid =
         [("Top Y", "grid_top_y"), ("Elongation", "grid_elongation"), ("Inclination", "grid_inclination")];
     private static readonly (string Key, string Name)[] TerrainPassages =
@@ -31,7 +31,8 @@ internal sealed partial class DatabaseTab
         if (later) Panel([137f, 89f, 113f], [0f, 0f, 0f, 0f, 1f], 15.5f);
         else Panel([137f, 89f, 113f], [0f, 0f, 1f], 10f);
         Box("Name", 0, 0);
-        terrain.TextBox("name");
+        terrain.TextBox("name", EasyRest);
+        DrawEasyButton(terrain, EasyTerrain);
         EndBox();
         Box("Damage", 1, 0);
         terrain.Number("damage", -PlayerLimits.MostInt, PlayerLimits.MostInt, Fill);
@@ -92,15 +93,15 @@ internal sealed partial class DatabaseTab
     {
         var style = ImGui.GetStyle();
         float inner = style.ItemInnerSpacing.X;
-        Box("Sound effect", 0, 2);
+        Box("Footsteps", 0, 2);
         terrain.Sound("footstep");
-        terrain.Check("on_damage_se", "Only when damaged");
+        terrain.Check("on_damage_se", "Only when damage is taken");
         EndBox();
 
-        Box("Special battle types", 1, 2, 2);
+        Box("Battle formation rate", 1, 2, 2);
         var flags = terrain.Def.Field("special_flags")!;
         float names = 0f;
-        foreach (var (name, _) in TerrainBattles) names = MathF.Max(names, OptionRow.ControlWidth(name, null));
+        foreach (var (name, _, _) in TerrainBattles) names = MathF.Max(names, OptionRow.ControlWidth(name, null));
         for (int first = 0; first < TerrainBattles.Length; first += 2)
         {
             ImGui.PushID(first);
@@ -110,13 +111,13 @@ internal sealed partial class DatabaseTab
                 {
                     ImGui.TableNextColumn();
                     float from = ImGui.GetCursorPosX();
-                    bool on = LcfValue.Bit(terrain.Record, flags, i);
+                    bool on = LcfValue.Bit(terrain.Record, flags, TerrainBattles[i].Bit);
                     ImGui.BeginDisabled(terrain.Locked);
                     bool ticked = ImGui.Checkbox(TerrainBattles[i].Name, ref on);
                     ImGui.EndDisabled();
                     if (ticked)
                     {
-                        LcfValue.SetBit(terrain.Record, flags, i, on, TerrainBattles.Length);
+                        LcfValue.SetBit(terrain.Record, flags, TerrainBattles[i].Bit, on, TerrainBattles.Length);
                         _form.Touched = true;
                     }
                     ElementSkipTo(from + names + style.ItemSpacing.X);
@@ -132,7 +133,7 @@ internal sealed partial class DatabaseTab
         }
         EndBox();
 
-        Box("Grid depth", 0, 3, 3);
+        Box("Field depth", 0, 3, 3);
         terrain.Radios("grid_location", TerrainGrids);
         foreach (var (name, key) in TerrainGrid)
         {
@@ -150,12 +151,15 @@ internal sealed partial class DatabaseTab
         {
             ImGui.TableNextColumn();
             ImGui.AlignTextToFramePadding();
-            ColoredText(Gray, "Background");
-            DrawTerrainFrame(game, terrain, "Background", "background_a_name", "background_a_scrollh", "background_a_scrollv");
+            ColoredText(Gray, "Background (back)");
+            DrawTerrainFrame(game, terrain, "Background (back)", "background_a_name", "background_a_scrollh", "background_a_scrollv");
             ImGui.TableNextColumn();
-            terrain.Check("background_b", "Foreground");
+            ImGui.AlignTextToFramePadding();
+            ColoredText(Gray, "Background (front)");
+            ImGui.SameLine();
+            terrain.Check("background_b", "Display");
             ImGui.BeginDisabled(terrain.Int("background_b") == 0);
-            DrawTerrainFrame(game, terrain, "Foreground", "background_b_name", "background_b_scrollh", "background_b_scrollv");
+            DrawTerrainFrame(game, terrain, "Background (front)", "background_b_name", "background_b_scrollh", "background_b_scrollv");
             ImGui.EndDisabled();
             EndTerrainLine();
         }
@@ -166,9 +170,9 @@ internal sealed partial class DatabaseTab
     {
         float inner = ImGui.GetStyle().ItemInnerSpacing.X;
         PictureField(game, terrain, title, key, "Frame", Rest(Em(4f), 3), keyed: true);
-        float names = MathF.Max(OptionRow.ControlWidth("Horizontal scroll", null), OptionRow.ControlWidth("Vertical scroll", null));
+        float names = MathF.Max(OptionRow.ControlWidth("Loop horizontally", null), OptionRow.ControlWidth("Loop vertically", null));
         float speed = ImGui.GetCursorPosX() + names + inner;
-        foreach (var (name, scroll) in (ReadOnlySpan<(string, string)>)[("Horizontal scroll", across), ("Vertical scroll", down)])
+        foreach (var (name, scroll) in (ReadOnlySpan<(string, string)>)[("Loop horizontally", across), ("Loop vertically", down)])
         {
             terrain.Check(scroll, name);
             ElementSkipTo(speed);

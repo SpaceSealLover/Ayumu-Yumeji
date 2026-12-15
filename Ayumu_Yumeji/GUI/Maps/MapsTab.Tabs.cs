@@ -11,8 +11,11 @@ namespace Ayumu_Yumeji.GUI;
 internal sealed partial class MapsTab
 {
     private readonly MapTabs _tabs = new();
-    private int _pickedTab, _closingTab, _shownTab, _promptTab;
-    private bool _openPrompt;
+    private int _pickedTab, _shownTab, _menuTab;
+    private bool _openPrompt, _promptFailed, _openTabMenu, _reopenTab;
+    private readonly List<int> _closingTabs = [], _promptTabs = [];
+    private readonly List<string> _promptNames = [];
+    private readonly List<Map> _promptMaps = [];
     private string _promptText = "";
     private readonly List<(int Order, int Key)> _tabOrder = [];
     private readonly HashSet<int> _tabsCut = [];
@@ -21,7 +24,7 @@ internal sealed partial class MapsTab
     private readonly record struct TabName(int Map, bool Changed, float Font, float Most, string Label, string Hidden, bool Cut, float Width);
     private readonly Dictionary<int, TabName> _tabNames = [];
     private const float MostTab = 20f;
-    private const string ClosePrompt = "Unsaved changes###close_tab";
+    private const string ClosePrompt = "Unsaved changes###close_tab", TabMenu = "##tab_menu";
 
     internal static void Forget(AppSettings settings) => (settings.MapId, settings.MapTabs) = (0, []);
 
@@ -150,10 +153,20 @@ internal sealed partial class MapsTab
 
     private void TakeTabs(Game game)
     {
-        int picked = _tabs.IndexOfKey(_pickedTab), closing = _closingTab;
-        (_pickedTab, _closingTab) = (0, 0);
+        int picked = _tabs.IndexOfKey(_pickedTab);
+        _pickedTab = 0;
         ActivateTab(game, picked);
+        if (_reopenTab) ReopenTab(game);
+        if (_closingTabs.Count == 0) return;
+        int[] closing = [.. _closingTabs];
+        _closingTabs.Clear();
         AskClose(game, closing);
+    }
+
+    private void ReopenTab(Game game)
+    {
+        _reopenTab = false;
+        if (_tabs.ToReopen(game.HasMap) is > 0 and int id) Go(game, id, _tabs.Reopen);
     }
 
     private void ActivateTab(Game game, int index)
@@ -167,8 +180,9 @@ internal sealed partial class MapsTab
     {
         if (ImGui.IsKeyChordPressed((int)(ImGuiKey.ModCtrl | ImGuiKey.W)))
         {
-            if (_tabs.Current is { } tab) AskClose(game, tab.Key);
+            if (_tabs.Current is { } tab) AskClose(game, [tab.Key]);
         }
+        else if (ImGui.IsKeyChordPressed((int)(ImGuiKey.ModCtrl | ImGuiKey.ModShift | ImGuiKey.T))) ReopenTab(game);
         else if (ImGuiP.IsKeyChordPressed((int)(ImGuiKey.ModCtrl | ImGuiKey.ModShift | ImGuiKey.PageDown), ImGuiInputFlags.Repeat)) StepTab(game, 1);
         else if (ImGuiP.IsKeyChordPressed((int)(ImGuiKey.ModCtrl | ImGuiKey.ModShift | ImGuiKey.PageUp), ImGuiInputFlags.Repeat)) StepTab(game, -1);
     }
@@ -179,30 +193,44 @@ internal sealed partial class MapsTab
         ActivateTab(game, _tabs.Beside(by));
     }
 
-    private void AskClose(Game game, int key)
+    private void AskClose(Game game, IReadOnlyList<int> keys)
     {
-        int index = _tabs.IndexOfKey(key);
-        if (index < 0) return;
-        int id = _tabs.All[index].Map;
-        if (!Changed(id))
+        var closing = new List<int>(keys.Count);
+        _promptTabs.Clear();
+        _promptNames.Clear();
+        foreach (int key in keys)
         {
-            CloseTab(game, index);
-            return;
+            int index = _tabs.IndexOfKey(key);
+            if (index < 0) continue;
+            int id = _tabs.All[index].Map;
+            if (!Changed(id)) closing.Add(key);
+            else
+            {
+                _promptTabs.Add(key);
+                _promptNames.Add(TreeLabel(game, id));
+            }
         }
-        (_promptTab, _openPrompt, _promptText) = (key, true, $"Save the changes to {TreeLabel(game, id)}?");
+        CloseTabs(game, closing);
+        if (_promptTabs.Count == 0) return;
+        (_openPrompt, _promptFailed) = (true, false);
+        _promptText = _promptNames.Count == 1 ? $"Save the changes to {_promptNames[0]}?" : $"{_promptNames.Count} maps have unsaved changes:";
     }
 
-    private void CloseTab(Game game, int index)
+    private void CloseTabs(Game game, IReadOnlyCollection<int> keys)
     {
-        if (index != _tabs.Active)
+        if (keys.Count == 0) return;
+        bool current = _tabs.Current is { } tab && keys.Contains(tab.Key);
+        if (current)
         {
-            _tabs.Close(index);
+            KeepPlace();
+            Leave();
+        }
+        foreach (int key in keys) _tabs.Close(_tabs.IndexOfKey(key), keep: true);
+        if (!current)
+        {
             TabsChanged();
             return;
         }
-        KeepPlace();
-        Leave();
-        _tabs.Close(index);
         Follow(game);
         if (Map != null) AddPlace();
     }
@@ -215,30 +243,40 @@ internal sealed partial class MapsTab
             ImGui.OpenPopup(ClosePrompt);
         }
         if (!BeginDialog(ClosePrompt)) return;
-        int index = _tabs.IndexOfKey(_promptTab);
-        if (index < 0 || Edited(_tabs.All[index].Map) is not { Map.Dirty: true } doc)
+        _promptMaps.Clear();
+        foreach (int key in _promptTabs)
+            if (_tabs.IndexOfKey(key) is >= 0 and int index && Edited(_tabs.All[index].Map) is { Map.Dirty: true } doc) _promptMaps.Add(doc.Map);
+        if (_promptMaps.Count == 0)
         {
             ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
             return;
         }
+        bool one = _promptNames.Count == 1, saving = false, close = false;
         ImGui.TextUnformatted(_promptText);
+        if (!one) DialogList(_promptNames);
+        if (_promptFailed) ColoredText(Red, one ? "The map could not be saved. The log says why." : "Some maps could not be saved. The log says why.");
         ImGui.Spacing();
-        if (!work.ReadOnly && Theme.PrimaryButton("Save", DialogButton))
+        if (!work.ReadOnly && Theme.PrimaryButton(one ? "Save###save_tabs" : "Save all###save_tabs", DialogButton))
         {
-            ImGui.CloseCurrentPopup();
-            Save(doc.Map);
-            if (!doc.Map.Dirty) CloseTab(game, index);
+            Save(_promptMaps);
+            saving = close = true;
         }
         if (!work.ReadOnly) ImGui.SameLine();
         if (ImGui.Button("Discard changes"))
         {
-            ImGui.CloseCurrentPopup();
-            DiscardMap(game, doc.Map.Id);
-            CloseTab(game, index);
+            foreach (var map in _promptMaps) DiscardMap(game, map.Id);
+            close = true;
         }
         ImGui.SameLine();
         CancelButton();
+        if (close)
+        {
+            AskClose(game, [.. _promptTabs]);
+            _promptFailed = saving && _openPrompt;
+            if (_openPrompt) _openPrompt = false;
+            else ImGui.CloseCurrentPopup();
+        }
         ImGui.EndPopup();
     }
 
@@ -286,12 +324,13 @@ internal sealed partial class MapsTab
                 bool whole = ImGui.IsItemVisible() && min.X >= bar.ScrollingRectMinX && max.X <= bar.ScrollingRectMaxX;
                 if (whole || max.X <= min.X) _tabsCut.Remove(tab.Key);
                 else _tabsCut.Add(tab.Key);
-                bool over = ImGui.IsItemHovered();
+                bool over = ImGui.IsItemHovered(), menu = MenuKeyOnItem();
                 if (ImGui.IsItemActivated()) _pickedTab = tab.Key;
                 if (info != null) WholeName(work, info, name.Cut || !whole);
-                if (whole && CloseButton(min, max, tab.Key)) _closingTab = tab.Key;
+                if (whole && CloseButton(min, max, tab.Key)) _closingTabs.Add(tab.Key);
                 over |= ImGui.IsItemHovered();
-                if (over && ImGui.IsMouseClicked(ImGuiMouseButton.Middle)) _closingTab = tab.Key;
+                if (over && ImGui.IsMouseClicked(ImGuiMouseButton.Middle)) _closingTabs.Add(tab.Key);
+                if ((over && ImGui.IsMouseReleased(ImGuiMouseButton.Right)) || menu) (_menuTab, _openTabMenu) = (tab.Key, true);
                 if (open)
                 {
                     shown = tab.Key;
@@ -316,9 +355,42 @@ internal sealed partial class MapsTab
                 _tabBarWidth = seen;
                 ImGuiP.TabBarQueueFocus(bar, ImGuiP.TabBarFindTabByID(bar, active));
             }
+            var io = ImGui.GetIO();
+            if (io.MouseWheel != 0f && io.MouseWheelH == 0f && ImGui.IsWindowHovered()) bar.ScrollingTarget -= io.MouseWheel * seen / 3f;
             ImGui.EndTabBar();
         }
+        if (_openTabMenu)
+        {
+            _openTabMenu = false;
+            ImGui.OpenPopup(TabMenu);
+        }
+        DrawTabMenu(game);
         ImGui.EndChild();
+    }
+
+    private void DrawTabMenu(Game game)
+    {
+        if (!ImGui.BeginPopup(TabMenu)) return;
+        var tabs = _tabs.All;
+        int at = _tabs.IndexOfKey(_menuTab), count = tabs.Count;
+        if (at < 0)
+        {
+            ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+            return;
+        }
+        void Closing(int from, int to, int keep = -1)
+        {
+            for (int i = from; i < to; i++)
+                if (i != keep) _closingTabs.Add(tabs[i].Key);
+        }
+        if (ImGui.MenuItem("Close", "Ctrl+W")) Closing(at, at + 1);
+        if (ImGui.MenuItem("Close other tabs", "", false, count > 1)) Closing(0, count, keep: at);
+        if (ImGui.MenuItem("Close tabs to the right", "", false, at < count - 1)) Closing(at + 1, count);
+        if (ImGui.MenuItem("Close all tabs")) Closing(0, count);
+        ImGui.Separator();
+        if (ImGui.MenuItem("Reopen closed tab", "Ctrl+Shift+T", false, _tabs.ToReopen(game.HasMap) > 0)) _reopenTab = true;
+        ImGui.EndPopup();
     }
 
     private static bool CloseButton(Vector2 min, Vector2 max, int key)
@@ -331,7 +403,7 @@ internal sealed partial class MapsTab
         bool pressed = GlyphButton("×##close_tab", side);
         ImGui.PopStyleColor();
         ImGui.PopID();
-        if (HelpHovered()) WrappedTooltip("Close the tab. Ctrl+W, or middle-click the tab.");
+        if (HelpHovered()) WrappedTooltip("Close the tab. Ctrl+W, or middle-click the tab. Ctrl+Shift+T opens it again.");
         return pressed;
     }
 }

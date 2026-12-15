@@ -1,3 +1,4 @@
+using System.Numerics;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
@@ -30,17 +31,18 @@ internal sealed class Playtest
         return _player.Has;
     }
 
-    public static List<string>? Arguments(Workspace work, Game game, bool easy, (int Map, int X, int Y)? at, bool testMode, out string problem)
+    public static List<string>? Arguments(Workspace work, Game game, bool easy, (int Map, int X, int Y)? at, bool testMode, string root, out string folder, out string problem)
     {
         var s = work.Settings;
-        problem = "";
+        (problem, folder) = ("", root);
         if (!easy) return [testMode ? "TestPlay" : "NormalPlay", s.PlayTitle ? "ShowTitle" : "HideTitle", s.PlayFullscreen ? "FullScreen" : "Window"];
 
         var arguments = new List<string>();
+        var starters = new List<Starter>();
         if (at == null && s.PlayMode == ChangedSave && work.Settings.Experiment("changed_save"))
         {
-            if (Changed(work, game, out problem) is not { } folder) return null;
-            arguments.AddRange(["--save-path", folder, "--load-game-id", "1"]);
+            if (Changed(work, game, out problem) is not { } saves) return null;
+            arguments.AddRange(["--save-path", saves, "--load-game-id", "1"]);
         }
         else if (at == null && s.PlayMode is LoadSave or ChangedSave)
         {
@@ -71,6 +73,7 @@ internal sealed class Playtest
             {
                 arguments.Add("--start-party");
                 arguments.AddRange(party.Select(id => id.ToString()));
+                starters.AddRange(party.Select(id => Kit(game, s.PlayPartyKits, id)).Where(kit => kit.Changed).Select(kit => kit.Starter));
             }
         }
         if (testMode) arguments.Add("--test-play");
@@ -80,6 +83,18 @@ internal sealed class Playtest
         if (s.PlayNoSound) arguments.AddRange(["--sound-volume", "0"]);
         if (s.PlayNoRtp) arguments.Add("--no-rtp");
         if (work.Translation is { } language) arguments.AddRange(["--language", language.Code]);
+        if (!s.PlayNoEncounters && starters.Count == 0) return arguments;
+        try
+        {
+            PlaytestCopy.Make(root, work.Data.Copy, game.Encoding, s.PlayNoEncounters, starters);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            problem = $"Could not make the copy of the game for the playtest: {ex.Message}";
+            return null;
+        }
+        folder = work.Data.Copy;
+        if (!arguments.Contains("--save-path")) arguments.AddRange(["--save-path", root]);
         return arguments;
     }
 
@@ -150,6 +165,7 @@ internal sealed class Playtest
     {
         (s.PlayStart, s.PlayStartMap, s.PlayStartX, s.PlayStartY, s.PlayParty) = (false, 0, 0, 0, false);
         s.PlayPartyActors.Clear();
+        s.PlayPartyKits.Clear();
     }
 
     private readonly PlacePicker _place = new();
@@ -216,6 +232,8 @@ internal sealed class Playtest
         options.Checkbox("Disable sound effects", ref s.PlayNoSound);
         options.Checkbox("Disable RTP", ref s.PlayNoRtp);
         if (easy && HelpHovered()) WrappedTooltip("Plays without the pictures and sounds of the Runtime Package.");
+        options.Checkbox("Disable encounters", ref s.PlayNoEncounters);
+        if (easy && HelpHovered()) WrappedTooltip("Random battles never start. The game runs from a copy kept outside the game folder.");
         ImGui.EndDisabled();
         ImGui.EndGroup();
         if (!easy && HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip(NeedsPlayer);
@@ -280,6 +298,7 @@ internal sealed class Playtest
         ImGui.BeginDisabled(!s.PlayParty);
         DrawParty(work, game, s.PlayParty ? s.PlayPartyActors : InitialParty(game), inner);
         ImGui.EndDisabled();
+        if (s.PlayParty) DrawKits(work, game, s.PlayPartyActors, inner);
         ImGui.EndDisabled();
         ImGui.EndGroup();
         if ((!fresh || s.PlayMode == ChangedSave) && HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip(unmet);
@@ -291,10 +310,11 @@ internal sealed class Playtest
     private static bool Replace(string label, ref bool value, float inner)
     {
         bool changed = ImGui.Checkbox(label, ref value);
-        float column = MathF.Max(OptionRow.ControlWidth(StartTick, null), OptionRow.ControlWidth(PartyTick, null));
-        ImGui.SameLine(0, inner + column - OptionRow.ControlWidth(label, null));
+        ImGui.SameLine(0, inner + TickColumn - OptionRow.ControlWidth(label, null));
         return changed;
     }
+
+    private static float TickColumn => MathF.Max(OptionRow.ControlWidth(StartTick, null), OptionRow.ControlWidth(PartyTick, null));
 
     private static float MemberWidth => Em(8f);
 
@@ -353,5 +373,143 @@ internal sealed class Playtest
             else if (i < party.Count) party[i] = to;
             else party.Add(to);
         }
+    }
+
+    private const int KitSize = 2 + ActorStats.Slots;
+    private static readonly string[] SlotNames = ["Weapon", "Shield", "Armor", "Helmet", "Accessory"];
+
+    private static Starter Initial(Game game, int actor)
+    {
+        var worn = new int[ActorStats.Slots];
+        if (!game.Database.Table(DbSections.Actors).TryGetValue(actor, out var record)) return new Starter(actor, 1, worn);
+        var def = LcfSchema.Struct("Actor");
+        var held = LcfIO.Numbers<short>(record.Get(def.Field("initial_equipment")!.Id));
+        for (int slot = 0; slot < worn.Length && slot < held.Length; slot++) worn[slot] = held[slot];
+        return new Starter(actor, LcfValue.Int(record, def.Field("initial_level")!, game.Database.Is2003), worn);
+    }
+
+    private static (Starter Starter, bool Changed) Kit(Game game, List<int> kits, int actor)
+    {
+        for (int at = 0; at + KitSize <= kits.Count; at += KitSize)
+            if (kits[at] == actor) return (new Starter(actor, kits[at + 1], [.. kits.GetRange(at + 2, ActorStats.Slots)]), true);
+        return (Initial(game, actor), false);
+    }
+
+    private static void SetKit(Game game, List<int> kits, List<int> party, Starter kit)
+    {
+        for (int at = kits.Count / KitSize * KitSize - KitSize; at >= 0; at -= KitSize)
+            if (kits[at] == kit.Actor || !party.Contains(kits[at])) kits.RemoveRange(at, KitSize);
+        var own = Initial(game, kit.Actor);
+        if (kit.Level == own.Level && kit.Worn.AsSpan().SequenceEqual(own.Worn)) return;
+        kits.Add(kit.Actor);
+        kits.Add(kit.Level);
+        kits.AddRange(kit.Worn);
+    }
+
+    private readonly (int Version, int Actor, List<int>[] Lists)[] _wearable = new (int, int, List<int>[])[4];
+    private readonly (Starter Kit, int Version, int[] Values, string[] Texts)[] _stats = new (Starter, int, int[], string[])[4];
+    private readonly Dictionary<int, string> _itemLines = [];
+    private (int Game, int Translation, int Items) _itemLinesFor = (-1, -1, -1);
+
+    private string ItemLine(Workspace work, Database db, int item)
+    {
+        if (_itemLinesFor != (work.GameVersion, work.TranslationVersion, db.Version))
+        {
+            _itemLines.Clear();
+            _itemLinesFor = (work.GameVersion, work.TranslationVersion, db.Version);
+        }
+        if (item <= 0) return "(none)";
+        if (!_itemLines.TryGetValue(item, out string? line)) _itemLines[item] = line = $"{item:0000}: {work.Term(db.ItemName(item))}";
+        return line;
+    }
+
+    private string[] StatTexts(Game game, int slot, Starter kit)
+    {
+        int version = game.Database.Version;
+        ref var held = ref _stats[slot];
+        if (held.Texts == null || held.Version != version || held.Kit.Actor != kit.Actor || held.Kit.Level != kit.Level || !held.Kit.Worn.AsSpan().SequenceEqual(kit.Worn))
+        {
+            int[] values = ActorStats.Of(game, kit.Actor, kit.Level, kit.Worn);
+            held = (kit with { Worn = [.. kit.Worn] }, version, values, [.. values.Select(value => value.ToString())]);
+        }
+        return held.Texts;
+    }
+
+    private void DrawKits(Workspace work, Game game, List<int> party, float inner)
+    {
+        var db = game.Database;
+        var def = LcfSchema.Struct("Actor");
+        var kits = party.Select(actor => Kit(game, work.Settings.PlayPartyKits, actor).Starter).ToArray();
+        var edited = new bool[kits.Length];
+        float least = ImGui.GetStyle().CellPadding.Y;
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(0f, least));
+        if (ImGui.BeginTable("##party_kits", 1 + kits.Length, ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.NoPadOuterX))
+        {
+            ImGui.TableSetupColumn("##kit_label", ImGuiTableColumnFlags.WidthFixed, TickColumn + inner);
+            for (int member = 0; member < kits.Length; member++) ImGui.TableSetupColumn(ActorIds[member], ImGuiTableColumnFlags.WidthFixed, MemberWidth + inner);
+
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ColoredText(Gray, "Level");
+            for (int member = 0; member < kits.Length; member++)
+            {
+                ImGui.TableNextColumn();
+                int top = db.Table(DbSections.Actors).TryGetValue(kits[member].Actor, out var record)
+                    ? Math.Max(1, Math.Min(LcfValue.Int(record, def.Field("final_level")!, db.Is2003), game.Runtime.Most(Measure.Level))) : 1;
+                int level = kits[member].Level;
+                ImGui.PushID(member);
+                ImGui.SetNextItemWidth(MemberWidth);
+                if (ImGui.InputInt("##kit_level", ref level, 0, 0) && Math.Clamp(level, 1, top) != kits[member].Level)
+                {
+                    kits[member] = kits[member] with { Level = Math.Clamp(level, 1, top) };
+                    edited[member] = true;
+                }
+                ImGui.PopID();
+            }
+            for (int slot = 0; slot < ActorStats.Slots; slot++)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ImGui.AlignTextToFramePadding();
+                ColoredText(Gray, SlotNames[slot]);
+                for (int member = 0; member < kits.Length; member++)
+                {
+                    ImGui.TableNextColumn();
+                    edited[member] |= DrawWorn(work, game, member, ref kits[member], slot);
+                }
+            }
+            for (int stat = 0; stat < RuntimeLimits.Curves.Length; stat++)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ColoredText(Gray, CurveEditor.Names[stat]);
+                for (int member = 0; member < kits.Length; member++)
+                {
+                    ImGui.TableNextColumn();
+                    ImGui.TextUnformatted(StatTexts(game, member, kits[member])[stat]);
+                }
+            }
+            ImGui.EndTable();
+        }
+        ImGui.PopStyleVar();
+        for (int member = 0; member < kits.Length; member++)
+            if (edited[member]) SetKit(game, work.Settings.PlayPartyKits, party, kits[member]);
+    }
+
+    private bool DrawWorn(Workspace work, Game game, int member, ref Starter kit, int slot)
+    {
+        var db = game.Database;
+        ref var held = ref _wearable[member];
+        if (held.Lists == null || held.Version != db.Version || held.Actor != kit.Actor) held = (db.Version, kit.Actor, ActorStats.Wearable(db, kit.Actor));
+        var list = held.Lists[slot == 1 && db.Table(DbSections.Actors).TryGetValue(kit.Actor, out var record) && LcfValue.Int(record, LcfSchema.Struct("Actor").Field("two_weapon")!, db.Is2003) != 0 ? 0 : slot];
+        int item = kit.Worn[slot], current = item <= 0 ? 0 : list.IndexOf(item) is var at and >= 0 ? at + 1 : -1;
+        ImGui.PushID(member * ActorStats.Slots + slot);
+        ImGui.SetNextItemWidth(MemberWidth);
+        int picked = NamePicker.Pick("##kit_worn", ItemLine(work, db, item), list.Count + 1, line => line == 0 ? "(none)" : ItemLine(work, db, list[line - 1]), current);
+        ImGui.PopID();
+        if (picked < 0 || picked == current) return false;
+        kit.Worn[slot] = picked == 0 ? 0 : list[picked - 1];
+        return true;
     }
 }

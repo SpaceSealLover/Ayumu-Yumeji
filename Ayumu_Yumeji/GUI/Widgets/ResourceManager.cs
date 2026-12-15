@@ -139,7 +139,7 @@ internal sealed class ResourceManager
         bool nested = ImGui.IsPopupOpen(MessageId) || ImGui.IsPopupOpen(ReplaceId) || ImGui.IsPopupOpen(DeleteId) || ImGui.IsPopupOpen(ColorTitle);
         if (ImGui.Button("Close", DialogButton) || (EscapePressed() && !nested))
         {
-            work.Sounds.Stop();
+            work.StopSounds();
             ImGui.CloseCurrentPopup();
         }
 
@@ -160,13 +160,14 @@ internal sealed class ResourceManager
             ImGui.BeginDisabled(entry == null);
             if (Glyphs.Button("Play", Glyph.Play, width: half) && entry != null)
             {
-                work.Sounds.Stop();
-                if (work.Sounds.Play(entry.Path, loop: work.Loops(_folder.Name)) is { } why) work.Log.LogError($"Could not play {_folder.Name}\\{entry.File}: {why}");
+                var player = work.Player(_folder.Name);
+                player.Stop();
+                if (player.Play(entry.Path, loop: work.Loops(_folder.Name)) is { } why) work.Log.LogError($"Could not play {_folder.Name}\\{entry.File}: {why}");
             }
             ImGui.EndDisabled();
             ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
-            ImGui.BeginDisabled(!work.Sounds.Playing);
-            if (ImGui.Button("Stop", new Vector2(half, 0f))) work.Sounds.Stop();
+            ImGui.BeginDisabled(!work.Player(_folder.Name).Playing);
+            if (ImGui.Button("Stop", new Vector2(half, 0f))) work.Player(_folder.Name).Stop();
             ImGui.EndDisabled();
         }
     }
@@ -225,7 +226,7 @@ internal sealed class ResourceManager
     {
         try
         {
-            work.Sounds.Stop();
+            work.StopSounds();
             write();
             work.Previews.Clear();
             Refresh(game);
@@ -325,7 +326,7 @@ internal sealed class ResourceManager
         if (entry == null) return;
         try
         {
-            work.Sounds.Stop();
+            work.StopSounds();
             string? kept = Resources.Delete(game, entry.Path, work.Settings.KeepDeleted);
             work.Previews.Clear();
             Refresh(game);

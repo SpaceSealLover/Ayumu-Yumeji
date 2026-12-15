@@ -54,7 +54,7 @@ internal sealed partial class CommandListView
         int rows = OptionRow.Lines(widths, gap);
         float body = MathF.Max(ImGui.GetFrameHeight() * 3f, ImGui.GetContentRegionAvail().Y - rows * ImGui.GetFrameHeightWithSpacing());
         float half = MathF.Floor((ImGui.GetContentRegionAvail().X - gap) * 0.5f);
-        bool is2003 = game.Database.Is2003;
+        bool is2003 = game.Runtime.Commands2003;
         Memo.Draw("##memo", ref _memo, new Vector2(half, body), false, _made.Marks, line => CommandScript.Help(line, is2003, game.Database));
         if (FileDrop.Take(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), out string dropped)) Open(dropped, settings, game.Encoding);
         if (Memo.Active && ImGui.GetIO().KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.T, false)) Convert(Memo.Selection);

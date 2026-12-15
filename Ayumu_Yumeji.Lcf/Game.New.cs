@@ -32,13 +32,17 @@ public sealed partial class Game
     public static void Create(string folder, string title, int codePage, bool is2003 = false)
     {
         var encoding = Encoding.GetEncoding(codePage);
+        if (!Transcode.Fits(title, encoding)) throw new IOException("The title cannot be written in this text encoding.");
+        string? install = RpgMakerInstall.Folder(is2003);
+        byte[] database = install == null ? NewDatabase(encoding, is2003) : TemplateDatabase(install, encoding);
         Directory.CreateDirectory(folder);
         if (Directory.EnumerateFileSystemEntries(folder).Any()) throw new IOException("The folder is not empty.");
         foreach (string assets in AssetFolders) Directory.CreateDirectory(Path.Combine(folder, assets));
         if (is2003)
             foreach (string assets in AssetFolders2003) Directory.CreateDirectory(Path.Combine(folder, assets));
 
-        File.WriteAllBytes(Path.Combine(folder, "RPG_RT.ldb"), NewDatabase(encoding, is2003));
+        File.WriteAllBytes(Path.Combine(folder, "RPG_RT.ldb"), database);
+        if (install != null) CopyRuntime(install, folder, is2003);
         File.WriteAllBytes(Path.Combine(folder, "Map0001.lmu"), Map.NewFile(1, 20, 15));
         var tree = MapTree.Empty(Path.Combine(folder, "RPG_RT.lmt"), encoding, title);
         var first = tree.Add(0, "MAP0001");
@@ -48,8 +52,28 @@ public sealed partial class Game
         using var ini = new MemoryStream();
         ini.Write(Encoding.ASCII.GetBytes("[RPG_RT]\r\nGameTitle="));
         ini.Write(encoding.GetBytes(title));
-        ini.Write(Encoding.ASCII.GetBytes($"\r\nMapEditMode=2\r\nMapEditZoom=0\r\n[EasyRPG]\r\nEncoding={codePage}\r\n"));
+        ini.Write(Encoding.ASCII.GetBytes("\r\nMapEditMode=2\r\nMapEditZoom=0\r\n"));
+        if (install != null && RpgMakerInstall.KnownVersion(is2003) is { } version) ini.Write(Encoding.ASCII.GetBytes($"KnownVersion={version}\r\n"));
+        ini.Write(Encoding.ASCII.GetBytes($"[EasyRPG]\r\nEncoding={codePage}\r\n"));
         File.WriteAllBytes(Path.Combine(folder, "RPG_RT.ini"), ini.ToArray());
+        if (is2003 && install != null && RpgMakerInstall.ProjectHeader() is { } header)
+            File.WriteAllText(Path.Combine(folder, Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)) + RpgMakerInstall.ProjectExtension), header, Encoding.ASCII);
+    }
+
+    private static void CopyRuntime(string install, string folder, bool is2003)
+    {
+        File.Copy(Path.Combine(install, RpgMakerInstall.Runtime), Path.Combine(folder, "RPG_RT.exe"));
+        if (is2003) File.Copy(Path.Combine(install, RpgMakerInstall.RuntimeLibrary), Path.Combine(folder, "ultimate_rt_eb.dll"));
+    }
+
+    private static byte[] TemplateDatabase(string install, Encoding encoding)
+    {
+        var file = LcfFile.Read(File.ReadAllBytes(Path.Combine(install, RpgMakerInstall.Database)), "LcfDataBase", RpgMakerInstall.Database);
+        var from = Encoding.GetEncoding(RpgMakerInstall.TextCodePage);
+        if (!Transcode.Same(from, encoding))
+            foreach (var section in DbSections.All)
+                if (Transcode.DatabasePart(section, file.Top.Get(section.Chunk), from, encoding, null, dropUnfit: true) is { } part) file.Top.Set(section.Chunk, part);
+        return file.ToBytes();
     }
 
     private static byte[] NewDatabase(Encoding encoding, bool is2003)

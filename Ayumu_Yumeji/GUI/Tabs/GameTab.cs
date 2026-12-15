@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
@@ -16,6 +17,17 @@ internal sealed class GameTab(Workspace work) : ITab
     private readonly List<SaveRow> _saves = [];
 
     private sealed record SaveRow(int Slot, string Path, string Hero, int Level, string Written, string Place, string Size);
+
+    private static Comparison<SaveRow>? SaveOrder(string column) => column switch
+    {
+        "Slot" => (a, b) => a.Slot.CompareTo(b.Slot),
+        "Name" => (a, b) => Natural.Compare(a.Hero, b.Hero),
+        "Level" => (a, b) => a.Level.CompareTo(b.Level),
+        "Written" => (a, b) => Natural.Compare(a.Written, b.Written),
+        "On map" => (a, b) => Natural.Compare(a.Place, b.Place),
+        "Size" => (a, b) => Natural.Compare(a.Size, b.Size),
+        _ => null,
+    };
 
     private bool _readOnly;
 
@@ -117,7 +129,7 @@ internal sealed class GameTab(Workspace work) : ITab
 
     private string _newTitle = "", _newParent = "", _newPath = "", _newProblem = "";
     private int _newCodePage = 1252;
-    private bool _openNew, _new2003;
+    private bool _openNew, _new2003, _newFromInstall;
 
     private void AskNewGame()
     {
@@ -132,9 +144,11 @@ internal sealed class GameTab(Workspace work) : ITab
         _newPath = name.Length == 0 || _newParent.Trim().Length == 0 ? "" : Path.Combine(_newParent.Trim().Trim('"'), name);
         _newProblem = _newTitle.Trim().Length == 0 ? "The game needs a title."
             : _newPath.Length == 0 ? "Pick where to create the game's folder."
+            : !Transcode.Fits(_newTitle.Trim(), Encoding.GetEncoding(_newCodePage)) ? "The title cannot be written in this text encoding."
             : !Directory.Exists(_newParent.Trim().Trim('"')) ? "That folder does not exist."
             : Directory.Exists(_newPath) && Directory.EnumerateFileSystemEntries(_newPath).Any() ? "A folder with this name already exists and isn't empty."
             : "";
+        _newFromInstall = RpgMakerInstall.Folder(_new2003) != null;
     }
 
     private void DrawNewGame()
@@ -173,22 +187,27 @@ internal sealed class GameTab(Workspace work) : ITab
         if (ImGui.BeginCombo("##new_codepage", pages[current].Name))
         {
             for (int i = 1; i < pages.Length; i++)
-                if (ImGui.Selectable(pages[i].Name, i == current)) _newCodePage = pages[i].Page;
+                if (ImGui.Selectable(pages[i].Name, i == current))
+                {
+                    _newCodePage = pages[i].Page;
+                    edited = true;
+                }
             ImGui.EndCombo();
         }
-        if (edited) CheckNewGame();
 
         FormLabel("Engine", label);
-        if (ImGui.RadioButton("RPG Maker 2000", !_new2003)) _new2003 = false;
+        if (ImGui.RadioButton("RPG Maker 2000", !_new2003)) (_new2003, edited) = (false, true);
         ImGui.SameLine(0, OptionGap);
-        if (ImGui.RadioButton("RPG Maker 2003", _new2003)) _new2003 = true;
+        if (ImGui.RadioButton("RPG Maker 2003", _new2003)) (_new2003, edited) = (true, true);
+        if (edited) CheckNewGame();
 
         ImGui.Spacing();
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + label + field);
         if (_newProblem.Length > 0) ColoredText(Yellow, _newProblem);
         else ColoredText(Gray, _newPath);
-        ColoredText(Gray, "The game starts with one entry in each database table, one map, and empty graphics and sound folders. " +
-                          "It comes with no graphics of its own.");
+        string engine = _new2003 ? "2003" : "2000";
+        ColoredText(Gray, _newFromInstall ? $"Made from the files of RPG Maker {engine}'s New Project."
+            : $"RPG Maker {engine} is not installed: one entry in each database table, one map, and empty graphics and sound folders.");
         ImGui.PopTextWrapPos();
         ImGui.Spacing();
         ImGui.BeginDisabled(_newProblem.Length > 0);
@@ -578,7 +597,13 @@ internal sealed class GameTab(Workspace work) : ITab
         if (ImGui.Button("BGM test...")) _bgm.Ask();
         ImGui.SameLine();
         if (ImGui.Button("Resource manager...")) _resources.Ask();
+        ImGui.SameLine();
+        ImGui.BeginDisabled(work.ReadOnly);
+        if (ImGui.Button("Player settings...")) _playerSettings.Ask();
+        ImGui.EndDisabled();
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Screen size, engine and patches that EasyRPG Player reads from RPG_RT.ini and EasyRPG.ini in the game folder.");
         _bgm.Draw(game, work);
+        _playerSettings.Draw(game, work);
         _resources.Draw(game, work);
         EndCard();
     }
@@ -586,6 +611,7 @@ internal sealed class GameTab(Workspace work) : ITab
     private readonly Playtest _playtest = new();
     private readonly BgmTest _bgm = new();
     private readonly ResourceManager _resources = new();
+    private readonly PlayerSettings _playerSettings = new();
 
     private readonly List<(string Name, string Value)> _info = [];
     private (int Game, int Translation) _infoFor = (-1, -1);
@@ -606,7 +632,8 @@ internal sealed class GameTab(Workspace work) : ITab
 
     private void DrawSaves(Game game, float width)
     {
-        if (_savesFor != (work.SaveVersion, work.GameVersion, work.TranslationVersion))
+        bool fresh = _savesFor != (work.SaveVersion, work.GameVersion, work.TranslationVersion);
+        if (fresh)
         {
             _savesFor = (work.SaveVersion, work.GameVersion, work.TranslationVersion);
             _saves.Clear();
@@ -661,7 +688,7 @@ internal sealed class GameTab(Workspace work) : ITab
             TextColumn("Written", written);
             ImGui.TableSetupColumn("On map", ImGuiTableColumnFlags.WidthFixed, Em(22f));
             ImGui.TableSetupColumn("Size", ImGuiTableColumnFlags.WidthStretch);
-            HeadersRow();
+            HeadersRow("saves", _saves, fresh, SaveOrder);
             foreach (var row in _saves)
             {
                 ImGui.TableNextRow();

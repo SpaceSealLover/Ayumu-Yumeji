@@ -53,7 +53,13 @@ public static partial class CommandScript
             if ((param.Only2003 && !is2003) || !param.Used(values) || param.Kind is ParamKind.TintSample or ParamKind.FlashSample) continue;
             for (int part = 0; part < param.Span; part++)
             {
-                int index = param.Index + part, value = index < values.Length ? values[index] : 0;
+                int index = param.At(values) + part, value = param.Span > 1 ? (index < values.Length ? values[index] : 0) : param.Read(values);
+                if (meant.TryGetValue(index, out var packed) && param.Nibble >= 0)
+                {
+                    var (label, held) = Described(param, row, Meaning(param, value, database));
+                    meant[index] = ($"{packed.Label}, {label}", $"{packed.Value}, {held}");
+                    continue;
+                }
                 if (meant.ContainsKey(index)) continue;
                 meant[index] = param.Span > 1
                     ? ((param.Kind == ParamKind.Place ? ["Map", "X", "Y"] : (string[])["X", "Y"])[part], part == 0 && param.Kind == ParamKind.Place ? $"{value:0000}" : value.ToString())
@@ -87,7 +93,7 @@ public static partial class CommandScript
         if (param.Zero.Length > 0 && value == param.ZeroIs) return param.Zero;
         return param.Kind switch
         {
-            ParamKind.Flag => value != 0 ? "yes" : "no",
+            ParamKind.Flag => (param.Mask == 0 ? value != 0 : (value & param.Mask) != 0) ? "yes" : "no",
             ParamKind.Choice or ParamKind.Options => value - param.First is var at && at >= 0 && at < param.Choices.Length ? param.Choices[at] : value.ToString(),
             ParamKind.Switch => Numbered(value, database?.SwitchName(value)),
             ParamKind.Variable => Numbered(value, database?.VariableName(value)),

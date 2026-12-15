@@ -40,11 +40,50 @@ internal sealed class CommandWrites
         else any = true;
     }
 
+    private void AddForm(EventCommand c)
+    {
+        if (c.Code == Cmd.Script) AddScriptResults(c);
+        if (CommandForms.Of(c.Code, true) is not { } def) return;
+        foreach (var param in def.Params)
+        {
+            if (param.Kind is not (ParamKind.Variable or ParamKind.Switch) || !param.Used(c.Args)) continue;
+            int id = param.Read(c.Args);
+            if (param.Kind == ParamKind.Switch)
+            {
+                if (param.Writes) SwitchesOn.Add(id);
+            }
+            else if (param.Through || param.Writes && param.Run < 0) Any = true;
+            else if (!param.Writes) continue;
+            else if (param.Run > 1) Runs.Add((id, id + param.Run - 1));
+            else Variables.Add(id);
+        }
+    }
+
+    internal static IEnumerable<(int Type, int Id)> ScriptResults(EventCommand c)
+    {
+        for (int i = 0; i < c.Arg(4) && i < 4096; i++) yield return (c.Arg(5 + i * 2), c.Arg(6 + i * 2));
+    }
+
+    private void AddScriptResults(EventCommand c)
+    {
+        foreach (var (type, id) in ScriptResults(c))
+            switch (type)
+            {
+                case 0: SwitchesOn.Add(id); break;
+                case 1: AnySwitch = true; break;
+                case 2: Variables.Add(id); break;
+                case 3: Any = true; break;
+            }
+    }
+
     public static bool Unknown(int code) => code is > 10 and < 10000 or >= 30000;
 
     public static bool Still(int code) => code is Cmd.EmptyLine or Cmd.End or Cmd.Switch or Cmd.Comment or Cmd.CommentLine
         or Cmd.Branch or Cmd.Else or Cmd.EndBranch or Cmd.Loop or Cmd.BreakLoop or Cmd.EndLoop or Cmd.Label or Cmd.JumpToLabel
-        or Cmd.PlaySound or Cmd.PlayBgm;
+        or Cmd.PlaySound or Cmd.PlayBgm or Cmd.GetSaveInfo or Cmd.GetMousePosition or Cmd.SetMousePosition or Cmd.ControlVariableArray
+        or Cmd.KeyInputEx or Cmd.RewriteMap or Cmd.ControlGlobalSave or Cmd.ChangePictureId or Cmd.SetGameOption or Cmd.GetGameInfo
+        or Cmd.SetInterpreterFlag or Cmd.TriggerEventAt or Cmd.EndLoadProcess or Cmd.ProcessJson or Cmd.ControlStrings or Cmd.ControlBattle
+        or Cmd.ControlAtbGauge or Cmd.ChangeBattleCommandEx or Cmd.GetBattleInfo;
 
     public static bool KeepsTime(EventCommand c) => c.Args.Length > 8 && (c.Arg(8) & 1) != 0;
 
@@ -52,6 +91,12 @@ internal sealed class CommandWrites
     {
         var writes = new CommandWrites();
         foreach (var c in commands)
+        {
+            foreach (var uses in CommandExpressions.Of(c))
+            {
+                writes.Variables.UnionWith(uses.WriteVariables);
+                writes.SwitchesOn.UnionWith(uses.WriteSwitches);
+            }
             switch (c.Code)
             {
                 case Cmd.Variable:
@@ -82,8 +127,12 @@ internal sealed class CommandWrites
                     else if (c.Arg(0) == 1 && (c.Arg(1) < 10000 || c.Arg(1) == ThisEvent)) writes.MapCalls.Add((c.Arg(1), c.Arg(2)));
                     else writes.Any = true;
                     break;
-                case Cmd.EnemyEncounter:
+                case Cmd.EnemyEncounter or Cmd.LoadGame or Cmd.CallCommand:
                     writes.Any = true;
+                    break;
+                case var code when CommandEdit.Extended(code):
+                    writes.Yields |= !Still(code);
+                    writes.AddForm(c);
                     break;
                 default:
                     if (Unknown(c.Code)) writes.Any = true;
@@ -95,6 +144,7 @@ internal sealed class CommandWrites
                     else if (!Still(c.Code)) writes.Yields = true;
                     break;
             }
+        }
         return writes;
     }
 

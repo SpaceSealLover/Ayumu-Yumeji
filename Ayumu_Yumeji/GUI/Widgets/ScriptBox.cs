@@ -117,7 +117,11 @@ internal sealed unsafe class ScriptBox
         at.X = MathF.Max(viewport.WorkPos.X, MathF.Min(at.X, right - _helpSize.X));
         bool above = at.Y + _helpSize.Y > bottom;
         ImGui.SetNextWindowPos(above ? at with { Y = at.Y - ImGui.GetFontSize() } : at, ImGuiCond.Always, new Vector2(0f, above ? 1f : 0f));
-        if (!ImGui.BeginTooltip()) return;
+        if (!UI.BeginPanel("##tkcodehelp"))
+        {
+            ImGui.End();
+            return;
+        }
         ImGui.TextUnformatted(shown.Title);
         if (shown.Fields.Count > 0 && ImGui.BeginTable("##fields", 3, ImGuiTableFlags.SizingFixedFit))
         {
@@ -135,7 +139,7 @@ internal sealed unsafe class ScriptBox
             ImGui.EndTable();
         }
         _helpSize = ImGui.GetWindowSize();
-        ImGui.EndTooltip();
+        ImGui.End();
     }
 
     private static ImGuiWindowPtr Box(uint input)

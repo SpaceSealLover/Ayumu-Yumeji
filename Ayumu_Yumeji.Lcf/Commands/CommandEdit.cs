@@ -4,7 +4,7 @@ namespace Ayumu_Yumeji.Lcf;
 
 public static class CommandEdit
 {
-    public static bool Continues(int code) => code >= 20000;
+    public static bool Continues(int code) => code >= 20000 || code == Cmd.ScriptLine;
 
     public static int Head(EventCommand[] list, int line)
     {
@@ -58,7 +58,7 @@ public static class CommandEdit
         return [.. list[..at], .. moved, .. list[at..]];
     }
 
-    internal static int FurtherLine(int code) => code switch { Cmd.ShowMessage => Cmd.MessageLine, Cmd.Comment => Cmd.CommentLine, _ => 0 };
+    internal static int FurtherLine(int code) => code switch { Cmd.ShowMessage => Cmd.MessageLine, Cmd.Comment => Cmd.CommentLine, Cmd.Script => Cmd.ScriptLine, _ => 0 };
 
     public static string Text(EventCommand[] list, int head, Encoding encoding)
     {
@@ -187,7 +187,7 @@ public static class CommandEdit
                     }
             lines.AddRange(kept is { Count: > 0 } ? kept : [empty]);
         }
-        if (closer != 0) lines.Add(new EventCommand(closer, depth, [], []));
+        if (closer != 0) lines.Add(new EventCommand(closer, depth, [], closer == Cmd.EndLoop ? args : []));
         return [.. list[..head], .. lines, .. list[end..]];
     }
 
@@ -217,6 +217,20 @@ public static class CommandEdit
         [Cmd.BattleShowAnimation] = [1, -1, 0], [Cmd.BattleBranch] = [0, 1, 0, 0, 0, 0], [Cmd.ChangeClass] = [0, 1, 0, 0, 0, 0, 0],
         [Cmd.ChangeBattleCommands] = [0, 1, 1, 1],
         [Cmd.BattleCallCommonEvent] = [1], [Cmd.ForceFlee] = [0, 0, 0], [Cmd.EnableCombo] = [1, 1, 2],
+        [Cmd.TriggerEventAt] = [0, 0, 0, 0, 1], [Cmd.Pathfinder] = [0, 10005, 0, 0, 0, 0, 0, 100, 0, 100, 0, 0, 0, 0, 3],
+        [Cmd.WaitForSingleMovement] = [0, 10005, 0, 0, 0, 0], [Cmd.SetInterpreterFlag] = [0, 1, 3],
+        [Cmd.ProcessJson] = [0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0], [Cmd.CloneMapEvent] = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+        [Cmd.DestroyMapEvent] = [0, 10005], [Cmd.GetSaveInfo] = [0, 1, 1, 1, 1, 1, 4212, 0, 0, 0, 0, 0], [Cmd.SaveGame] = [0, 1, 0, 1],
+        [Cmd.LoadGame] = [0, 1, 0], [Cmd.GetMousePosition] = [1, 2], [Cmd.SetMousePosition] = [0, 0, 0],
+        [Cmd.ControlVariableArray] = [0, 0, 1, 1, 1], [Cmd.KeyInputEx] = [0, 1], [Cmd.RewriteMap] = [0, 0, 0, 0, 0, 0, 1, 1, 0],
+        [Cmd.ControlGlobalSave] = [0], [Cmd.ChangePictureId] = [0, 0, 1, 1, 1, 0], [Cmd.SetGameOption] = [0, 0, 0, 0],
+        [Cmd.CallCommand] = [0, 0, 1, 0], [Cmd.GetGameInfo] = [0, 0, 1, 0, 0, 1, 1, 1],
+        [Cmd.ShowStringPicture] = [0, 1, 160, 120, 100, 0, 100, 100, 100, 100, 0, 0, 0, 94464, 262144, 7, 0, 97, 0, 0, 12],
+        [Cmd.GetPictureInfo] = [0, 0, 0, 1, 1, 2, 3, 4], [Cmd.ControlBattle] = [0, 0, 0, 1], [Cmd.ControlAtbGauge] = [0, 0, 1, 0, 0, 0, 0],
+        [Cmd.ChangeBattleCommandEx] = [0, 0], [Cmd.GetBattleInfo] = [0, 0, 0, 1, 1], [Cmd.ControlStrings] = [0, 1, 0, 0, 0, 0, 0, 0],
+        [Cmd.Script] = [0, 0, 0, 0, 0], [Cmd.EditPicture] = [0, 1, 0, 0, 0, 0, 1, 0], [Cmd.WritePicture] = [0, 0, 0, 0, 0], [Cmd.AddMoveRoute] = [0, 0, 0, 1],
+        [Cmd.EditTile] = [0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], [Cmd.Console] = [0, 0, 0, 0, 0], [Cmd.CallMovementAction] = [0, 10005, 0, 0, 0, 0], [Cmd.AnimateVariable] = [0, 1, 0, 0, 0, 0, 0, 30],
+        [Cmd.StringPictureMenu] = [0, 0, 1, 0, 0, 0, 0], [Cmd.BreakLoop] = [], [Cmd.Zoom] = [0, 160, 120, 100, 0, 0, 0], [Cmd.ControlMessage] = [0, 0, 0, 0, 0, 0, 0],
     };
 
     public static EventCommand[] NewCommand(int code, bool is2003 = false)
@@ -227,6 +241,7 @@ public static class CommandEdit
         {
             Cmd.ShowChoice => "Yes/No",
             Cmd.PlayBgm or Cmd.PlaySound or Cmd.SystemBgm or Cmd.SystemSe => "(OFF)",
+            Cmd.ShowStringPicture => TextPieces.Join([0, 0, 0], ["", "", ""]),
             _ => "",
         };
         return Replace([new EventCommand(Cmd.Wait, 0, [], [])], 0, code, text, args, Encoding.ASCII);
@@ -264,19 +279,53 @@ public static class CommandEdit
         (Cmd.EraseEvent, "Erase event"), (Cmd.CallEvent, "Call event"), (Cmd.Comment, "Comment"), (Cmd.GameOver, "Game over"),
         (Cmd.ReturnToTitle, "Return to title screen"),
         (Cmd.ChangeEnemyHp, "Change enemy HP"), (Cmd.ChangeEnemyMp, "Change enemy MP"), (Cmd.ChangeEnemyState, "Change enemy state"),
-        (Cmd.EnemyAppears, "Enemy encounter"), (Cmd.ChangeBattleBackground, "Change battle background"),
+        (Cmd.EnemyAppears, "Enemy encounter"), (Cmd.ChangeBattleBackground, "Change battleback"),
         (Cmd.BattleShowAnimation, "Show animation"), (Cmd.BattleBranch, "Conditional branch"), (Cmd.AbortBattle, "Abort battle"),
-        (Cmd.BattleCallCommonEvent, "Call common event"), (Cmd.ForceFlee, "Force flee"), (Cmd.EnableCombo, "Enable combo"),
-        (Cmd.ChangeClass, "Change class"), (Cmd.ChangeBattleCommands, "Change battle commands"), (Cmd.OpenLoadMenu, "Open load menu"),
-        (Cmd.ExitGame, "Exit game"), (Cmd.ToggleAtbMode, "Toggle ATB mode"), (Cmd.ToggleFullscreen, "Toggle fullscreen"),
+        (Cmd.BattleCallCommonEvent, "Call common event"), (Cmd.ForceFlee, "Force escape"), (Cmd.EnableCombo, "Action times +"),
+        (Cmd.ChangeClass, "Change actor class"), (Cmd.ChangeBattleCommands, "Change battle commands"), (Cmd.OpenLoadMenu, "Open load menu"),
+        (Cmd.ExitGame, "Exit game"), (Cmd.ToggleAtbMode, "Toggle ATB wait mode"), (Cmd.ToggleFullscreen, "Toggle fullscreen mode"),
         (Cmd.OpenVideoOptions, "Open video options"),
     ];
 
-    private static readonly Dictionary<int, string> NameOf = NameTable.ToDictionary(n => n.Code, n => n.Name);
+    public const string ManiacGroup = "Maniac Patch", EasyRpgGroup = "EasyRPG Player";
+
+    private static readonly (int Code, string Name)[] EasyRpgNames =
+    [
+        (Cmd.TriggerEventAt, "Trigger event at"), (Cmd.Pathfinder, "Pathfinder"), (Cmd.CallMovementAction, "Call movement action"),
+        (Cmd.WaitForSingleMovement, "Wait for single movement"), (Cmd.AnimateVariable, "Animate variable"),
+        (Cmd.SetInterpreterFlag, "Set interpreter flag"), (Cmd.ProcessJson, "Process JSON"), (Cmd.CloneMapEvent, "Clone map event"),
+        (Cmd.DestroyMapEvent, "Destroy map event"), (Cmd.StringPictureMenu, "String picture menu"),
+    ];
+
+    private static readonly (int Code, string Name)[] ManiacNames =
+    [
+        (Cmd.GetSaveInfo, "Get save info"), (Cmd.SaveGame, "Save"), (Cmd.LoadGame, "Load"), (Cmd.EndLoadProcess, "End load process"),
+        (Cmd.GetMousePosition, "Get mouse position"), (Cmd.SetMousePosition, "Set mouse position"),
+        (Cmd.ShowStringPicture, "Show string picture"), (Cmd.GetPictureInfo, "Get picture info"), (Cmd.ControlBattle, "Control battle"),
+        (Cmd.ControlAtbGauge, "Control ATB gauge"), (Cmd.ChangeBattleCommandEx, "Battle command EX"),
+        (Cmd.GetBattleInfo, "Get battle info"), (Cmd.ControlVariableArray, "Control variable array"), (Cmd.KeyInputEx, "Key input processing EX"),
+        (Cmd.RewriteMap, "Rewrite map"), (Cmd.ControlGlobalSave, "Control shared save"), (Cmd.ChangePictureId, "Set picture ID"),
+        (Cmd.SetGameOption, "Set game option"), (Cmd.CallCommand, "Call command"), (Cmd.ControlStrings, "Control string variables"),
+        (Cmd.GetGameInfo, "Get game info"), (Cmd.EditPicture, "Edit picture"), (Cmd.WritePicture, "Output image"),
+        (Cmd.AddMoveRoute, "Add move route"), (Cmd.EditTile, "Edit picture (tile)"), (Cmd.ControlMessage, "Control message"),
+        (Cmd.Script, "Script"), (Cmd.Zoom, "Zoom screen"), (Cmd.Console, "Console"),
+    ];
+
+    private static readonly int[] BattleOnlyCodes = [Cmd.ControlBattle, Cmd.ControlAtbGauge, Cmd.ChangeBattleCommandEx, Cmd.GetBattleInfo];
+
+    private static readonly int[] MapOnlyCodes = [Cmd.TriggerEventAt, Cmd.Pathfinder, Cmd.WaitForSingleMovement];
+
+    private static readonly Dictionary<int, string> NameOf = NameTable.Concat(EasyRpgNames).Concat(ManiacNames).ToDictionary(n => n.Code, n => n.Name);
 
     public static string Name(int code) => NameOf.GetValueOrDefault(code, "Unknown command");
 
     public static bool Known(int code) => NameOf.ContainsKey(code);
+
+    public static bool IsManiac(int code) => code is >= Cmd.GetSaveInfo and <= Cmd.Console;
+
+    public static bool IsEasyRpg(int code) => code is >= Cmd.TriggerEventAt and <= Cmd.StringPictureMenu;
+
+    public static bool Extended(int code) => IsManiac(code) || IsEasyRpg(code);
 
     private static readonly int[] BattleCodes =
     [
@@ -286,25 +335,34 @@ public static class CommandEdit
         Cmd.PlayBgm, Cmd.FadeOutBgm, Cmd.PlaySound, Cmd.BattleBranch, Cmd.EndEvent, Cmd.Comment, Cmd.GameOver, Cmd.AbortBattle,
     ];
 
-    private static readonly int[] BattleCodes2003 = [Cmd.BattleCallCommonEvent, Cmd.ForceFlee, Cmd.EnableCombo];
+    private static readonly int[] BattleCodes2003 =
+    [
+        Cmd.ShowMessage, Cmd.ChangeFace, Cmd.ShowChoice, Cmd.InputNumber, Cmd.Switch, Cmd.Variable, Cmd.Gold, Cmd.Item, Cmd.Party, Cmd.Level,
+        Cmd.Skills, Cmd.Equipment, Cmd.Hp, Cmd.Sp, Cmd.Condition, Cmd.FullHeal, Cmd.ChangeEnemyHp, Cmd.ChangeEnemyMp, Cmd.ChangeEnemyState,
+        Cmd.EnemyAppears, Cmd.ChangeBattleBackground, Cmd.TintScreen, Cmd.FlashScreen, Cmd.ShakeScreen, Cmd.ShowPicture, Cmd.MovePicture,
+        Cmd.ErasePicture, Cmd.BattleShowAnimation, Cmd.EnableCombo, Cmd.ForceFlee, Cmd.Wait, Cmd.PlayBgm, Cmd.FadeOutBgm, Cmd.PlaySound,
+        Cmd.BattleBranch, Cmd.EndEvent, Cmd.BattleCallCommonEvent, Cmd.Comment, Cmd.GameOver, Cmd.AbortBattle,
+    ];
 
-    public static IReadOnlyList<(int Code, string Name)> Addable(bool battle, bool is2003)
+    public static IReadOnlyList<(int Code, string Name, string Group)> Addable(bool battle, bool is2003)
     {
-        var all = new List<(int, string)>();
+        var all = new List<(int, string, string)>();
         if (battle)
         {
-            foreach (int code in BattleCodes) all.Add((code, Name(code)));
-            if (is2003)
-                foreach (int code in BattleCodes2003) all.Add((code, Name(code)));
+            foreach (int code in is2003 ? BattleCodes2003 : BattleCodes) all.Add((code, Name(code), ""));
         }
         else
         {
             foreach (var (code, name) in NameTable)
-                if (code is >= 10000 and < 13000) all.Add((code, name));
+                if (code is >= 10000 and < 13000) all.Add((code, name, ""));
             if (is2003)
                 foreach (var (code, name) in NameTable)
-                    if (code < 10000 && Array.IndexOf(BattleCodes2003, code) < 0) all.Add((code, name));
+                    if (code is >= Cmd.ChangeClass and < 10000) all.Add((code, name, ""));
         }
+        foreach (var (code, name) in ManiacNames)
+            if (!(!battle && Array.IndexOf(BattleOnlyCodes, code) >= 0)) all.Add((code, name, ManiacGroup));
+        foreach (var (code, name) in EasyRpgNames)
+            if (!(battle && Array.IndexOf(MapOnlyCodes, code) >= 0)) all.Add((code, name, EasyRpgGroup));
         return all;
     }
 }

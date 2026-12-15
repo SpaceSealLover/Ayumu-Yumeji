@@ -42,12 +42,13 @@ public static class DbSections
         System = new("system", "System", 0x16, "System", false),
         CommonEvents = new("common", "Common Events", 0x19, "CommonEvent", true),
         Switches = new("switches", "Switches", 0x17, "Switch", true), Variables = new("variables", "Variables", 0x18, "Variable", true),
+        StringVariables = new("strings", "String Variables", 0x21, "StringVariable", true),
         Classes = new("classes", "Classes", 0x1E, "Class", true, true), Battle = new("battle", "Battle", 0x1D, "BattleCommands", false, true),
         BattlerAnimations = new("battlers", "Battler Animations", 0x20, "BattlerAnimation", true, true);
 
     public static IReadOnlyList<DbSection> All { get; } =
         [Actors, Skills, Items, Enemies, Troops, Elements, States, Animations, Terrain, Tilesets, Terms, System, CommonEvents, Switches,
-         Variables, Classes, Battle, BattlerAnimations];
+         Variables, StringVariables, Classes, Battle, BattlerAnimations];
 
     public static DbSection? Of(string structName)
     {
@@ -56,7 +57,7 @@ public static class DbSections
         return null;
     }
 
-    public static bool Grows(DbSection section) => section == Switches || section == Variables;
+    public static bool Grows(DbSection section) => section == Switches || section == Variables || section == StringVariables;
 
     public static int Most(DbSection section) =>
         section == Actors || section == Items || section == Skills || section == Terrain ? PlayerLimits.MostShort : FileLimits.Names;
@@ -265,8 +266,22 @@ public sealed class Database
         var table = Table(section);
         count = Math.Clamp(count, 1, Math.Max(Count(section), DbSections.Most(section)));
         foreach (int id in table.Keys.Where(id => id > count).ToList()) table.Remove(id);
-        for (int id = 1; id <= count; id++) table.TryAdd(id, []);
+        for (int id = 1; id <= count; id++) table.TryAdd(id, NewRecord(section));
         Touch(section);
+    }
+
+    private ChunkList NewRecord(DbSection section)
+    {
+        var record = new ChunkList();
+        if (section != DbSections.Actors || !Is2003) return record;
+        var actor = LcfSchema.Struct("Actor");
+        record.Set(actor.Field("parameters")!.Id, LcfIO.NumberBytes<short>(new short[Experience.Levels(true) * 6]));
+        record.Set(actor.Field("initial_equipment")!.Id, LcfIO.NumberBytes<short>(new short[5]));
+        record.Set(actor.Field("skills")!.Id, LcfIO.ArrayBytes(new SortedDictionary<int, ChunkList>()));
+        record.Set(actor.Field("state_ranks")!.Id, []);
+        record.Set(actor.Field("attribute_ranks")!.Id, []);
+        record.Set(actor.Field("battle_commands")!.Id, LcfIO.NumberBytes<int>(Enumerable.Repeat(-1, Game.BattleCommandSlots + 1).ToArray()));
+        return record;
     }
 
     public ChunkList? Record(DbSection section, int id) => Table(section).TryGetValue(id, out var record) ? new ChunkList(record) : null;

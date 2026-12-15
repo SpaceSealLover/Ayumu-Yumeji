@@ -2,6 +2,7 @@ using System.Numerics;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
+using Ayumu_Yumeji.Config;
 using Ayumu_Yumeji.Lcf;
 
 namespace Ayumu_Yumeji.GUI;
@@ -506,7 +507,7 @@ internal sealed partial class ExplorerTab
         MoveTo((min + max) * 0.5f, MathF.Min(1f, MathF.Min(_canvasSize.X / extent.X, _canvasSize.Y / extent.Y)), glides: true);
     }
 
-    private void DrawCanvas(MapGraph graph)
+    private void DrawCanvas(MapGraph graph, ReadOnlySpan<(Vector2 Min, Vector2 Max)> covers)
     {
         Vector2 size = ImGui.GetContentRegionAvail();
         if (size.X < 32f || size.Y < 32f) return;
@@ -520,22 +521,25 @@ internal sealed partial class ExplorerTab
         (_canvasMin, _canvasSize) = (origin, size);
         uint gray = ImGui.GetColorU32(ImGuiCol.TextDisabled);
         var pad = ImGui.GetStyle().WindowPadding;
+        float high = ImGui.GetTextLineHeight();
+        static Vector2 Beside(Vector2 origin, Vector2 pad, float y, float high, ReadOnlySpan<(Vector2 Min, Vector2 Max)> covers) =>
+            new(PanePlace.Uncovered(origin.X, pad.X, y, y + high, covers), y);
         if (graph.Count == 0)
         {
-            dl.AddText(origin + pad, gray, "The game has no maps.");
+            dl.AddText(Beside(origin, pad, origin.Y + pad.Y, high, covers), gray, "The game has no maps.");
             return;
         }
         dl.PushClipRect(origin, origin + size, true);
         if (_placed) DrawGraph(graph, dl, origin, size, hovered, active, released, keys);
         else _hover = -1;
 
-        float line = ImGui.GetTextLineHeightWithSpacing(), statusY = origin.Y + size.Y - pad.Y - ImGui.GetTextLineHeight();
+        float line = ImGui.GetTextLineHeightWithSpacing(), statusY = origin.Y + size.Y - pad.Y - high;
         if (_thumbnails?.Progress is { Total: > 0 } drawn)
         {
-            dl.AddText(new Vector2(origin.X + pad.X, statusY), gray, $"Drawing thumbnails: {drawn.Done} of {drawn.Total}");
+            dl.AddText(Beside(origin, pad, statusY, high, covers), gray, $"Drawing thumbnails: {drawn.Done} of {drawn.Total}");
             statusY -= line;
         }
-        if (_progress >= 0f) dl.AddText(new Vector2(origin.X + pad.X, statusY), gray, $"Arranging the maps: {(int)(_progress * 100f)}%");
+        if (_progress >= 0f) dl.AddText(Beside(origin, pad, statusY, high, covers), gray, $"Arranging the maps: {(int)(_progress * 100f)}%");
         dl.PopClipRect();
     }
 
@@ -1000,8 +1004,8 @@ internal sealed partial class ExplorerTab
             var (teleport, guard, ev, several) = StepTeleport(game, graph, from, to);
             string needs = guard.Text(game.Database, work.Translation);
             ColoredText(Gray, $"{ev}{several}; {(needs.Length > 0 ? needs : "no conditions")}");
-            if (save != null && graph.Way(from, to).Kind != WayKind.Uncertain)
-                ColoredText(Gray, !teleport.Several && guard.Checkable && guard.Holds(save) ? "Open with this save." : "Closed with this save.");
+            if (save != null)
+                foreach (string line in WayWords.WithSave(guard, teleport.Several, game.Database, work.Translation, save)) ColoredText(Gray, line);
             ImGui.Unindent(indent);
             Rail(top.X, top.Y, ImGui.GetItemRectMax().Y, rail, colours);
         }

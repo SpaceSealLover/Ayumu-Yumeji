@@ -13,6 +13,8 @@ internal sealed class SearchTab(Workspace work) : ITab
     private bool _messages = true, _comments = true, _names = true, _events = true;
     private (string Query, bool Messages, bool Comments, bool Names, bool Events, int Game, int Translation) _searched = ("\0", false, false, false, false, -1, -1);
     private List<(TextEntry Entry, string Text)> _results = [];
+    private List<(TextEntry Entry, string Text)>? _orderOf;
+    private readonly List<int> _order = [];
     private int _found;
     private volatile bool _searching;
     private int _generation;
@@ -74,27 +76,32 @@ internal sealed class SearchTab(Workspace work) : ITab
             : $"{_found} found. Double-click or press Enter to open one.");
         var results = _results;
         if (!ImGui.BeginTable("##search_results", 3, Grid | ImGuiTableFlags.ScrollY)) return;
+        bool fresh = !ReferenceEquals(_orderOf, results);
+        if (fresh)
+        {
+            _orderOf = results;
+            _order.Clear();
+            for (int i = 0; i < results.Count; i++) _order.Add(i);
+        }
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Where", ImGuiTableColumnFlags.WidthFixed, Em(24f));
         ImGui.TableSetupColumn("Kind", ImGuiTableColumnFlags.WidthFixed, Em(5f));
         ImGui.TableSetupColumn("Text", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableHeadersRow();
-        var text = work.Text!;
+        HeadersRow("search", _order, fresh, column => ResultOrder(column, results));
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(results.Count);
         while (clipper.Step())
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
             {
-                var (entry, line) = results[i];
+                int at = _order[i];
+                var (entry, line) = results[at];
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.PushID(i);
+                ImGui.PushID(at);
                 RowSelectable("##result");
                 if ((ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) || EnterOnItem()) work.Open(entry.At);
                 ImGui.SameLine(0, 0);
-                TextFitted(entry.Code == GameIndex.EventName && !entry.At.InCommonEvent
-                    ? $"{text.MapName(entry.At.Map)}  EV{entry.At.Event:0000}"
-                    : work.Place(entry.At));
+                TextFitted(Where(entry));
                 ImGui.PopID();
                 ImGui.TableNextColumn();
                 var kind = entry.Code == GameIndex.EventName ? CommandKind.Other : CommandText.Kind(entry.Code);
@@ -106,6 +113,18 @@ internal sealed class SearchTab(Workspace work) : ITab
         clipper.Destroy();
         EndGrid();
     }
+
+    private string Where(TextEntry entry) => entry.Code == GameIndex.EventName && !entry.At.InCommonEvent
+        ? $"{work.Text!.MapName(entry.At.Map)}  EV{entry.At.Event:0000}"
+        : work.Place(entry.At);
+
+    private Comparison<int>? ResultOrder(string column, List<(TextEntry Entry, string Text)> results) => column switch
+    {
+        "Where" => ByText(results.Count, i => Where(results[i].Entry)),
+        "Kind" => ByText(results.Count, i => KindName(results[i].Entry.Code)),
+        "Text" => (a, b) => Natural.Compare(results[a].Text, results[b].Text),
+        _ => null,
+    };
 
     private static string KindName(int code) => code switch
     {

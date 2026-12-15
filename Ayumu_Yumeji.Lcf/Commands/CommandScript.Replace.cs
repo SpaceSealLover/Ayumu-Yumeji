@@ -98,7 +98,8 @@ public static partial class CommandScript
             if (kind == ScriptReplace.Switches && values.Length > 1 && new MoveStep(values[0]).HasSwitch) yield return 1;
             yield break;
         }
-        if (kind == ScriptReplace.Pictures && code is Cmd.ShowPicture or Cmd.MovePicture or Cmd.ErasePicture) yield return 0;
+        if (kind == ScriptReplace.Pictures && code is Cmd.ShowPicture or Cmd.MovePicture or Cmd.ErasePicture)
+            foreach (int index in PictureNumbers(code, values)) yield return index;
         if (kind == ScriptReplace.Labels && code is Cmd.Label or Cmd.JumpToLabel) yield return 0;
         if (((kind == ScriptReplace.Switches && code == Cmd.Switch) || (kind == ScriptReplace.Variables && code == Cmd.Variable)) && values is [0 or 1, ..])
         {
@@ -119,6 +120,14 @@ public static partial class CommandScript
             };
             if (fits) yield return param.Index;
         }
+    }
+
+    private static IEnumerable<int> PictureNumbers(int code, int[] values)
+    {
+        bool erase = code == Cmd.ErasePicture;
+        int mode = (erase ? 1 : 17) < values.Length ? values[erase ? 1 : 17] : 0;
+        if (mode == 0 || erase && mode == 2) yield return 0;
+        if (erase && mode == 2) yield return 2;
     }
 
     [GeneratedRegex(@"^(?:(?:(-?[0-9]+)<)?([a-z]+)(?:<(-?[0-9]+))?|(-?[0-9]+))$")]

@@ -8,13 +8,15 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class DatabaseTab
 {
-    private static readonly string[] ItemUsers = ["Actor", "Class"];
+    private static readonly string[] ItemUsers = ["Actors", "Class"];
     private static readonly string[] ItemTypes =
         ["Normal goods", "Weapon", "Shield", "Body", "Head", "Accessory", "Medicine", "Book", "Seed", "Special", "Switch"];
     private static readonly string[] ItemUses = ["No limit", "1 (default)", .. Enumerable.Range(2, PlayerLimits.MostByte - 1).Select(uses => uses.ToString())];
     private static readonly string[] ItemHands = ["One-handed", "Two-handed"];
     private static readonly string[] ItemScopes = ["One ally", "All allies"];
     private static readonly string[] ItemMessages = ["Default item message", "Activated skill message"];
+    private static readonly string[] ItemMessages2003 = ["Same as normal items", "Based on activated skill settings"];
+    private static readonly string[] ItemStateEffects = ["Inflict", "Remove"];
     private static readonly string[] ItemModifiers = ["Attack", "Defense", "Mind", "Agility"];
     private static readonly string[] ItemModifierKeys = ["atk_points1", "def_points1", "spi_points1", "agi_points1"];
     private static readonly string[] ItemSeedModifiers = ["Maximum HP", "Maximum MP", "Attack", "Defense", "Mind", "Agility"];
@@ -46,7 +48,8 @@ internal sealed partial class DatabaseTab
     {
         bool whole = !weapon && !uses;
         Box("Name", 0, 0, whole ? 2 : 1);
-        item.TextBox("name");
+        item.TextBox("name", EasyRest);
+        DrawEasyButton(item, item.Int("type") is 6 or 9 or 10 ? EasyItemUsed : EasyItemCount);
         EndBox();
         Box("Type", whole ? 2 : 1, 0, whole ? 2 : 1);
         item.Choice("type", ItemTypes);
@@ -109,11 +112,11 @@ internal sealed partial class DatabaseTab
         DrawItemModifiers(item, ItemModifiers, ItemModifierKeys, 2);
         EndBox();
         Box("Effect(s)", 1, 3, 2);
-        item.Check("preemptive", "Start with initiative");
-        item.Check("dual_attack", "Double attack");
-        item.Check("attack_all", "Attack all enemies");
-        item.Check("ignore_evasion", "Ignore evasion");
-        if (later) item.Check("cursed", "Cursed");
+        item.Check("preemptive", later ? "Pre-emptive advantage during battle" : "Start with initiative");
+        item.Check("dual_attack", later ? "Attack twice at the same time" : "Double attack");
+        item.Check("attack_all", later ? "Attack all enemies at the same time" : "Attack all enemies");
+        item.Check("ignore_evasion", later ? "Ignore enemy dodge rate" : "Ignore evasion");
+        if (later) item.Check("cursed", "Player can't unequip");
         EndBox();
         if (later) DrawItemSkill(item, 4, 3);
         DrawItemUsers(db, item, 0, lists);
@@ -143,12 +146,12 @@ internal sealed partial class DatabaseTab
         Box("Parameter modifiers", 0, 2, 2);
         DrawItemModifiers(item, ItemModifiers, ItemModifierKeys, 2);
         EndBox();
-        Box("Options", 2, 2, 3);
+        Box(later ? "Effect(s)" : "Options", 2, 2, 3);
         item.Check("prevent_critical", "Prevent critical hits");
-        item.Check("raise_evasion", "Physical evasion up");
+        item.Check("raise_evasion", later ? "Increase dodge rate for physical attacks" : "Physical evasion up");
         item.Check("half_sp_cost", "Half MP cost");
         item.Check("no_terrain_damage", "Negate terrain damage");
-        if (later) item.Check("cursed", "Cursed");
+        if (later) item.Check("cursed", "Player can't unequip");
         EndBox();
         if (later) DrawItemSkill(item, 3, 5);
         DrawItemUsers(db, item, 0, lists);
@@ -176,7 +179,7 @@ internal sealed partial class DatabaseTab
         item.Check("ko_only", "Only effective on dead actors");
         EndBox();
         DrawItemUsers(db, item, 0, 4);
-        Box("Remove state", 1, 4, 2);
+        Box(_form.Is2003 ? "Heal states" : "Remove state", 1, 4, 2);
         item.Checks("state_set", Rest(Em(3f)));
         EndBox();
         UsesBox(game, 3, 4, 2);
@@ -214,8 +217,8 @@ internal sealed partial class DatabaseTab
         Box("Skill to activate", 3, 1, 2);
         item.Pick("skill_id");
         EndBox();
-        Box("Battlelog message", 0, 2, 5);
-        item.Radios("using_message", ItemMessages);
+        Box(_form.Is2003 ? "Usage message" : "Battlelog message", 0, 2, 5);
+        item.Radios("using_message", _form.Is2003 ? ItemMessages2003 : ItemMessages);
         EndBox();
         DrawItemUsers(db, item, 0, 3);
         UsesBox(game, 1, 3, 4);
@@ -300,7 +303,8 @@ internal sealed partial class DatabaseTab
         Box("Attack element", 1, line, 2);
         item.Checks("attribute_set", Rest(Em(3f)));
         EndBox();
-        Box("Inflict state", 3, line, 2);
+        Box(_form.Is2003 ? "States" : "Inflict state", 3, line, 2);
+        if (_form.Is2003) item.Radios("reverse_state_effect", ItemStateEffects);
         item.Checks("state_set", Rest(Em(3f), 1));
         Labelled("State rate");
         ItemPercent(item, "state_chance");

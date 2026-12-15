@@ -58,43 +58,50 @@ public static class Transcode
         catch (EncoderFallbackException) { return false; }
     }
 
-    public static ReadOnlyMemory<byte>? DatabasePart(DbSection section, ReadOnlyMemory<byte>? bytes, Encoding from, Encoding to, ICollection<string>? lost, bool rewrite = false)
+    public static ReadOnlyMemory<byte>? DatabasePart(DbSection section, ReadOnlyMemory<byte>? bytes, Encoding from, Encoding to, ICollection<string>? lost, bool rewrite = false, bool dropUnfit = false)
     {
         if (bytes == null || (Same(from, to) && !rewrite)) return bytes;
         var def = LcfSchema.Struct(section.Struct);
-        if (!section.IsTable) return LcfIO.StructBytes(Struct(LcfIO.ReadStruct(bytes), def, from, to, lost));
+        if (!section.IsTable) return LcfIO.StructBytes(Struct(LcfIO.ReadStruct(bytes), def, from, to, lost, dropUnfit));
         var records = LcfIO.ReadArray(bytes);
-        foreach (int id in records.Keys.ToList()) records[id] = Struct(records[id], def, from, to, lost);
+        foreach (int id in records.Keys.ToList()) records[id] = Struct(records[id], def, from, to, lost, dropUnfit);
         return LcfIO.ArrayBytes(records);
     }
 
-    private static ChunkList Struct(ChunkList record, StructDef def, Encoding from, Encoding to, ICollection<string>? lost)
+    private static ChunkList Struct(ChunkList record, StructDef def, Encoding from, Encoding to, ICollection<string>? lost, bool dropUnfit)
     {
         var moved = new ChunkList(record);
+        var dropped = new HashSet<int>();
         for (int i = 0; i < moved.Count; i++)
         {
             var (id, data) = moved[i];
             if (def.Field(id) is not { } field) continue;
+            if (dropUnfit && field.Kind == FieldKind.Text && !Fits(from.GetString(data.Span), to))
+            {
+                dropped.Add(id);
+                continue;
+            }
             ReadOnlyMemory<byte>? now = field.Kind switch
             {
                 FieldKind.Text => Text(data, from, to, lost),
-                FieldKind.Struct => LcfIO.StructBytes(Struct(LcfIO.ReadStruct(data), LcfSchema.Struct(field.Of), from, to, lost)),
-                FieldKind.Records => Records(data, LcfSchema.Struct(field.Of), from, to, lost),
+                FieldKind.Struct => LcfIO.StructBytes(Struct(LcfIO.ReadStruct(data), LcfSchema.Struct(field.Of), from, to, lost, dropUnfit)),
+                FieldKind.Records => Records(data, LcfSchema.Struct(field.Of), from, to, lost, dropUnfit),
                 FieldKind.Commands => EventCommand.WriteList(Commands(EventCommand.ReadList(data), from, to, lost)),
-                _ => null,
+                _ => new ReadOnlyMemory<byte>?(),
             };
             if (now is { } bytes) moved[i] = new Chunk(id, bytes);
         }
+        moved.RemoveAll(chunk => dropped.Contains(chunk.Id));
         foreach (var field in def.Fields)
             if (field.Kind == FieldKind.Commands && field.CountId > 0 && moved.Get(field.Id) is { } list && moved.Has(field.CountId))
                 moved.SetInt(field.CountId, list.Length);
         return moved;
     }
 
-    private static byte[] Records(ReadOnlyMemory<byte> data, StructDef def, Encoding from, Encoding to, ICollection<string>? lost)
+    private static byte[] Records(ReadOnlyMemory<byte> data, StructDef def, Encoding from, Encoding to, ICollection<string>? lost, bool dropUnfit)
     {
         var records = LcfIO.ReadArray(data);
-        foreach (int id in records.Keys.ToList()) records[id] = Struct(records[id], def, from, to, lost);
+        foreach (int id in records.Keys.ToList()) records[id] = Struct(records[id], def, from, to, lost, dropUnfit);
         return LcfIO.ArrayBytes(records);
     }
 }

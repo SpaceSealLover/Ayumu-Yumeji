@@ -55,6 +55,7 @@ internal sealed partial class MainWindow
         _runtime = runtime;
         _settings = settings;
         UI.DialogSizes = settings.DialogSizes;
+        UI.Sorts = settings.TableSorts;
         _configDir = configDir;
         _work = new Workspace(settings, runtime.Log);
         Lcf.Rtp.Override2000 = settings.RtpFolder2000.Trim();
@@ -124,7 +125,6 @@ internal sealed partial class MainWindow
     internal void AskToClose() => _work.Guard(() => Closing = true);
 
     private const string UnsavedPopup = "Unsaved changes";
-    private const int MostUnsavedNamed = 12;
     private readonly List<string> _unsavedFiles = [];
     private bool _saveFailed;
 
@@ -148,10 +148,7 @@ internal sealed partial class MainWindow
             if (Asked(tab)) _unsavedFiles.AddRange(tab.UnsavedFiles);
         int count = _unsavedFiles.Count;
         ImGui.TextUnformatted(count == 1 ? "1 file has unsaved changes:" : $"{count} files have unsaved changes:");
-        ImGui.Indent();
-        for (int i = 0; i < Math.Min(count, MostUnsavedNamed); i++) ImGui.TextUnformatted(_unsavedFiles[i]);
-        if (count > MostUnsavedNamed) ImGui.TextUnformatted($"and {count - MostUnsavedNamed} more");
-        ImGui.Unindent();
+        UI.DialogList(_unsavedFiles);
         if (_saveFailed) UI.ColoredText(UI.Red, "Some files could not be saved. The log says why.");
         ImGui.Spacing();
         void Go()
@@ -241,15 +238,21 @@ internal sealed partial class MainWindow
         return open;
     }
 
+    private void Advance(SoundPlayer player)
+    {
+        string heard = player.Path;
+        if (player.Update(ImGui.GetTime()) is { } why) _runtime.Log.LogError($"Could not play {Path.GetFileName(heard)}: {why}");
+    }
+
     public void Draw()
     {
         _work.Frame();
         foreach (var tab in _tabs) tab.Frame();
         DrainLog();
         Texture.Collect();
-        string heard = _work.Sounds.Path;
         SoundPlayer.Master = _settings.Volume;
-        if (_work.Sounds.Update(ImGui.GetTime()) is { } why) _runtime.Log.LogError($"Could not play {Path.GetFileName(heard)}: {why}");
+        Advance(_work.Sounds);
+        Advance(_work.Effects);
         _mapMusic.Update(_work, OnMaps ? _maps.OpenMap : null, _settings.PlayMapMusic);
         UI.ShowHelp = _settings.HelpPopups;
         Glyphs.Use(_settings.ButtonGlyphs);
@@ -458,10 +461,9 @@ internal sealed partial class MainWindow
         if (unsaved > 0 && unsaved != _unsavedShown) (_unsavedShown, _unsavedText) = (unsaved, unsaved == 1 ? "1 file not saved" : $"{unsaved} files not saved");
 
         const string playBgm = "Play BGM";
-        bool music = OnMaps, volume = music || OnYume2kki, playing = _work.Sounds.Playing;
-        if (playing && _work.Sounds.Path != _playingPath)
-            (_playingPath, _playingName) = (_work.Sounds.Path, Path.GetFileName(_work.Sounds.Path));
-        string played = playing ? Timed(_playingName, _work.Sounds.Time) : "";
+        bool music = OnMaps, volume = music || OnYume2kki, playing = _work.AnySoundPlaying;
+        string tune = Line(_work.Sounds, ref _musicShown), effect = Line(_work.Effects, ref _effectShown);
+        string played = tune.Length > 0 && effect.Length > 0 ? $"{tune}  {effect}" : tune + effect;
         string heard = music ? _mapMusic.Name : "";
         if (heard.Length > 0 && _mapMusic.Heard) heard = Timed(Path.GetFileName(_mapMusic.Played), _mapMusic.Time);
 
@@ -552,7 +554,7 @@ internal sealed partial class MainWindow
         var style = ImGui.GetStyle();
         if (!ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel))
         {
-            if (ImGui.Button(StopLabel)) _work.Sounds.Stop();
+            if (ImGui.Button(StopLabel)) _work.StopSounds();
             return;
         }
         Vector2 size = new(UI.ButtonWidth(StopLabel), ImGui.GetFrameHeight()), min = ImGui.GetCursorScreenPos(), mouse = ImGui.GetIO().MousePos;
@@ -561,7 +563,7 @@ internal sealed partial class MainWindow
         var front = ImGui.GetForegroundDrawList();
         front.AddRectFilled(min, min + size, ImGui.GetColorU32(over ? ImGuiCol.ButtonHovered : ImGuiCol.Button), style.FrameRounding);
         front.AddText(min + style.FramePadding, ImGui.GetColorU32(ImGuiCol.Text), StopLabel);
-        if (over && ImGui.IsMouseClicked(ImGuiMouseButton.Left)) _work.Sounds.Stop();
+        if (over && ImGui.IsMouseClicked(ImGuiMouseButton.Left)) _work.StopSounds();
     }
 
     private static void Song(string text, uint color)
@@ -574,6 +576,13 @@ internal sealed partial class MainWindow
 
     private static float SongWidth(string text) => Glyphs.MarkWidth + ImGui.CalcTextSize(text).X + ImGui.GetStyle().ItemSpacing.X;
 
+    private static string Line(SoundPlayer player, ref (string Path, string Name) shown)
+    {
+        if (!player.Playing) return "";
+        if (player.Path != shown.Path) shown = (player.Path, Path.GetFileName(player.Path));
+        return Timed(shown.Name, player.Time);
+    }
+
     private static string Timed(string name, (TimeSpan At, TimeSpan Length) time) =>
         time.Length > TimeSpan.Zero ? $"{name} {Clock(time.At < time.Length ? time.At : time.Length)}/{Clock(time.Length)}" : name;
 
@@ -582,7 +591,7 @@ internal sealed partial class MainWindow
 
     private int _unsavedShown;
     private string _unsavedText = "";
-    private string _playingPath = "", _playingName = "";
+    private (string Path, string Name) _musicShown = ("", ""), _effectShown = ("", "");
 
     private string _savedText;
     private long _inputAt;

@@ -44,7 +44,9 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         _tabs.Clear();
         _tabNames.Clear();
         _tabsCut.Clear();
-        (_pickedTab, _closingTab, _shownTab, _promptTab, _openPrompt, _triedInitial) = (0, 0, 0, 0, false, false);
+        _closingTabs.Clear();
+        _promptTabs.Clear();
+        (_pickedTab, _shownTab, _menuTab, _openPrompt, _openTabMenu, _reopenTab, _triedInitial) = (0, 0, 0, false, false, false, false);
     }
 
     private readonly record struct Place(int Map, Vector2 Center, int Event);
@@ -166,7 +168,7 @@ internal sealed partial class MapsTab(Workspace work) : ITab
             return;
         }
         const float splitter = 6f;
-        float least = Em(Least), leastInspector = Em(LeastInspector);
+        float least = Em(Least), leastInspector = LeastInspectorWidth();
         settings.MapTreeWidth = Math.Clamp(settings.MapTreeWidth, least, MathF.Max(least, avail * 0.5f));
         settings.InspectorWidth = Math.Clamp(settings.InspectorWidth, leastInspector, MathF.Max(leastInspector, avail * 0.6f));
         float middle = MathF.Max(least, avail - settings.MapTreeWidth - settings.InspectorWidth - splitter * 2f - style.ItemSpacing.X * 4f);
@@ -189,6 +191,14 @@ internal sealed partial class MapsTab(Workspace work) : ITab
 
     private const float Least = 8f, LeastInspector = 17f;
 
+    private static float LeastInspectorWidth()
+    {
+        var style = ImGui.GetStyle();
+        float tabs = style.ItemInnerSpacing.X * 4f + style.WindowPadding.X * 2f;
+        foreach (string label in (ReadOnlySpan<string>)[EventTab, "Events (0000)", TilesTab, "Area", ConditionsTab]) tabs += TextWidth(label) + style.FramePadding.X * 2f;
+        return MathF.Max(Em(LeastInspector), tabs);
+    }
+
     private readonly FloatingPane _treePane = new("Map Tree###map_tree_float", "##map_tree", right: false),
                                   _inspectorPane = new("Properties###map_inspector_float", "##map_inspector", right: true);
 
@@ -209,7 +219,7 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         var settings = work.Settings;
         Vector2 min = ImGui.GetCursorScreenPos(), max = min + ImGui.GetContentRegionAvail();
         _treePane.Place(ref settings.MapTreeFloat, min, max, new Vector2(Em(Least)), settings.MapTreeWidth);
-        _inspectorPane.Place(ref settings.InspectorFloat, min, max, new Vector2(Em(LeastInspector), Em(Least)), settings.InspectorWidth);
+        _inspectorPane.Place(ref settings.InspectorFloat, min, max, new Vector2(LeastInspectorWidth(), Em(Least)), settings.InspectorWidth);
     }
 
     private Map? InMemory(int id) => !ReferenceEquals(_sceneGame, work.Game) ? null : Edited(id)?.Map;
@@ -224,6 +234,7 @@ internal sealed partial class MapsTab(Workspace work) : ITab
             case "lower": SetLayer(EditLayer.Lower); break;
             case "upper": SetLayer(EditLayer.Upper); break;
             case "map": _tabAsked = MapTab; break;
+            case "conditions": _tabAsked = ConditionsTab; break;
             case "new-map" when work.Game is { } game: AskNewMap(game, Map?.Id ?? 0); break;
         }
     }
@@ -422,14 +433,9 @@ internal sealed partial class MapsTab(Workspace work) : ITab
                 WrappedTooltip("Scrolls the parallax background at the map's speed.");
             ImGui.Checkbox("Boxes on events that draw nothing", ref settings.ShowEventMarks);
             ImGui.Checkbox("Event pages as the open save picks them", ref settings.PagesFromSave);
-            if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("When off, each event shows the page it would in a new game.");
+            if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                WrappedTooltip("When off, each event shows the page it would in a new game. The changes on the Conditions tab count either way.");
             ImGui.EndDisabled();
-            if (work.Pages.Changed)
-            {
-                ImGui.SameLine(0, OptionGap);
-                if (ImGui.Button("Reset")) work.Pages = new PageOverlay(work.Pages.Under);
-                if (HelpHovered()) WrappedTooltip("Undoes the right-clicks on event pages.");
-            }
             ImGui.EndPopup();
         }
         row.Place(grid);

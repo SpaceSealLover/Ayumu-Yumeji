@@ -57,6 +57,12 @@ internal sealed partial class AppSettings
     public bool EditorView;
     public bool ShowEventMarks = true;
     public bool PagesFromSave = true;
+    public bool ConditionsAll;
+
+    public List<string> ProblemsHidden = [];
+
+    public bool TranslationOnlyUnfinished;
+    public string TranslationShow = "all";
 
     public int ScriptRepeat = 1;
     public string ScriptReplace = "text", ScriptFind = "", ScriptWith = "", ScriptFolder = "";
@@ -69,8 +75,8 @@ internal sealed partial class AppSettings
     public bool PlayNoMusic, PlayNoSound, PlayNoRtp;
     public bool PlayStart;
     public int PlayStartMap, PlayStartX, PlayStartY;
-    public bool PlayParty;
-    public List<int> PlayPartyActors = [];
+    public bool PlayParty, PlayNoEncounters;
+    public List<int> PlayPartyActors = [], PlayPartyKits = [];
 
     public bool StartedOver;
 
@@ -91,6 +97,10 @@ internal sealed partial class AppSettings
             foreach (var (name, value) in dialogs)
                 if (value is TomlArray { Count: 2 } size && AsDouble(size[0]) is > 0 and double wide && AsDouble(size[1]) is > 0 and double tall)
                     s.DialogSizes[name] = ((float)wide, (float)tall);
+        if (t.TryGetValue("sorted", out var o) && o is TomlTable sorted)
+            foreach (var (name, value) in sorted)
+                if (value is TomlArray { Count: 2 } pair && pair[0] is string column && pair[1] is "ascending" or "descending")
+                    s.TableSorts[name] = (column, pair[1] is "descending");
         return s;
     }
 
@@ -115,6 +125,16 @@ internal sealed partial class AppSettings
         return table;
     }
 
+    public Dictionary<string, (string Column, bool Down)> TableSorts = [];
+
+    private TomlTable SortedTable()
+    {
+        var table = new TomlTable();
+        foreach (var (name, (column, down)) in TableSorts.OrderBy(s => s.Key, StringComparer.Ordinal))
+            table[name] = new TomlArray { column, down ? "descending" : "ascending" };
+        return table;
+    }
+
     public string ToToml()
     {
         var doc = new TomlTable();
@@ -126,6 +146,7 @@ internal sealed partial class AppSettings
         }
         doc["performance"] = PerformanceTable();
         doc["dialogs"] = DialogsTable();
+        doc["sorted"] = SortedTable();
         doc["experimental"] = new TomlTable { ["on"] = StringArray(ExperimentsOn), ["off"] = StringArray(ExperimentsOff) };
         return Toml.FromModel(doc);
     }
@@ -201,6 +222,10 @@ internal sealed partial class AppSettings
                 if (t.ContainsKey("debug_areas") && StrList(t, "debug_areas") is var areas && (areas.Count == 0 || DebugArea.Mask(areas) != 0)) s.DebugAreas = areas;
             }, s => StringArray(s.DebugAreas)),
         ]),
+        ("problems",
+        [
+            Texts("hidden", s => ref s.ProblemsHidden),
+        ]),
         ("window",
         [
             Real("bottom_panel_height", s => ref s.BottomPanelHeight),
@@ -237,6 +262,7 @@ internal sealed partial class AppSettings
             Flag("editor_view", s => ref s.EditorView),
             Flag("event_marks", s => ref s.ShowEventMarks),
             Flag("pages_from_save", s => ref s.PagesFromSave),
+            Flag("conditions_all", s => ref s.ConditionsAll),
         ]),
         ("play",
         [
@@ -255,7 +281,9 @@ internal sealed partial class AppSettings
             Whole("start_x", s => ref s.PlayStartX, 0),
             Whole("start_y", s => ref s.PlayStartY, 0),
             Flag("party", s => ref s.PlayParty),
+            Flag("no_encounters", s => ref s.PlayNoEncounters),
             Wholes("party_actors", s => ref s.PlayPartyActors, 1, 9999, 4),
+            Wholes("party_kits", s => ref s.PlayPartyKits, 0, int.MaxValue, 28),
         ]),
         ("yume2kki",
         [
@@ -270,6 +298,11 @@ internal sealed partial class AppSettings
             Text("find", s => ref s.ScriptFind),
             Text("with", s => ref s.ScriptWith),
             Text("folder", s => ref s.ScriptFolder),
+        ]),
+        ("translation",
+        [
+            Flag("only_unfinished", s => ref s.TranslationOnlyUnfinished),
+            Choice("show", s => ref s.TranslationShow, "all", "todo", "untranslated", "changed"),
         ]),
         ("explorer", ExplorerKeys()),
     ];

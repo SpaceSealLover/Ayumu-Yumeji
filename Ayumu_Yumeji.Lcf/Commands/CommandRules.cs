@@ -1,6 +1,6 @@
 namespace Ayumu_Yumeji.Lcf;
 
-public sealed record CommandContext(Database Database, Func<int, (int Width, int Height)?> MapSize, int Map = 0,
+public sealed record CommandContext(Database Database, Func<int, (int Width, int Height)?> MapSize, bool Commands2003, int Map = 0,
                                     IReadOnlySet<int>? Events = null, Func<string, string, bool>? HasFile = null);
 
 public readonly record struct CommandProblem(int Line, bool Error, string Text);
@@ -26,15 +26,19 @@ public static class CommandRules
     private static void Check(EventCommand command, CommandContext context, int line, List<CommandProblem> problems)
     {
         var db = context.Database;
-        bool is2003 = db.Is2003;
+        bool is2003 = db.Is2003 || context.Commands2003;
         if (CommandForms.Of(command.Code, is2003) is not { } def) return;
-        void Warn(string text) => problems.Add(new CommandProblem(line, false, text));
+        void Warn(string text)
+        {
+            var problem = new CommandProblem(line, false, text);
+            if (!problems.Contains(problem)) problems.Add(problem);
+        }
         var args = command.Args;
         foreach (var param in def.Params)
         {
             if ((param.Only2003 && !is2003) || !param.Used(args)) continue;
-            int value = command.Arg(param.Index);
-            string label = param.Name;
+            int value = param.Read(args);
+            string label = param.Name.Length > 0 ? param.Name : def.Params.TakeWhile(other => other != param).Select(other => other.Name).LastOrDefault(name => name.Length > 0) ?? "";
             switch (param.Kind)
             {
                 case ParamKind.Number or ParamKind.Slider when param.Bounded:
@@ -42,18 +46,20 @@ public static class CommandRules
                     if (shown < param.Min) Warn($"{label} is {shown}, less than the {param.Min} EasyRPG Player allows.");
                     else if (!param.Numbering && shown > param.Most) Warn($"{label} is {shown}, more than the {param.Most} EasyRPG Player allows.");
                     break;
-                case ParamKind.Flag when value is not (0 or 1):
+                case ParamKind.Flag when param.Mask == 0 && value is not (0 or 1):
                     Warn($"{label} is {value}, where RPG Maker's editor writes 0 or 1.");
                     break;
                 case ParamKind.Choice or ParamKind.Options:
-                    int at = value - param.First;
-                    if (at < 0 || at >= param.Choices.Length || (!is2003 && at < param.ChoiceOnly2003.Length && param.ChoiceOnly2003[at]))
-                        Warn($"{label} is {value}, which isn't one of RPG Maker's choices for it.");
+                    if (!Array.Exists(def.Params, other => other.Kind is ParamKind.Choice or ParamKind.Options && other.Slot == param.Slot && Chooses(other, command.Args, is2003)))
+                        Warn($"{label} is {value}, which isn't one of its choices.");
                     break;
                 case ParamKind.Switch:
                     Numbered(value, "Switch", Warn);
                     break;
-                case ParamKind.Variable:
+                case ParamKind.StringVariable:
+                    Numbered(value, "String variable", Warn);
+                    break;
+                case ParamKind.Variable when value != 0 || param.Zero.Length == 0:
                     Numbered(value, "Variable", Warn);
                     break;
                 case ParamKind.Place when value != 0:
@@ -68,7 +74,7 @@ public static class CommandRules
                 case ParamKind.Event or ParamKind.Target:
                     if (value is >= 10001 and <= 10005) break;
                     if (value <= 0) Warn($"{label} is {value}, which is no event.");
-                    else if (context.Events is { } events && !events.Contains(value)) Warn($"This map has no event EV{value:0000}.");
+                    else if (context.Events is { } events && !events.Contains(value) && !CommandEdit.Extended(command.Code)) Warn($"This map has no event EV{value:0000}.");
                     break;
                 default:
                     if (Table(param.Kind) is { } section && (value != 0 || param.Zero.Length == 0) && value != param.ZeroIs)
@@ -79,20 +85,24 @@ public static class CommandRules
                     break;
             }
         }
-        if (def.TextFolder.Length > 0 && def.TextUsed(args) && context.HasFile is { } has && command.Text(db.Encoding) is var name &&
-            !ResourceUses.IsNone(name) && !has(def.TextFolder, name))
-            Warn($"{def.TextFolder}\\{name} isn't in the game folder.");
+        if (def.FolderFor(args) is { Length: > 0 } folder && def.TextUsed(args) && context.HasFile is { } has && command.Text(db.Encoding) is var name &&
+            !ResourceUses.IsNone(name) && !ResourceUses.ReplacesName(command) && !has(folder, name))
+            Warn($"{folder}\\{name} isn't in the game folder.");
     }
 
     public static string? Note(EventCommand command, RuntimeLimits limits, bool is2003)
     {
-        if (CommandForms.Of(command.Code, is2003) is not { } def) return null;
-        foreach (var param in def.Params)
-            if ((!param.Only2003 || is2003) && param.Used(command.Args) &&
-                limits.Line(MeasureOf(command.Code, param, command.Args), command.Arg(param.Index)) is { } line)
-                return line;
-        return null;
+        if (CommandForms.Of(command.Code, is2003) is { } def)
+            foreach (var param in def.Params)
+                if ((!param.Only2003 || is2003) && param.Used(command.Args) &&
+                    limits.Line(MeasureOf(command.Code, param, command.Args), param.Read(command.Args)) is { } line)
+                    return line;
+        return limits.Runs(RuntimeSupport.Of(command, is2003));
     }
+
+    private static bool Chooses(ParamDef param, IReadOnlyList<int> args, bool is2003) =>
+        param.Read(args) - param.First is >= 0 and var at && at < param.Choices.Length &&
+        (is2003 || at >= param.ChoiceOnly2003.Length || !param.ChoiceOnly2003[at]);
 
     public static Measure MeasureOf(int code, ParamDef param, IReadOnlyList<int> args)
     {
@@ -101,7 +111,7 @@ public static class CommandRules
         return (code, param.Index) switch
         {
             (Cmd.Variable, 5 or 6) when Arg(3) == 0 => Measure.Variable,
-            (Cmd.ShowPicture or Cmd.MovePicture or Cmd.ErasePicture, 0) => Measure.Picture,
+            (Cmd.ShowPicture or Cmd.MovePicture or Cmd.ErasePicture, 0) or (Cmd.ErasePicture, 2) => Measure.Picture,
             (Cmd.Branch or Cmd.BattleBranch, 3) when Arg(0) == 1 => Measure.Variable,
             (Cmd.Branch, 1) when Arg(0) == 3 => Measure.Money,
             (Cmd.Branch, 3) when Arg(0) == 5 => Arg(2) == 2 ? Measure.Level : Measure.Hp,
@@ -128,7 +138,7 @@ public static class CommandRules
     private static readonly Dictionary<int, int[]> HeadOf = new()
     {
         [Cmd.Else] = [Cmd.Branch], [Cmd.EndBranch] = [Cmd.Branch], [Cmd.ChoiceCase] = [Cmd.ShowChoice], [Cmd.ChoiceEnd] = [Cmd.ShowChoice],
-        [Cmd.EndLoop] = [Cmd.Loop], [Cmd.MessageLine] = [Cmd.ShowMessage], [Cmd.CommentLine] = [Cmd.Comment],
+        [Cmd.EndLoop] = [Cmd.Loop], [Cmd.MessageLine] = [Cmd.ShowMessage], [Cmd.CommentLine] = [Cmd.Comment], [Cmd.ScriptLine] = [Cmd.Script],
         [Cmd.BattleVictory] = [Cmd.EnemyEncounter], [Cmd.BattleEscape] = [Cmd.EnemyEncounter], [Cmd.BattleDefeat] = [Cmd.EnemyEncounter],
         [Cmd.BattleEnd] = [Cmd.EnemyEncounter], [Cmd.ShopTransaction] = [Cmd.OpenShop], [Cmd.ShopNoTransaction] = [Cmd.OpenShop],
         [Cmd.ShopEnd] = [Cmd.OpenShop], [Cmd.InnStay] = [Cmd.ShowInn], [Cmd.InnNoStay] = [Cmd.ShowInn], [Cmd.InnEnd] = [Cmd.ShowInn],

@@ -361,7 +361,7 @@ internal sealed class Yume2kkiTab(Workspace work) : ITab
         if (!Viewing) TextColumn("%", TextWidth("100%"), Unlocking ? ImGuiTableColumnFlags.NoResize : ImGuiTableColumnFlags.None);
         float toggle = Toggle(named: false);
         if (Unlocking) ControlColumn("##toggle", toggle);
-        HeadersRow();
+        HeadersRow("yume2kki_groups", _lines, false, LineOrder);
         bool changeable = Changeable;
         for (int i = 0; i < _lines.Count; i++)
         {
@@ -400,7 +400,7 @@ internal sealed class Yume2kkiTab(Workspace work) : ITab
     private void DrawEntries(Game game, float height)
     {
         var style = ImGui.GetStyle();
-        var shown = Shown();
+        var shown = Shown(out bool fresh);
         bool kinds = _group is not { } picked || picked.Kind == GroupKind.Other;
         float toggle = Toggle(named: true);
         float look = Glyphs.Width("Picture", Glyph.Show, name: false);
@@ -420,7 +420,7 @@ internal sealed class Yume2kkiTab(Workspace work) : ITab
             ControlColumn("Where", routes, stretch: true, weight: 2f, flags: ImGuiTableColumnFlags.NoResize);
         }
         if (marks) ControlColumn("##buttons", Unlocking ? toggle : Glyphs.Available ? Glyphs.MarkWidth : TextWidth("Done"));
-        HeadersRow();
+        HeadersRow("yume2kki_entries", shown, fresh, column => EntryOrder(game, column));
         if (shown.Count == 0)
         {
             ImGui.TableNextRow();
@@ -473,21 +473,21 @@ internal sealed class Yume2kkiTab(Workspace work) : ITab
                 if (where)
                 {
                     ImGui.TableNextColumn();
-                    TextFitted(row.Needs ??= NeedsOf(game, row.Group, entry));
+                    TextFitted(NeedsText(game, row));
                     ImGui.TableNextColumn();
                     start = ImGui.GetCursorPosX();
                     right = start + ImGui.GetContentRegionAvail().X;
-                    row.Where ??= WhereOf(entry);
+                    string at = WhereText(row);
                     if (entry.Place is { } place)
                     {
-                        TextBefore(row.Where, start, right, routes);
+                        TextBefore(at, start, right, routes);
                         if (Glyphs.Button("Show on map", Glyph.MapPin, name: false, small: true, tip: false)) Show(place);
                         Spot(game, place);
                         ImGui.SameLine();
                         if (Glyphs.Button("Route", Glyph.Directions, name: false, small: true)) work.AskExplorer(select: place.Map, onlyRoutes: true, show: true);
                         if (HelpHovered()) WrappedTooltip("Shows the way there on the Explorer tab.");
                     }
-                    else TextFitted(row.Where);
+                    else TextFitted(at);
                 }
                 if (Unlocking)
                 {
@@ -527,11 +527,11 @@ internal sealed class Yume2kkiTab(Workspace work) : ITab
         if (pressed) Play(tune);
     }
 
-    private bool Exact(Tune tune) => work.IsPlaying(tune.Folder, tune.Name) && work.Sounds.Playback == (tune.Volume, tune.Tempo, tune.Balance);
+    private bool Exact(Tune tune) => work.IsPlaying(tune.Folder, tune.Name) && work.Player(tune.Folder).Playback == (tune.Volume, tune.Tempo, tune.Balance);
 
     private void Play(Tune tune)
     {
-        if (Exact(tune)) work.Sounds.Stop();
+        if (Exact(tune)) work.Player(tune.Folder).Stop();
         else work.PlaySound(tune.Folder, tune.Name, tune.Volume, tune.Tempo, tune.Balance);
     }
 
@@ -868,11 +868,12 @@ internal sealed class Yume2kkiTab(Workspace work) : ITab
         };
     }
 
-    private List<int> Shown()
+    private List<int> Shown(out bool fresh)
     {
         string filter = _filter.Trim();
         bool missing = !Viewing && work.Settings.Yume2kkiOnlyMissing;
-        if (_shownFor == (_rowsVersion, filter, _group, missing)) return _shown;
+        fresh = _shownFor != (_rowsVersion, filter, _group, missing);
+        if (!fresh) return _shown;
         _shownFor = (_rowsVersion, filter, _group, missing);
         _shown.Clear();
         for (int i = 0; i < _rows.Count; i++)
@@ -919,8 +920,33 @@ internal sealed class Yume2kkiTab(Workspace work) : ITab
         : group.Kind == GroupKind.SoundRoom ? $"Track {group.TracksGot} / {group.Tracks}, Variant {group.Got} / {group.Total}"
         : $"{group.Got} / {group.Total}";
 
-    private static string PercentOf(Group group) =>
-        group.Broken || group.Kind == GroupKind.Other || group.Total <= 0 ? "" : $"{(long)group.Got * 100 / group.Total}%";
+    private static string PercentOf(Group group) => Share(group) < 0 ? "" : $"{(long)group.Got * 100 / group.Total}%";
+
+    private static double Share(Group group) => group.Broken || group.Kind == GroupKind.Other || group.Total <= 0 ? -1 : (double)group.Got / group.Total;
+
+    private int Counted(Group group) => group.Broken ? -1 : Viewing ? group.Total : group.Got;
+
+    private Comparison<Line>? LineOrder(string column) => column switch
+    {
+        "Group" => (a, b) => Natural.Compare(a.Name, b.Name),
+        "Count" => (a, b) => Counted(a.Group).CompareTo(Counted(b.Group)),
+        "%" => (a, b) => Share(a.Group).CompareTo(Share(b.Group)),
+        _ => null,
+    };
+
+    private string NeedsText(Game game, Row row) => row.Needs ??= NeedsOf(game, row.Group, row.Entry);
+
+    private string WhereText(Row row) => row.Where ??= WhereOf(row.Entry);
+
+    private Comparison<int>? EntryOrder(Game game, string column) => column switch
+    {
+        "Group" or "Kind" => (a, b) => Natural.Compare(_rows[a].Kind, _rows[b].Kind),
+        "No." => (a, b) => Natural.Compare(_rows[a].Number, _rows[b].Number),
+        "Name" => (a, b) => Natural.Compare(_rows[a].Name, _rows[b].Name),
+        "Needs" => (a, b) => Natural.Compare(NeedsText(game, _rows[a]), NeedsText(game, _rows[b])),
+        "Where" => (a, b) => Natural.Compare(WhereText(_rows[a]), WhereText(_rows[b])),
+        _ => null,
+    };
 
     private static string NumberOf(Group group, Entry entry) => group.Kind switch
     {

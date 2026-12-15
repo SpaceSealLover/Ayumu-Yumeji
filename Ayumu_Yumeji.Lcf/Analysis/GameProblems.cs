@@ -1,70 +1,150 @@
 namespace Ayumu_Yumeji.Lcf;
 
-public enum ProblemKind { MissingMap, OffMap, Blocked, LandsOnTeleport, NoWayBack, MissingFile, UnusedSwitch, UnusedVariable }
+public enum ProblemGroup { Broken, ProbablyBroken, MayBeIntentional }
+
+public enum ProblemKind
+{
+    MissingMap, OffMap, MissingFile,
+    DeadEnd, Blocked, LandsOnTeleport,
+    OneWay, BlockedChangeable, UnusedSwitch, UnusedVariable,
+}
 
 public readonly record struct GameProblem(ProblemKind Kind, Func<Func<int, string>, string> What, CommandPlace? At = null, int Switch = 0, int Variable = 0, string Where = "");
 
 public static class GameProblems
 {
-    public static readonly string[] KindNames =
+    private static readonly string[] KindNames =
     [
-        "Teleport to a missing map", "Teleport off the map", "Teleport onto a blocked square", "Teleport onto an Event touch teleport",
-        "No way back", "Missing file", "Unused switch", "Unused variable",
+        "Teleport to a missing map", "Teleport off the map", "Missing file",
+        "Dead end", "Teleport onto a blocked square", "Teleport onto an Event touch teleport",
+        "One-way teleport", "Teleport onto a blocked square", "Unused switch", "Unused variable",
     ];
+
+    private static readonly string[] KindKeys =
+    [
+        "missing_map", "off_map", "missing_file", "dead_end", "blocked", "lands_on_teleport",
+        "one_way", "blocked_changeable", "unused_switch", "unused_variable",
+    ];
+
+    private static readonly string[] GroupNames = ["Broken", "Probably broken", "May be intentional"];
 
     public static string Name(ProblemKind kind) => KindNames[(int)kind];
 
-    public static List<GameProblem> Find(GameSnapshot game, GameIndex index, CancellationToken cancel = default)
+    public static string Key(ProblemKind kind) => KindKeys[(int)kind];
+
+    public static string Name(ProblemGroup group) => GroupNames[(int)group];
+
+    public static ProblemGroup Group(ProblemKind kind) => kind switch
+    {
+        ProblemKind.MissingMap or ProblemKind.OffMap or ProblemKind.MissingFile => ProblemGroup.Broken,
+        ProblemKind.DeadEnd or ProblemKind.Blocked or ProblemKind.LandsOnTeleport => ProblemGroup.ProbablyBroken,
+        _ => ProblemGroup.MayBeIntentional,
+    };
+
+    public static List<GameProblem> Find(GameSnapshot game, GameIndex index, MapGraph? graph, IEnumerable<int> debugRooms, CancellationToken cancel = default)
     {
         var problems = new List<GameProblem>();
-        Teleports(game, index, problems, cancel);
+        Teleports(game, index, graph ?? MapGraph.Build(game, index, cancel), debugRooms, problems, cancel);
         cancel.ThrowIfCancellationRequested();
         MissingFiles(game, problems, cancel);
         Unused(game, index, problems);
-        return problems;
+        return [.. problems.OrderBy(problem => problem.Kind)];
     }
 
-    private static void Teleports(GameSnapshot game, GameIndex index, List<GameProblem> problems, CancellationToken cancel)
+    private readonly record struct LinkResult(GameProblem? Early, GameProblem? Landing, bool Stuck, (ArrivalChange Kind, string Who)? Own, (ArrivalChange Kind, string Who)? There);
+
+    private static void Teleports(GameSnapshot game, GameIndex index, MapGraph graph, IEnumerable<int> debugRooms, List<GameProblem> problems, CancellationToken cancel)
     {
-        var maps = new Dictionary<int, Map?>();
         Map? Load(int id)
         {
-            if (maps.TryGetValue(id, out var map)) return map;
-            try { map = game.LoadMap(id); }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException) { map = null; }
-            return maps[id] = map;
+            try { return game.LoadMap(id); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException) { return null; }
         }
-        var ways = new HashSet<(int From, int To)>(index.Links.Where(l => l.FromMap > 0).Select(l => (l.FromMap, l.ToMap)));
-        var byVariables = new HashSet<int>(index.VariableLinks.Select(at => at.Map));
+        var wayBack = new WayBack(game, index, graph, debugRooms, Load);
+        var arrivals = new Arrivals(game);
+        var links = index.Links;
+        var results = new LinkResult[links.Count];
+        var firstOfPair = new bool[links.Count];
         var oneWay = new HashSet<(int, int)>();
-        foreach (var link in index.Links)
+        var arriving = new List<int>();
+        for (int i = 0; i < links.Count; i++)
         {
             cancel.ThrowIfCancellationRequested();
+            var link = links[i];
             var at = new CommandPlace(link.FromMap, link.Event, link.Page, link.Line);
             if (!game.MapFiles.ContainsKey(link.ToMap))
             {
                 string gone = game.Tree.Maps.TryGetValue(link.ToMap, out var node) && node.Type == 1 ? "has no file" : "doesn't exist";
-                problems.Add(new GameProblem(ProblemKind.MissingMap, _ => $"Leads to map {link.ToMap:0000}, which {gone}.", at));
+                results[i] = new LinkResult(new GameProblem(ProblemKind.MissingMap, _ => $"Leads to map {link.ToMap:0000}, which {gone}.", at), null, false, null, null);
                 continue;
             }
             if (index.MapSizes.TryGetValue(link.ToMap, out var size) && (link.ToX < 0 || link.ToY < 0 || link.ToX >= size.Width || link.ToY >= size.Height))
             {
-                problems.Add(new GameProblem(ProblemKind.OffMap, label => $"Leads to ({link.ToX}, {link.ToY}), outside {label(link.ToMap)} ({size.Width} x {size.Height}).", at));
+                results[i] = new LinkResult(new GameProblem(ProblemKind.OffMap, label => $"Leads to ({link.ToX}, {link.ToY}), outside {label(link.ToMap)} ({size.Width} x {size.Height}).", at), null, false, null, null);
                 continue;
             }
-            if (Load(link.ToMap) is { } target)
-            {
-                if (game.Database.Chipsets.TryGetValue(target.ChipsetId, out var chipset) && link.ToX < target.Width && link.ToY < target.Height &&
-                    !TileSet.Passable(chipset, target.LowerAt(link.ToX, link.ToY), target.UpperAt(link.ToX, link.ToY)))
-                    problems.Add(new GameProblem(ProblemKind.Blocked, label => $"Leads to ({link.ToX}, {link.ToY}) on {label(link.ToMap)}, a blocked square.", at));
-                if (target.Events.Values.FirstOrDefault(e => (e.X, e.Y) == (link.ToX, link.ToY) &&
-                        e.Pages.Any(p => p.Trigger == 2 && p.Commands.Any(c => c.PartyTarget != null || c.PartyMapVariable > 0))) is { } there)
-                    problems.Add(new GameProblem(ProblemKind.LandsOnTeleport, label => $"Lands on EV{there.Id:0000} of {label(link.ToMap)}, which teleports the player again right away.", at));
-            }
-            if (link.FromMap > 0 && link.ToMap != link.FromMap && !ways.Contains((link.ToMap, link.FromMap)) && !byVariables.Contains(link.ToMap) &&
-                oneWay.Add((link.FromMap, link.ToMap)))
-                problems.Add(new GameProblem(ProblemKind.NoWayBack, label => $"Leads to {label(link.ToMap)}, which has no teleport back to {label(link.FromMap)}.", at));
+            arriving.Add(i);
+            firstOfPair[i] = link.FromMap > 0 && link.ToMap != link.FromMap && oneWay.Add((link.FromMap, link.ToMap));
         }
+
+        void Arrive(int[] group)
+        {
+            if (Load(links[group[0]].ToMap) is not { } target) return;
+            bool known = game.Database.Chipsets.TryGetValue(target.ChipsetId, out var chipset);
+            var surface = known ? arrivals.SurfaceOf(target, chipset!) : null;
+            foreach (int i in group)
+            {
+                var link = links[i];
+                var at = new CommandPlace(link.FromMap, link.Event, link.Page, link.Line);
+                bool stuck = surface != null && link.ToX < target.Width && link.ToY < target.Height && arrivals.Stuck(target, chipset!, surface, link.ToX, link.ToY);
+                GameProblem? landing = target.Events.Values.FirstOrDefault(e => (e.X, e.Y) == (link.ToX, link.ToY) &&
+                        e.Pages.Any(p => p.Trigger == 2 && p.Commands.Any(c => c.PartyTarget != null || c.PartyMapVariable > 0))) is { } there
+                    ? new GameProblem(ProblemKind.LandsOnTeleport, label => $"Lands on EV{there.Id:0000} of {label(link.ToMap)}, which teleports the player again right away.", at)
+                    : null;
+                results[i] = new LinkResult(null, landing, stuck, null, stuck ? arrivals.There(target, link) : null);
+            }
+        }
+
+        void Leave(int[] group)
+        {
+            var source = links[group[0]].FromMap > 0 ? Load(links[group[0]].FromMap) : null;
+            foreach (int i in group) results[i] = results[i] with { Own = arrivals.Own(links[i], source) };
+        }
+
+        Each(arriving.GroupBy(i => links[i].ToMap).OrderBy(group => group.Key).Select(group => group.ToArray()), Arrive, cancel);
+        Each(arriving.Where(i => results[i].Stuck).GroupBy(i => links[i].FromMap).OrderBy(group => group.Key).Select(group => group.ToArray()), Leave, cancel);
+
+        for (int i = 0; i < links.Count; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var (link, result) = (links[i], results[i]);
+            var at = new CommandPlace(link.FromMap, link.Event, link.Page, link.Line);
+            if (result.Early is { } early) problems.Add(early);
+            if (result.Stuck) problems.Add(Blocked(link, at, result.Own ?? result.There ?? arrivals.Anywhere()));
+            if (result.Landing is { } landing) problems.Add(landing);
+            if (firstOfPair[i] && wayBack.Judge(link.FromMap, link.ToMap) is { } judged) problems.Add(new GameProblem(judged.Kind, judged.What, at));
+        }
+    }
+
+    private static void Each(IEnumerable<int[]> groups, Action<int[]> work, CancellationToken cancel) =>
+        Parallel.ForEach(groups, Workers.Options(cancel), group =>
+        {
+            Workers.Enter(cancel);
+            try { work(group); }
+            finally { Workers.Leave(); }
+        });
+
+    private static GameProblem Blocked(MapLink link, CommandPlace at, (ArrivalChange Kind, string Who)? changed)
+    {
+        string place = $"({link.ToX}, {link.ToY})";
+        if (changed is not { } change)
+            return new GameProblem(ProblemKind.Blocked, label => $"Leads to {place} on {label(link.ToMap)}, a blocked square.", at);
+        string then = change.Kind switch
+        {
+            ArrivalChange.Moves => $"{change.Who} can move the player",
+            _ => $"{change.Who} can change the map's tiles",
+        };
+        return new GameProblem(ProblemKind.BlockedChangeable, label => $"Leads to {place} on {label(link.ToMap)}, a blocked square, but {then}.", at);
     }
 
     private static void MissingFiles(GameSnapshot game, List<GameProblem> problems, CancellationToken cancel)
@@ -76,6 +156,7 @@ public static class GameProblems
         foreach (var uses in named)
         {
             var (folder, name) = (uses.First.Folder, uses.First.Name);
+            if (folder == ResourceUses.FontFolder) continue;
             if (Resources.Place(folder, name) is { } place)
             {
                 var kind = (Folder: place.Folder.ToUpperInvariant(), Picture: !Resources.IsSound(folder));
@@ -95,9 +176,9 @@ public static class GameProblems
         var db = game.Database;
         for (int id = 1; id < db.SwitchNames.Length; id++)
             if (db.SwitchNames[id].Length > 0 && !index.Switches.ContainsKey(id) && !Ranged(index.SwitchRanges, id))
-                problems.Add(new GameProblem(ProblemKind.UnusedSwitch, _ => "Has a name, but no event or common event uses it.", Switch: id));
+                problems.Add(new GameProblem(ProblemKind.UnusedSwitch, _ => "Has a name, but no event, common event or battle event uses it.", Switch: id));
         for (int id = 1; id < db.VariableNames.Length; id++)
             if (db.VariableNames[id].Length > 0 && !index.Variables.ContainsKey(id) && !Ranged(index.VariableRanges, id))
-                problems.Add(new GameProblem(ProblemKind.UnusedVariable, _ => "Has a name, but no event or common event uses it.", Variable: id));
+                problems.Add(new GameProblem(ProblemKind.UnusedVariable, _ => "Has a name, but no event, common event or battle event uses it.", Variable: id));
     }
 }

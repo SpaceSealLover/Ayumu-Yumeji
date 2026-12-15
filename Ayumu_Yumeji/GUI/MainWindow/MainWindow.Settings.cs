@@ -85,7 +85,7 @@ internal sealed partial class MainWindow
 
         FormLabel("Side panes", label);
         Pick("##side_panes", ref _settings.SidePanes, PaneNames, PaneKeys, combo);
-        HelpMarker("In the Editor, Docked keeps the Map Tree and Properties at the sides of the map. " +
+        HelpMarker("Docked keeps the Editor's Map Tree and Properties and the Explorer's Details at the sides. " +
                    "Floating puts them in windows over the map that you can move and resize.");
         EndCard();
     }
