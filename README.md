@@ -19,7 +19,8 @@ An alternate editor for RPG Maker 2000 and 2003 games with various extra adjustm
 
 A view of all the maps and their links/connections styled like the Yume 2kki Explorer
 
-- Finds routes between two maps and shows which switches and items each step needs, and the links and routes can follow the Conditions tab's values or the open save
+- Finds routes between two maps and shows which switches and items each step needs
+- Links and routes can follow the Conditions tab's values or the open save, and right-clicking a map, route or link sets or undoes the values that open it
 - Maps can be laid out by links, in levels, by distance or branches from the Start/Center, or by the map tree or folders
 - Can toggle between showing only the ticked routes, or only one map's connections in and out
 - Maps can be marked as debug rooms, which routes leave out, and bookmarked or given notes

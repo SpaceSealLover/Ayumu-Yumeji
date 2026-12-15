@@ -942,13 +942,16 @@ internal sealed partial class ExplorerTab
                 _menuNode = over;
                 ImGui.OpenPopup("##explorer_map_menu");
             }
+            if (!_dragged && hovered && over < 0 && ImGui.IsMouseReleased(ImGuiMouseButton.Right) && LinesAt(io.MousePos)) ImGui.OpenPopup("##explorer_link_menu");
             _dragged = false;
         }
         if (hovered && over >= 0 && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) OpenMap(graph.Ids[over]);
         DrawMapMenu(graph);
+        DrawLinkMenu(graph);
         foreach (int node in _marked) _faint[node] = true;
     }
 
+    private const float LineReach = 6f * 6f;
     private int _menuNode = -1, _tipNode = -1;
     private double _tipSince;
     private readonly List<int> _stepsUnder = [];
@@ -960,13 +963,12 @@ internal sealed partial class ExplorerTab
     {
         _stepsUnder.Clear();
         _linksUnder.Clear();
-        const float Reach = 6f * 6f;
-        float nearest = Reach;
+        float nearest = LineReach;
         (int, int)? key = null;
         foreach (var line in _routeLines)
         {
             float away = Away(mouse, line.Tail, line.Head);
-            if (away > Reach) continue;
+            if (away > LineReach) continue;
             _linksUnder.Add(Link(line.From, line.To));
             if (away <= nearest) (nearest, key) = (away, Link(line.From, line.To));
         }
@@ -1086,6 +1088,7 @@ internal sealed partial class ExplorerTab
             int from = RouteStart(graph);
             if (ImGui.MenuItem("Route from here", "", false, node != from)) _routeFrom = node == graph.Center ? 0 : graph.Ids[node];
             if (ImGui.MenuItem("Route to here", "", false, node != from)) (_selected, _onlyRoutes, _onlyConnections) = (graph.Ids[node], true, false);
+            MapConditions(graph, from, node);
             int map = graph.Ids[node];
             bool center = node == graph.Center;
             if (ImGui.MenuItem("Start/Center", "S", center, !center || node != graph.Start)) SetCenter(map, !center);

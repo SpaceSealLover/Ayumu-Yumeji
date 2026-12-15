@@ -367,9 +367,9 @@ internal sealed partial class ExplorerTab
         }
 
         ImGui.SeparatorText(_leadsTo);
-        Others(graph, _paneTo, "##to", tip: i => WayTip(game, graph, graph.Way(node, _paneTo[i].Node)));
+        Others(graph, _paneTo, "##to", tip: i => WayTip(game, graph, graph.Way(node, _paneTo[i].Node)), link: i => [node, _paneTo[i].Node]);
         ImGui.SeparatorText(_reachedFrom);
-        Others(graph, _paneFrom, "##from", tip: i => WayTip(game, graph, graph.Way(_paneFrom[i].Node, node)));
+        Others(graph, _paneFrom, "##from", tip: i => WayTip(game, graph, graph.Way(_paneFrom[i].Node, node)), link: i => [_paneFrom[i].Node, node]);
     }
 
     private string WayTip(Game game, MapGraph graph, MapWay way)
@@ -503,6 +503,11 @@ internal sealed partial class ExplorerTab
             ImGui.PushID(route.Number);
             bool on = route.Ticked;
             if (ImGui.Selectable("##route", false, ImGuiSelectableFlags.AllowOverlap, new Vector2(0f, square))) on = !on;
+            if (ImGui.BeginPopupContextItem("##route_menu"))
+            {
+                ConditionsMenu(graph, RouteTargets([route]), "");
+                ImGui.EndPopup();
+            }
             if (ImGui.IsMouseHoveringRect(ImGui.GetItemRectMin(), ImGui.GetItemRectMax()) && ImGui.IsWindowHovered()) _previewRoute = route;
             ImGui.SameLine(0, 0);
             ImGui.Checkbox("##tick", ref on);
@@ -611,7 +616,7 @@ internal sealed partial class ExplorerTab
         }
     }
 
-    private void Others(MapGraph graph, List<(int Node, string Label)> others, string id, List<int>? shown = null, Func<int, string>? tip = null)
+    private void Others(MapGraph graph, List<(int Node, string Label)> others, string id, List<int>? shown = null, Func<int, string>? tip = null, Func<int, int[]>? link = null)
     {
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(shown?.Count ?? others.Count);
@@ -621,6 +626,11 @@ internal sealed partial class ExplorerTab
                 int i = shown?[row] ?? row;
                 ImGui.PushID(i);
                 if (ImGui.Selectable(id)) Select(graph, others[i].Node);
+                if (link != null && ImGui.BeginPopupContextItem("##link_menu"))
+                {
+                    ConditionsMenu(graph, [("", link(i), LinkConditions(graph, link(i)), 0u)], "");
+                    ImGui.EndPopup();
+                }
                 if (tip != null && ImGui.IsItemHovered() && tip(i) is { Length: > 0 } text) WrappedTooltip(text);
                 ImGui.SameLine(0, 0);
                 TextFitted(others[i].Label);

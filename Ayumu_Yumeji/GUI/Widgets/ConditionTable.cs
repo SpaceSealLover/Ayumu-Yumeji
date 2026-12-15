@@ -20,7 +20,7 @@ internal sealed class ConditionTable(string id)
     private readonly List<ConditionLine> _list = [], _rows = [];
     private int _most = 1;
 
-    private static ConditionLine Line(Workspace work, Database db, NeedKind kind, int id) =>
+    public static ConditionLine Line(Workspace work, Database db, NeedKind kind, int id) =>
         new(kind, id, Types[(int)kind], kind == NeedKind.Other ? id.ToString() : id.ToString("0000"), kind switch
         {
             NeedKind.Switch => work.Term(db.SwitchName(id)),

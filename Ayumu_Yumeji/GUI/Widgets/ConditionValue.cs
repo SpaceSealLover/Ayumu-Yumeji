@@ -44,7 +44,7 @@ internal static class ConditionValue
         if (set) work.Pages = pages.With(kind, id, value);
     }
 
-    private static string Named(NeedKind kind, int value) => kind switch
+    public static string Named(NeedKind kind, int value) => kind switch
     {
         NeedKind.Switch => value != 0 ? "ON" : "OFF",
         NeedKind.Item => value != 0 ? "held" : "not held",
