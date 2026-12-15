@@ -205,7 +205,6 @@ internal sealed partial class ExplorerTab
             }
         }
 
-        DrawWorldDialog();
         ImGui.BeginChild("##explorer_facts", new Vector2(0, 0));
         int selected = graph.NodeOf(_selected);
         if (selected >= 0) DrawSelected(game, graph, selected);
@@ -302,7 +301,6 @@ internal sealed partial class ExplorerTab
             Fact("Tileset", _paneTileset);
             Fact("Events", _paneEvents);
             Fact("From the Start/Center", _paneDistance);
-            DrawWorldFact(graph.Ids[node]);
             if (_whyNoWayIn.Length > 0) Fact("No way in", _whyNoWayIn);
             if (graph.VariableTeleports[node] > 0)
             {
@@ -737,17 +735,11 @@ internal sealed partial class ExplorerTab
         DrawBookmarks(graph);
         DrawLinkKey(graph, open);
         DrawCompare(graph);
-        DrawWorlds(graph);
 
         string colour = work.Settings.ExplorerColour;
         if (colour == "none") return;
         Style(graph, RoutesAlone, ConnectionsAlone);
-        ImGui.SeparatorText(colour switch { "distance" => "Colour: distance from the Start/Center", "world" => "Colour: world", _ => "Colour: map tree folder" });
-        if (colour == "world")
-        {
-            if (_inNoWorld > 0) Swatch(dl, Apart, side, gap, $"In no world  ({Words.Counted(_inNoWorld, "map")})");
-            return;
-        }
+        ImGui.SeparatorText(colour == "distance" ? "Colour: distance from the Start/Center" : "Colour: map tree folder");
         if (colour == "distance")
         {
             if (graph.Reached < graph.Count) Swatch(dl, _unreached, side, gap, "Not reached from the Start/Center");

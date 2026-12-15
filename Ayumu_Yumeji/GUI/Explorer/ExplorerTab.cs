@@ -280,7 +280,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
     private void DebugRoomsChanged()
     {
-        Changed(worlds: false);
+        NotesChanged();
         WriteMarks(force: true);
         if (_graph is not { } graph) return;
         graph.SetDebugRooms(_marks.DebugRooms);
@@ -374,9 +374,9 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
     private void WritePlaces(MapGraph graph, float[] x, float[] y) => WriteMark(ExplorerMarks.ArrangementFile, ExplorerMarks.ArrangementText(graph, x, y));
 
-    private static readonly string[] Arrangements = ["Links", "Levels", "Distance from the Start/Center", "Branches from the Start/Center", "Map tree", "Folders", "Worlds"],
-                                     ArrangementKeys = ["links", "levels", "distance", "branches", "tree", "folders", "worlds"];
-    private static readonly string[] Colours = ["None", "Distance from the Start/Center", "Folder", "World"], ColourKeys = ["none", "distance", "folder", "world"];
+    private static readonly string[] Arrangements = ["Links", "Levels", "Distance from the Start/Center", "Branches from the Start/Center", "Map tree", "Folders"],
+                                     ArrangementKeys = ["links", "levels", "distance", "branches", "tree", "folders"];
+    private static readonly string[] Colours = ["None", "Distance from the Start/Center", "Folder"], ColourKeys = ["none", "distance", "folder"];
     private static readonly string[] LinkKinds = ["All", "Two-way", "One-way"], LinkKeys = ["all", "two-way", "one-way"];
     private static readonly string[] Unreached = ["Show", "Dim", "Hide"], UnreachedKeys = ["show", "dim", "hide"];
 

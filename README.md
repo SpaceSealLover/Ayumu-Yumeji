@@ -1,7 +1,6 @@
 # Ayumu Yumeji
 
 An alternate editor for RPG Maker 2000 and 2003 games with various extra adjustments and QoL features mainly focused on making the creation of Yume Nikki fangames and other similar games more pleasant.
-There are other various experimental features, which can be toggled in Settings -> Experimental.
 
 ## New features
 
@@ -21,7 +20,7 @@ There are other various experimental features, which can be toggled in Settings 
 A view of all the maps and their links/connections styled like the Yume 2kki Explorer
 
 - Finds routes between two maps and shows which switches and items each step needs
-- Maps can be laid out by links, in levels, by distance or branches from the Start/Center, by the map tree or folders, or by worlds you make
+- Maps can be laid out by links, in levels, by distance or branches from the Start/Center, or by the map tree or folders
 - Can toggle between showing only the ticked routes, or only one map's connections in and out
 - Maps can be marked as debug rooms, which routes leave out, and bookmarked or given notes
 - Compares two versions of a game and exports the maps and links as SVG, PNG, JSON or GraphML

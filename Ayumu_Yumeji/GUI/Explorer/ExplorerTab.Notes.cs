@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
@@ -9,6 +10,52 @@ namespace Ayumu_Yumeji.GUI;
 internal sealed partial class ExplorerTab
 {
     private static readonly uint BookmarkColour = Hex(0xF2C94C);
+
+    private ExplorerMarks _marks = new();
+    private bool _notesChanged;
+    private double _changedAt;
+
+    private void NotesChanged()
+    {
+        _notesChanged = true;
+        _changedAt = ImGui.GetTime();
+    }
+
+    private void WriteMarks(bool force)
+    {
+        if (!_notesChanged || (!force && ImGui.GetTime() - _changedAt < 0.6)) return;
+        WriteMark(ExplorerMarks.NotesFile, _marks.NotesText());
+        _notesChanged = false;
+    }
+
+    private void WriteMark(string name, string text)
+    {
+        string path = Path.Combine(_folder, name);
+        var log = work.Log;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (text.Length == 0) File.Delete(path);
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    SafeWrite.Write(path, Encoding.UTF8.GetBytes(text), keep: 0);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                log.LogWarning($"Could not save {path}: {ex.Message}");
+            }
+        });
+    }
+
+    private void ForgetMarks()
+    {
+        WriteMarks(force: true);
+        _marks = new ExplorerMarks();
+        (_noteMap, _bookmarksOf) = (0, default);
+    }
 
     private string _note = "";
     private int _noteMap;
@@ -42,13 +89,13 @@ internal sealed partial class ExplorerTab
         float tall = ImGui.GetTextLineHeight() * 5f + ImGui.GetStyle().FramePadding.Y * 2f;
         if (!ImGui.InputTextMultiline("##map_note", ref _note, (nuint)(ExplorerMarks.NoteLimit * 4 + 16), new Vector2(Fill, tall))) return;
         _marks.SetNote(map, _note);
-        Changed(worlds: false);
+        NotesChanged();
     }
 
     private void SetBookmark(int map, bool on)
     {
         _marks.SetBookmark(map, on);
-        Changed(worlds: false);
+        NotesChanged();
     }
 
     private readonly List<(int Node, string Label)> _bookmarkLines = [];

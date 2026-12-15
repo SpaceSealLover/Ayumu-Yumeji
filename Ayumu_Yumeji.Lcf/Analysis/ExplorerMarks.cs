@@ -3,95 +3,25 @@ using System.Text;
 
 namespace Ayumu_Yumeji.Lcf;
 
-public sealed class MapWorld(int id, string name, int colour)
-{
-    public int Id { get; } = id;
-    public string Name { get; set; } = name;
-    public int Colour { get; set; } = colour;
-}
-
 public sealed class ExplorerMarks
 {
-    public const string WorldsFile = "worlds.txt", NotesFile = "notes.txt", CenterFile = "center.txt", ArrangementFile = "arrangement.txt";
-    private const string WorldsHead = "Ayumu Yumeji Explorer worlds 1", NotesHead = "Ayumu Yumeji Explorer notes 1", ArrangementHead = "Ayumu Yumeji Explorer arrangement 1";
-    public const int NoteLimit = 4000, NameLimit = 80;
+    public const string NotesFile = "notes.txt", CenterFile = "center.txt", ArrangementFile = "arrangement.txt";
+    private const string NotesHead = "Ayumu Yumeji Explorer notes 1", ArrangementHead = "Ayumu Yumeji Explorer arrangement 1";
+    public const int NoteLimit = 4000;
 
-    public static readonly int[] Palette = [0xE8A838, 0x4FB0C6, 0xC4647B, 0x8FBF4A, 0x9A7BD6, 0xD9783B, 0x4C8EDA, 0x6FC5A0];
-
-    private readonly List<MapWorld> _worlds = [];
-    private readonly Dictionary<int, int> _worldOf = [];
     private readonly Dictionary<int, string> _notes = [];
     private readonly HashSet<int> _bookmarks = [], _debugRooms = [];
-    private int _nextWorld = 1;
 
-    public IReadOnlyList<MapWorld> Worlds => _worlds;
     public IReadOnlyCollection<int> Bookmarks => _bookmarks;
     public IReadOnlyCollection<int> DebugRooms => _debugRooms;
-    public int WorldsVersion { get; private set; }
     public int NotesVersion { get; private set; }
     public int DebugRoomsVersion { get; private set; }
-
-    public MapWorld? World(int id) => _worlds.Find(world => world.Id == id);
-
-    public int WorldOf(int map) => _worldOf.GetValueOrDefault(map);
 
     public string Note(int map) => _notes.GetValueOrDefault(map, "");
 
     public bool IsBookmarked(int map) => _bookmarks.Contains(map);
 
     public bool IsDebugRoom(int map) => _debugRooms.Contains(map);
-
-    private static string OneLine(string text)
-    {
-        var line = new StringBuilder(text.Length);
-        foreach (char c in text) line.Append(char.IsControl(c) ? ' ' : c);
-        string clean = line.ToString().Trim();
-        return clean.Length > NameLimit ? clean[..NameLimit].TrimEnd() : clean;
-    }
-
-    public MapWorld AddWorld(string name)
-    {
-        int colour = Palette.OrderBy(c => _worlds.Count(world => world.Colour == c)).First();
-        string clean = OneLine(name);
-        var world = new MapWorld(_nextWorld++, clean.Length > 0 ? clean : $"World {_nextWorld - 1}", colour);
-        _worlds.Add(world);
-        WorldsVersion++;
-        return world;
-    }
-
-    public void Rename(int id, string name)
-    {
-        string clean = OneLine(name);
-        if (World(id) is not { } world || clean.Length == 0 || world.Name == clean) return;
-        world.Name = clean;
-        WorldsVersion++;
-    }
-
-    public void Recolour(int id, int colour)
-    {
-        if (World(id) is not { } world || world.Colour == (colour & 0xFFFFFF)) return;
-        world.Colour = colour & 0xFFFFFF;
-        WorldsVersion++;
-    }
-
-    public void Delete(int id)
-    {
-        if (_worlds.RemoveAll(world => world.Id == id) == 0) return;
-        foreach (int map in _worldOf.Where(entry => entry.Value == id).Select(entry => entry.Key).ToList()) _worldOf.Remove(map);
-        WorldsVersion++;
-    }
-
-    public void Put(int map, int world)
-    {
-        if (world == 0)
-        {
-            if (_worldOf.Remove(map)) WorldsVersion++;
-            return;
-        }
-        if (World(world) == null || _worldOf.GetValueOrDefault(map) == world) return;
-        _worldOf[map] = world;
-        WorldsVersion++;
-    }
 
     public void SetNote(int map, string text)
     {
@@ -120,18 +50,6 @@ public sealed class ExplorerMarks
         (NotesVersion, DebugRoomsVersion) = (NotesVersion + 1, DebugRoomsVersion + 1);
     }
 
-    public string WorldsText()
-    {
-        var text = new StringBuilder(WorldsHead).Append('\n');
-        foreach (var world in _worlds)
-        {
-            text.Append(CultureInfo.InvariantCulture, $"W {world.Id} {world.Colour:X6} {world.Name}\n");
-            foreach (int map in _worldOf.Where(entry => entry.Value == world.Id).Select(entry => entry.Key).Order())
-                text.Append(CultureInfo.InvariantCulture, $"M {map}\n");
-        }
-        return text.ToString();
-    }
-
     public string NotesText()
     {
         var text = new StringBuilder(NotesHead).Append('\n');
@@ -155,7 +73,6 @@ public sealed class ExplorerMarks
     public static ExplorerMarks Read(string folder)
     {
         var marks = new ExplorerMarks();
-        marks.ReadWorlds(Lines(Path.Combine(folder, WorldsFile), WorldsHead));
         marks.ReadNotes(Lines(Path.Combine(folder, NotesFile), NotesHead));
         return marks;
     }
@@ -200,22 +117,6 @@ public sealed class ExplorerMarks
             return lines.Length > 0 && lines[0] == head ? lines[1..] : [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
-    }
-
-    private void ReadWorlds(string[] lines)
-    {
-        MapWorld? last = null;
-        foreach (string line in lines)
-        {
-            string[] part = line.Split(' ', 4);
-            if (part.Length == 4 && part[0] == "W" && int.TryParse(part[1], out int id) && id > 0 && World(id) == null &&
-                int.TryParse(part[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int colour) && OneLine(part[3]) is { Length: > 0 } name)
-            {
-                _worlds.Add(last = new MapWorld(id, name, colour & 0xFFFFFF));
-                _nextWorld = Math.Max(_nextWorld, id + 1);
-            }
-            else if (part.Length == 2 && part[0] == "M" && last != null && int.TryParse(part[1], out int map) && map > 0) _worldOf[map] = last.Id;
-        }
     }
 
     private void ReadNotes(string[] lines)

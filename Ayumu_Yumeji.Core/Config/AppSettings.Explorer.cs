@@ -35,11 +35,11 @@ internal sealed partial class AppSettings
 
     private static Key[] ExplorerKeys() =>
     [
-        Choice("arrangement", s => ref s.ExplorerArrangement, "links", "levels", "distance", "branches", "tree", "folders", "worlds"),
+        Choice("arrangement", s => ref s.ExplorerArrangement, "links", "levels", "distance", "branches", "tree", "folders"),
         Flag("thumbnails", s => ref s.ExplorerThumbnails),
         Flag("whole_maps", s => ref s.ExplorerWholeMaps),
         Flag("names", s => ref s.ExplorerNames),
-        Choice("colour", s => ref s.ExplorerColour, "none", "distance", "folder", "world"),
+        Choice("colour", s => ref s.ExplorerColour, "none", "distance", "folder"),
         Choice("links", s => ref s.ExplorerLinks, "all", "two-way", "one-way"),
         Choice("unreached", s => ref s.ExplorerUnreached, "show", "dim", "hide"),
         Flag("unlinked", s => ref s.ExplorerUnlinked),

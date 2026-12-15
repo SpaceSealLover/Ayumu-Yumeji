@@ -231,21 +231,19 @@ internal sealed partial class ExplorerTab
     private uint Shaded(int route, int look) => look % 2 == 1 ? Faded(RouteColour(route), Dim) : RouteColour(route);
 
     private (MapGraph? Graph, string Kind, float[] X, float[] Y) _blocks;
-    private int _blocksWorlds;
 
     private (float[] X, float[] Y) Blocks(MapGraph graph, string kind)
     {
-        if (!ReferenceEquals(_blocks.Graph, graph) || _blocks.Kind != kind || (kind == "worlds" && _blocksWorlds != _marks.WorldsVersion))
+        if (!ReferenceEquals(_blocks.Graph, graph) || _blocks.Kind != kind)
         {
             var (x, y) = kind switch
             {
                 "levels" => MapArrangement.ByLevels(graph),
                 "branches" => MapArrangement.ByBranches(graph),
                 "tree" => MapArrangement.ByTree(graph),
-                "worlds" => MapArrangement.ByGroups(graph, node => WorldBlock(graph, node)),
                 _ => MapArrangement.ByGroups(graph, node => graph.Folders[node]),
             };
-            (_blocks, _blocksWorlds) = ((graph, kind, x, y), _marks.WorldsVersion);
+            _blocks = (graph, kind, x, y);
         }
         return (_blocks.X, _blocks.Y);
     }
@@ -285,7 +283,7 @@ internal sealed partial class ExplorerTab
     private Vector2 _canvasMin, _canvasSize;
     private int _hover = -1;
 
-    private (MapGraph Graph, int Center, string Colour, string Unreached, bool Unlinked, int Depth, int Found, int Selected, int Routes, (int Preview, int From) Marked, bool Only, int Worlds, int Connected)? _styled;
+    private (MapGraph Graph, int Center, string Colour, string Unreached, bool Unlinked, int Depth, int Found, int Selected, int Routes, (int Preview, int From) Marked, bool Only, int Connected)? _styled;
     private bool[] _shown = [], _faint = [], _onRoute = [];
     private uint[] _tint = [];
     private bool[] _drawn = [], _hasPicture = [];
@@ -301,7 +299,7 @@ internal sealed partial class ExplorerTab
         int depth = settings.ExplorerDepthLimit ? settings.ExplorerDepth : -1;
         if (links) Connect(graph, graph.NodeOf(_selected));
         var now = (graph, graph.Center + _paletteVersion * 100000, settings.ExplorerColour, settings.ExplorerUnreached, settings.ExplorerUnlinked, depth, _foundVersion, _selected, _routesVersion,
-                   (_previewRoute?.Number ?? -1, _routeFrom), only, _marks.WorldsVersion, links ? _connectedVersion : -1);
+                   (_previewRoute?.Number ?? -1, _routeFrom), only, links ? _connectedVersion : -1);
         if (_styled == now) return;
         bool another = _styled?.Graph != graph;
         _styled = now;
@@ -326,7 +324,6 @@ internal sealed partial class ExplorerTab
             for (int p = 0; p < _linkStrength.Length; p++)
                 _linkStrength[p] = Math.Clamp(MathF.Sqrt(12f / Math.Max(graph.Degree(graph.Pairs[p].A), graph.Degree(graph.Pairs[p].B))), 0.2f, 1f);
         }
-        if (settings.ExplorerColour == "world") MakeWorldTints(graph);
         bool searching = _foundOf.Text.Length > 0;
         bool dim = settings.ExplorerUnreached == "dim", hide = settings.ExplorerUnreached == "hide";
         int selected = graph.NodeOf(_selected);
@@ -340,7 +337,6 @@ internal sealed partial class ExplorerTab
             {
                 "distance" => reached ? Shade(graph.Distances[node] / (float)Math.Max(1, graph.Farthest)) : _unreached,
                 "folder" => _folders.FindIndex(f => f.Folder == graph.Folders[node]) is >= 0 and int slot ? _folders[slot].Colour : Apart,
-                "world" => _worldTint[node],
                 _ => Plain,
             };
         }
@@ -562,7 +558,7 @@ internal sealed partial class ExplorerTab
         var (baseX, baseY) = arranged switch
         {
             "distance" => (_ringX, _ringY),
-            "levels" or "branches" or "tree" or "folders" or "worlds" => Blocks(graph, arranged),
+            "levels" or "branches" or "tree" or "folders" => Blocks(graph, arranged),
             _ => (_linkX, _linkY),
         };
         bool relaid = only ? LayRoutes(baseX, baseY) : links && LayConnections(graph, baseX, baseY);
@@ -1097,11 +1093,6 @@ internal sealed partial class ExplorerTab
             if (HelpHovered()) WrappedTooltip(DebugRoomHelp);
             if (ImGui.MenuItem("Bookmark", "B", _marks.IsBookmarked(map))) SetBookmark(map, !_marks.IsBookmarked(map));
             if (HelpHovered()) WrappedTooltip(BookmarkHelp);
-            if (ImGui.BeginMenu("Put in world"))
-            {
-                WorldMenuItems(map);
-                ImGui.EndMenu();
-            }
             ImGui.Separator();
             if (ImGui.MenuItem("Open in the Editor")) OpenMap(graph.Ids[node]);
         }
