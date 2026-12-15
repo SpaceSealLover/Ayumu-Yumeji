@@ -6,12 +6,12 @@ There are other various experimental features, which can be toggled in Settings 
 ## New features
 
 - Game: opening a game read-only, opening an EasyRPG Editor project, EasyRPG Player's game settings (engine, patches, screen size)
-- Editor: a preview of the map a door or teleport leads to
+- Editor: a preview of the map a door or teleport leads to, game-style view for events, Conditions tab from where you can edit values, switches etc. that will immediately appear in said game-style view
 - Event commands: every Maniac Patch and EasyRPG Player command, Maniac Patch expressions written as text, and a mark on any command the game's RPG_RT.exe or EasyRPG Player settings won't run
 - Database: "Used in" lists that show where a record is used, the settings only EasyRPG Player uses, the Maniac Patch's string variables
 - Search: looks for text in every map and common event, in messages, comments, names and event names
 - Save: opens a save file to edit the party, actors and items, switches and variables are edited on the Database tab while the save is open
-- Translation: the .po files EasyRPG Player reads its translations from
+- Translation: support for creating localizations in the for of the .po files EasyRPG Player reads its translations from
 - Playtesting in EasyRPG Player from the start, from any map tile, or as a battle test, with random encounters turned off or the party's levels and equipment changed
 
 <img src="docs/maps.png" width="49%" alt="A door on map 262 in Yume 2kki and a preview of the Zalgo world it leads to"> <img src="docs/off-maps.png" width="49%" alt="A door in OFF and a preview of the two maps it can lead to, with the switch that decides">
