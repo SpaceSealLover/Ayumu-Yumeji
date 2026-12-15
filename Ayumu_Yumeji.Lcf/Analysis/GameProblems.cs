@@ -76,6 +76,7 @@ public static class GameProblems
         foreach (var uses in named)
         {
             var (folder, name) = (uses.First.Folder, uses.First.Name);
+            if (folder == ResourceUses.FontFolder) continue;
             if (Resources.Place(folder, name) is { } place)
             {
                 var kind = (Folder: place.Folder.ToUpperInvariant(), Picture: !Resources.IsSound(folder));

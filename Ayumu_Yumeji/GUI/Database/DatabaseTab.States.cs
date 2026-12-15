@@ -8,11 +8,12 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class DatabaseTab
 {
-    private static readonly string[] StateAlterations = ["Half", "Double", "None"];
+    private static readonly string[] StateAlterations = ["Halved", "Double", "No change"];
     private static readonly (string Key, string Name)[] StateStats =
         [("affect_attack", "Attack"), ("affect_defense", "Defense"), ("affect_spirit", "Mind"), ("affect_agility", "Agility")];
     private static readonly (string Key, string Name)[] StateEffects =
-        [("avoid_attacks", "Evade all attacks"), ("reflect_magic", "Reflect skills"), ("cursed", "Fixed equipment")];
+        [("avoid_attacks", "100% dodge"), ("reflect_magic", "Reflect magic"), ("cursed", "Fixed equipment")];
+    private static readonly (string, string) StateImmune = ("easyrpg_immune_states", "Removes states");
     private Func<int, string>? _statePose;
     private static readonly string[] StateRemovals = ["Ends after battle", "Persists after battle"];
     private static readonly string[] StateRestrictions = ["None", "Cannot move", "Attack an enemy", "Attack an ally"];
@@ -35,10 +36,10 @@ internal sealed partial class DatabaseTab
         var state = _form.On(def, record);
         var style = ImGui.GetStyle();
         float inner = style.ItemInnerSpacing.X, gap = style.CellPadding.X * 2f;
-        bool later = _form.Is2003;
+        bool later = _form.Is2003, says = !later || StateSaysMessages(state);
         BeginPage(58f, 761f);
 
-        Panel([113f, 169f, 81f, 89f, 153f, 121f], [0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f], 0f);
+        Panel([113f, 169f, 81f, 89f, 153f, 121f], says ? [0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 1f] : [0f, 0f, 0f, 0f, 0f, 0f, 1f], 0f);
         Box("Name", 0, 0);
         state.TextBox("name");
         EndBox();
@@ -101,7 +102,7 @@ internal sealed partial class DatabaseTab
         float left, second;
         if (later)
         {
-            Box("Base stat alteration", 4, 1, 2);
+            Box("Actor status", 4, 1, 2);
             left = ImGui.GetCursorPosX();
             state.Radios("affect_type", StateAlterations);
             var stats = new OptionRow(Em(0.7f));
@@ -124,47 +125,55 @@ internal sealed partial class DatabaseTab
         }
         EndBox();
         Box("Unable to use skill", 4, 2, 2);
-        float level = left + ImGui.GetFrameHeight() + inner + MathF.Max(TextWidth("Physical rate"), TextWidth("Magical rate")) + gap;
-        DrawStateLimit(state, "restrict_skill", "Physical rate", "restrict_skill_level", level);
-        DrawStateLimit(state, "restrict_magic", "Magical rate", "restrict_magic_level", level);
+        string skillRate = later ? "Skills with ATK rate of" : "Physical rate", magicRate = later ? "Skills with MND rate of" : "Magical rate";
+        float level = left + ImGui.GetFrameHeight() + inner + MathF.Max(TextWidth(skillRate), TextWidth(magicRate)) + gap;
+        DrawStateLimit(state, "restrict_skill", skillRate, "restrict_skill_level", level);
+        DrawStateLimit(state, "restrict_magic", magicRate, "restrict_magic_level", level);
         EndBox();
 
-        for (int i = 0; i < StateMessages.Length; i++)
-        {
-            Box(StateMessages[i].Title, 0, 3 + i, i < 4 || later ? 3 : 6);
-            state.TextBox(StateMessages[i].Key);
-            EndBox();
-        }
+        if (says)
+            for (int i = 0; i < StateMessages.Length; i++)
+            {
+                Box(StateMessages[i].Title, 0, 3 + i, i < 4 || later ? 3 : 6);
+                state.TextBox(StateMessages[i].Key, i == 0 ? EasyRest : Fill);
+                if (i == 0) DrawEasyButton(state, [], StateImmune);
+                EndBox();
+            }
         if (later)
         {
-            Box("Additional effects", 3, 7, 3);
+            int row = says ? 7 : 5;
+            Box("Special", says ? 3 : 0, row, says ? 2 : 3);
             var effects = new OptionRow();
             foreach (var (key, name) in StateEffects)
             {
                 effects.Place(OptionRow.ControlWidth(name, null));
                 state.Check(key, name);
             }
-            Labelled("Battler animation");
-            DrawStatePose(db, state);
+            EndBox();
+            Box("Animation", says ? 5 : 3, row, says ? 1 : 3);
+            DrawStatePose(db, state, says ? Fill : EasyRest);
+            if (!says) DrawEasyButton(state, [], StateImmune);
             EndBox();
         }
-        Box("HP", 3, 3, 3, 2);
+        Box("HP", says ? 3 : 0, 3, 3, 2);
         DrawStateChange(state, "HP", "hp_change_type", "hp_change_max", "hp_change_val", "hp_change_map_val", "hp_change_map_steps");
         EndBox();
-        Box("MP", 3, 5, 3, 2);
+        Box("MP", 3, says ? 5 : 3, 3, 2);
         DrawStateChange(state, "MP", "sp_change_type", "sp_change_max", "sp_change_val", "sp_change_map_val", "sp_change_map_steps");
         EndBox();
-        UsesBox(game, 0, 8, 6);
+        UsesBox(game, 0, says ? 8 : 6, 6);
         EndPage();
     }
 
-    private void DrawStatePose(Database db, Bound state)
+    private bool StateSaysMessages(Bound state) => StateMessages.Any(message => state.Str(message.Key).Length > 0);
+
+    private void DrawStatePose(Database db, Bound state, float width)
     {
         const int own = 100;
         string[] poses = BattlerLines(db, 1, weapons: false);
         _statePose ??= i => i == 0 ? "(default)" : _poseLines[i - 1];
         int value = state.Int("battler_animation_id"), current = value == own ? 0 : value >= 0 && value < poses.Length ? value + 1 : -1;
-        ImGui.SetNextItemWidth(Fill);
+        ImGui.SetNextItemWidth(width);
         ImGui.BeginDisabled(work.ReadOnly);
         int picked = NamePicker.Pick("##battler_animation_id", current < 0 ? value.ToString() : _statePose(current), poses.Length + 1, _statePose, current);
         ImGui.EndDisabled();

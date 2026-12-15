@@ -109,4 +109,14 @@ public static class Cmd
     public const int BattleCallCommonEvent = 1005, ForceFlee = 1006, EnableCombo = 1007,
                      ChangeClass = 1008, ChangeBattleCommands = 1009, OpenLoadMenu = 5001, ExitGame = 5002,
                      ToggleAtbMode = 5003, ToggleFullscreen = 5004, OpenVideoOptions = 5005;
+    public const int TriggerEventAt = 2002, Pathfinder = 2003, CallMovementAction = 2050, WaitForSingleMovement = 2051,
+                     AnimateVariable = 2052, SetInterpreterFlag = 2053, ProcessJson = 2055, CloneMapEvent = 2056,
+                     DestroyMapEvent = 2057, StringPictureMenu = 2058;
+    public const int GetSaveInfo = 3001, SaveGame = 3002, LoadGame = 3003, EndLoadProcess = 3004, GetMousePosition = 3005,
+                     SetMousePosition = 3006, ShowStringPicture = 3007, GetPictureInfo = 3008, ControlBattle = 3009,
+                     ControlAtbGauge = 3010, ChangeBattleCommandEx = 3011, GetBattleInfo = 3012, ControlVariableArray = 3013,
+                     KeyInputEx = 3014, RewriteMap = 3015, ControlGlobalSave = 3016, ChangePictureId = 3017,
+                     SetGameOption = 3018, CallCommand = 3019, ControlStrings = 3020, GetGameInfo = 3021, EditPicture = 3025,
+                     WritePicture = 3026, AddMoveRoute = 3027, EditTile = 3028, ControlMessage = 3029, Script = 3030, ScriptLine = 3031, Zoom = 3032,
+                     Console = 3033;
 }

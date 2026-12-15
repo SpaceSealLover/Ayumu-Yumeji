@@ -481,6 +481,16 @@ internal static class UI
 
     public static Vector2 DialogButton => new(Em(6f), 0f);
 
+    private const int MostListed = 12;
+
+    public static void DialogList(IReadOnlyList<string> names)
+    {
+        ImGui.Indent();
+        for (int i = 0; i < Math.Min(names.Count, MostListed); i++) ImGui.TextUnformatted(names[i]);
+        if (names.Count > MostListed) ImGui.TextUnformatted($"and {names.Count - MostListed} more");
+        ImGui.Unindent();
+    }
+
     public static bool CancelButton()
     {
         if (!ImGui.Button("Cancel", DialogButton) && !EscapePressed()) return false;

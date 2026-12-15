@@ -117,6 +117,7 @@ internal sealed partial class MapsTab
         WholeName(work, info, cut);
         if ((ImGui.IsItemClicked() || enter) && !toggled) Pick(game, info);
         if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left) && !toggled) Twice(game, info);
+        if (ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Middle)) Pick(game, info, newTab: true);
         if ((ImGui.IsItemHovered() && ImGui.IsMouseReleased(ImGuiMouseButton.Right)) || MenuKeyOnItem()) (_menuNode, _openTreeMenu) = (info.Id, true);
         else if (!Locked && DeleteOnItem()) (_deleteNode, _openDelete) = (info.Id, true);
         if (_scrollTreeToMap && Marked == info.Id) ImGui.SetScrollHereY(0.3f);
@@ -192,12 +193,12 @@ internal sealed partial class MapsTab
         return id;
     }
 
-    private void Pick(Game game, MapInfo info)
+    private void Pick(Game game, MapInfo info, bool newTab = false)
     {
         int id = MapOf(game, info.Id);
         if (!game.HasMap(id)) return;
         bool opened = Map?.Id != id;
-        if (opened && !ShowMap(game, id)) return;
+        if (newTab ? !OpenTab(game, id) : opened && !ShowMap(game, id)) return;
         if (!info.IsArea) _area = 0;
         else ShowArea(info, reveal: !opened);
     }

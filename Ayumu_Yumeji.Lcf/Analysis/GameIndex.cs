@@ -40,12 +40,14 @@ public sealed partial class GameIndex
 
     public Dictionary<int, List<Use>> Switches { get; } = [];
     public Dictionary<int, List<Use>> Variables { get; } = [];
+    public Dictionary<int, List<Use>> Strings { get; } = [];
     public Dictionary<int, List<Use>> Items { get; } = [];
     public Dictionary<int, List<Use>> Skills { get; } = [];
     public Dictionary<int, List<Use>> States { get; } = [];
     public Dictionary<int, List<Use>> CommonEventCalls { get; } = [];
     public List<RangeUse> SwitchRanges { get; } = [];
     public List<RangeUse> VariableRanges { get; } = [];
+    public List<RangeUse> StringRanges { get; } = [];
     public List<MapLink> Links { get; } = [];
     public List<CommandPlace> VariableLinks { get; } = [];
     public List<VariableTeleport> VariableTeleports { get; } = [];
@@ -84,8 +86,8 @@ public sealed partial class GameIndex
 
     private sealed partial class Part(System.Text.Encoding encoding, bool is2003, Shared shared)
     {
-        public readonly Dictionary<int, List<Use>> Switches = [], Variables = [], Items = [], Skills = [], States = [], Calls = [];
-        public readonly List<RangeUse> SwitchRanges = [], VariableRanges = [];
+        public readonly Dictionary<int, List<Use>> Switches = [], Variables = [], Strings = [], Items = [], Skills = [], States = [], Calls = [];
+        public readonly List<RangeUse> SwitchRanges = [], VariableRanges = [], StringRanges = [];
         public readonly List<MapLink> Links = [];
         public readonly List<CommandPlace> VariableLinks = [];
         public readonly List<VariableTeleport> VariableTeleports = [];
@@ -104,10 +106,11 @@ public sealed partial class GameIndex
 
         public void Finish()
         {
-            foreach (var table in (Dictionary<int, List<Use>>[])[Switches, Variables, Items, Skills, States, Calls])
+            foreach (var table in (Dictionary<int, List<Use>>[])[Switches, Variables, Strings, Items, Skills, States, Calls])
                 foreach (var list in table.Values) InOrder(list, ByPlace);
             InOrder(SwitchRanges, (a, b) => Compare(a.At, b.At));
             InOrder(VariableRanges, (a, b) => Compare(a.At, b.At));
+            InOrder(StringRanges, (a, b) => Compare(a.At, b.At));
             InOrder(Links, (a, b) => (a.FromMap, a.Event, a.Page, a.Line).CompareTo((b.FromMap, b.Event, b.Page, b.Line)));
             InOrder(VariableLinks, Compare);
             InOrder(Texts, (a, b) => Compare(a.At, b.At));
@@ -164,10 +167,13 @@ public sealed partial class GameIndex
                         if (c.Arg(0) == 0) Add(Variables, c.Arg(1), at, UseKind.Write, c.Arg(3), c.Arg(4) == 0 ? c.Arg(5) : int.MinValue);
                         else if (c.Arg(0) == 1)
                             VariableRanges.Add(new RangeUse(at, c.Arg(1), c.Arg(2), UseKind.Write, (byte)c.Arg(3), c.Arg(4) == 0 ? c.Arg(5) : int.MinValue));
-                        else Add(Variables, c.Arg(1), at, UseKind.Pointer);
-                        if (c.Arg(4) == 1) Add(Variables, c.Arg(5), at, UseKind.Read);
-                        else if (c.Arg(4) == 2) Add(Variables, c.Arg(5), at, UseKind.Pointer);
-                        else if (c.Arg(4) == 4) Add(Items, c.Arg(5), at, UseKind.Read);
+                        else if (c.Arg(0) == 3)
+                        {
+                            Add(Variables, c.Arg(1), at, UseKind.Pointer);
+                            Add(Variables, c.Arg(2), at, UseKind.Pointer);
+                        }
+                        else if (c.Arg(0) == 2) Add(Variables, c.Arg(1), at, UseKind.Pointer);
+                        VariableOperand(c, at);
                         break;
                     case Cmd.Branch:
                         switch (c.Arg(0))
@@ -175,12 +181,27 @@ public sealed partial class GameIndex
                             case 0: Add(Switches, c.Arg(1), at, UseKind.Read, c.Arg(2)); break;
                             case 1:
                                 Add(Variables, c.Arg(1), at, UseKind.Read, c.Arg(4), c.Arg(2) == 0 ? c.Arg(3) : int.MinValue);
-                                if (c.Arg(2) == 1) Add(Variables, c.Arg(3), at, UseKind.Read);
+                                ValueRead(c.Arg(2), c.Arg(3), at);
                                 break;
-                            case 4: Add(Items, c.Arg(1), at, UseKind.Read); break;
+                            case 4:
+                                if (c.Arg(3) == 0) Add(Items, c.Arg(1), at, UseKind.Read);
+                                else ValueRead(c.Arg(3), c.Arg(1), at);
+                                break;
                             case 5 when c.Arg(2) == 5: Add(Items, c.Arg(3), at, UseKind.Read); break;
                             case 5 when c.Arg(2) == 4: Add(Skills, c.Arg(3), at, UseKind.Read); break;
                             case 5 when c.Arg(2) == 6: Add(States, c.Arg(3), at, UseKind.Read); break;
+                            case 6: ValueRead(c.Arg(3), c.Arg(1), at); break;
+                            case 13: Add(Variables, c.Arg(1), at, UseKind.Pointer); break;
+                            case 14:
+                                Add(Variables, c.Arg(1), at, UseKind.Pointer);
+                                ValueRead(c.Arg(2), c.Arg(3), at);
+                                break;
+                            case 15:
+                                if ((c.Arg(1) & 15) == 0) Add(Strings, c.Arg(2), at, UseKind.Read);
+                                else Add(Variables, c.Arg(2), at, UseKind.Pointer);
+                                if ((c.Arg(1) >> 4 & 15) == 1) Add(Strings, c.Arg(3), at, UseKind.Read);
+                                else if ((c.Arg(1) >> 4 & 15) == 2) Add(Variables, c.Arg(3), at, UseKind.Pointer);
+                                break;
                         }
                         break;
                     case Cmd.Item:
@@ -214,8 +235,12 @@ public sealed partial class GameIndex
                             Add(Variables, c.Arg(2), at, UseKind.Pointer);
                         }
                         break;
+                    case Cmd.ShowPicture or Cmd.MovePicture or Cmd.ErasePicture: PictureReads(c, at); break;
                     case Cmd.SetVehicleLocation when c.Arg(1) != 0:
                         for (int i = 2; i < 5; i++) Add(Variables, c.Arg(i), at, UseKind.Read);
+                        break;
+                    case var code when CommandEdit.Extended(code):
+                        FormUses(c, at);
                         break;
                 }
                 if (c.PartyTarget is { } to) Links.Add(new MapLink(map, ev, page, line, x, y, to.Map, to.X, to.Y, GuardId(to.Map)));
@@ -226,8 +251,123 @@ public sealed partial class GameIndex
                     VariableTeleports.Add(new VariableTeleport(at, variable, maps, toX, toY, GuardId(maps != null && maps.Single(out int one) ? one : 0)));
                 }
                 else if (root && c.Code == Cmd.CallEvent) Call(c, at, 1);
+                foreach (var uses in CommandExpressions.Of(c)) Expression(uses, at);
                 Track(c, at);
             }
+        }
+
+        private void ValueRead(int mode, int id, CommandPlace at)
+        {
+            if (mode == 1) Add(Variables, id, at, UseKind.Read);
+            else if (mode == 2) Add(Variables, id, at, UseKind.Pointer);
+        }
+
+        private void Expression(ExpressionUses uses, CommandPlace at)
+        {
+            foreach (int id in uses.ReadVariables) Add(Variables, id, at, UseKind.Read);
+            foreach (int id in uses.WriteVariables) Add(Variables, id, at, UseKind.Write);
+            foreach (int id in uses.ReadSwitches) Add(Switches, id, at, UseKind.Read);
+            foreach (int id in uses.WriteSwitches) Add(Switches, id, at, UseKind.Write);
+        }
+
+        private void VariableOperand(EventCommand c, CommandPlace at)
+        {
+            int A(int i) => c.Arg(i);
+            void Nibbles(int word, params int[] ids)
+            {
+                for (int i = 0; i < ids.Length; i++) ValueRead(A(word) >> i * 4 & 15, A(ids[i]), at);
+            }
+            switch (A(4))
+            {
+                case 1: Add(Variables, A(5), at, UseKind.Read); break;
+                case 2: Add(Variables, A(5), at, UseKind.Pointer); break;
+                case 3: Nibbles(7, 5, 6); break;
+                case 4:
+                    if (A(7) == 0) Add(Items, A(5), at, UseKind.Read);
+                    else ValueRead(A(7), A(5), at);
+                    break;
+                case 5 or 6 or 8 or 9 or 12: Nibbles(7, 5); break;
+                case 10:
+                    if (A(6) == 0) Add(Switches, A(5), at, UseKind.Read);
+                    else Add(Variables, A(5), at, UseKind.Pointer);
+                    break;
+                case 11 or 16 or 17: Nibbles(7, 5, 6); break;
+                case 13 or 14: Nibbles(7, 5, 8); break;
+                case 15: Nibbles(8, 5, 6); break;
+                case 18: Nibbles(6, 5); break;
+                case 19: Nibbles(8, 6, 7); break;
+                case 20: Nibbles(10, 6, 7, 8, 9); break;
+                case 22: Nibbles(5, 6, 7, 8, 9); break;
+                case 23 or 24 or 25: Nibbles(5, 6, 7); break;
+            }
+        }
+
+        private void FormUses(EventCommand c, CommandPlace at)
+        {
+            if (CommandForms.Of(c.Code, is2003) is not { } def) return;
+            foreach (var param in def.Params)
+            {
+                if (param.Kind is not (ParamKind.Variable or ParamKind.StringVariable or ParamKind.Switch) || param.Ends || (param.Only2003 && !is2003) ||
+                    !param.Used(c.Args))
+                    continue;
+                var (table, ranges) = param.Kind switch
+                {
+                    ParamKind.Variable => (Variables, VariableRanges),
+                    ParamKind.Switch => (Switches, SwitchRanges),
+                    _ => (Strings, StringRanges),
+                };
+                int id = param.Read(c.Args);
+                if (param.Points || param.Through) Add(table, id, at, UseKind.Pointer);
+                else if (!param.Writes) Add(table, id, at, UseKind.Read);
+                else if (param.Until >= 0 && id > 0) ranges.Add(new RangeUse(at, Math.Min(id, c.Arg(param.Until)), Math.Max(id, c.Arg(param.Until)), UseKind.Write));
+                else if (param.Run > 1 && id > 0) ranges.Add(new RangeUse(at, id, id + param.Run - 1, UseKind.Write));
+                else Add(table, id, at, UseKind.Write);
+            }
+            if (c.Code == Cmd.ShowStringPicture) StringPictureUses(c, at);
+            if (c.Code == Cmd.Script) ScriptResultUses(c, at);
+        }
+
+        private void ScriptResultUses(EventCommand c, CommandPlace at)
+        {
+            foreach (var (type, id) in CommandWrites.ScriptResults(c))
+                switch (type)
+                {
+                    case 0: Add(Switches, id, at, UseKind.Write); break;
+                    case 2: Add(Variables, id, at, UseKind.Write); break;
+                    case 4: Add(Strings, id, at, UseKind.Write); break;
+                    default: Add(Variables, id, at, UseKind.Pointer); break;
+                }
+        }
+
+        private void StringPictureUses(EventCommand c, CommandPlace at)
+        {
+            var (modes, texts) = TextPieces.Split(encoding.GetString(c.RawText));
+            foreach (var (_, mode, id) in TextPieces.References(modes, texts, c.Arg(TextPieces.FirstReference)))
+            {
+                if (mode == 1) Add(Strings, id, at, UseKind.Read);
+                else Add(Variables, id, at, UseKind.Pointer);
+            }
+        }
+
+        private void PictureReads(EventCommand c, CommandPlace at)
+        {
+            void Read(bool variable, int id)
+            {
+                if (variable) Add(Variables, id, at, UseKind.Read);
+            }
+            if (c.Code == Cmd.ErasePicture)
+            {
+                Read(c.Arg(1) == 1, c.Arg(0));
+                return;
+            }
+            Read(c.Arg(17) == 1, c.Arg(0));
+            Read(c.Arg(1) == 1, c.Arg(2));
+            Read(c.Arg(1) == 1, c.Arg(3));
+            Read(c.Arg(20) == 1, c.Arg(5));
+            Read(c.Arg(21) == 1, c.Arg(6));
+            if (c.Code != Cmd.ShowPicture) return;
+            Read(c.Arg(18) > 0, c.Arg(19));
+            Read(c.Arg(22) > 0 && c.Arg(24) == 1, c.Arg(25));
         }
 
         private (int Variable, Numbers? Maps, int X, int Y) Destination(EventCommand c)
@@ -645,6 +785,7 @@ public sealed partial class GameIndex
         }
         JoinUses(index.Switches, before?.Switches, Gather(p => p.Switches), gone, null);
         JoinUses(index.Variables, before?.Variables, Gather(p => p.Variables), gone, null);
+        JoinUses(index.Strings, before?.Strings, Gather(p => p.Strings), gone, null);
         JoinUses(index.Items, before?.Items, Gather(p => p.Items), gone, null);
         JoinUses(index.Skills, before?.Skills, Gather(p => p.Skills), gone, null);
         JoinUses(index.States, before?.States, Gather(p => p.States), gone, null);
@@ -660,6 +801,7 @@ public sealed partial class GameIndex
         }
         index.SwitchRanges.AddRange(JoinSorted(before?.SwitchRanges, r => r.At.Map, gone, Cat(p => p.SwitchRanges), (a, b) => Compare(a.At, b.At), null));
         index.VariableRanges.AddRange(JoinSorted(before?.VariableRanges, r => r.At.Map, gone, Cat(p => p.VariableRanges), (a, b) => Compare(a.At, b.At), null));
+        index.StringRanges.AddRange(JoinSorted(before?.StringRanges, r => r.At.Map, gone, Cat(p => p.StringRanges), (a, b) => Compare(a.At, b.At), null));
         index.Links.AddRange(JoinSorted(before?.Links, l => l.FromMap, gone, Cat(p => p.Links, FixGuard),
                                         (a, b) => (a.FromMap, a.Event, a.Page, a.Line).CompareTo((b.FromMap, b.Event, b.Page, b.Line)),
                                         remap == null ? null : l => FixGuard(l, remap)));
@@ -777,6 +919,8 @@ public sealed partial class GameIndex
     public IEnumerable<Use> SwitchUses(int id) => Uses(Switches, SwitchRanges, id);
 
     public IEnumerable<Use> VariableUses(int id) => Uses(Variables, VariableRanges, id);
+
+    public IEnumerable<Use> StringUses(int id) => Uses(Strings, StringRanges, id);
 
     private static IEnumerable<Use> Uses(Dictionary<int, List<Use>> single, List<RangeUse> ranges, int id)
     {

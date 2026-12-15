@@ -5,13 +5,14 @@ There are other various experimental features, which can be toggled in Settings 
 
 ## New features
 
-- Game: opening a game read-only, opening an EasyRPG Editor project
+- Game: opening a game read-only, opening an EasyRPG Editor project, EasyRPG Player's game settings (engine, patches, screen size)
 - Editor: a preview of the map a door or teleport leads to
-- Database: "Used in" lists that show where a record is used
+- Event commands: every Maniac Patch and EasyRPG Player command, Maniac Patch expressions written as text, and a mark on any command the game's RPG_RT.exe or EasyRPG Player settings won't run
+- Database: "Used in" lists that show where a record is used, the settings only EasyRPG Player uses, the Maniac Patch's string variables
 - Search: looks for text in every map and common event, in messages, comments, names and event names
 - Save: opens a save file to edit the party, actors and items, switches and variables are edited on the Database tab while the save is open
 - Translation: the .po files EasyRPG Player reads its translations from
-- Playtesting in EasyRPG Player from the start, from any map tile, or as a battle test
+- Playtesting in EasyRPG Player from the start, from any map tile, or as a battle test, with random encounters turned off or the party's levels and equipment changed
 
 <img src="docs/maps.png" width="49%" alt="A door on map 262 in Yume 2kki and a preview of the Zalgo world it leads to"> <img src="docs/off-maps.png" width="49%" alt="A door in OFF and a preview of the two maps it can lead to, with the switch that decides">
 
@@ -61,5 +62,7 @@ dotnet build Ayumu_Yumeji.sln -c Release
 ## Credits
 
 - [EasyRPG](https://easyrpg.org/): [liblcf](https://github.com/EasyRPG/liblcf) for how the RPG Maker files are laid out, [EasyRPG Player](https://easyrpg.org/player/) for playtesting, and [EasyRPG Editor](https://easyrpg.org/editor/), whose project files it opens and makes.
+- The Maniac Patch by BingShan and [jetrotal's command reference](https://jetrotal.github.io/CSA/), for how the Maniac Patch's commands are laid out.
+- TkoolBridge by すっぴぃ, whose TKcode the "As TKcode" view reads and writes.
 - [Yume 2kki Explorer](https://explorer.yume.wiki/) ([source](https://github.com/Flashfyre/Yume-2kki-Explorer)), which the Explorer is modelled on.
 - The screenshots show [Yume 2kki](https://wikiwiki.jp/yumenikki-g3/), [.flow](https://lolrust.site/game/dotflow/) and [OFF](http://gaarabis.free.fr/?catid=1).

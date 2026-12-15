@@ -7,8 +7,9 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class DatabaseTab
 {
-    private static readonly string[] CommonEventTriggers = ["Autorun", "Parallel process", "Call"];
-    private static readonly int[] CommonEventTriggerValues = [3, 4, 5];
+    private static readonly string[] CommonEventTriggers = ["Autorun", "Parallel process", "Call", "Battle start", "Parallel process in battle"];
+    private static readonly int[] CommonEventTriggerValues = [3, 4, 5, 6, 7];
+    private const int FirstManiacTrigger = 6;
 
     private void DrawCommonEvent(ChunkList record, long path)
     {
@@ -25,10 +26,21 @@ internal sealed partial class DatabaseTab
         int trigger = commonEvent.Int("trigger"), at = Array.IndexOf(CommonEventTriggerValues, trigger);
         ImGui.SetNextItemWidth(Fill);
         ImGui.BeginDisabled(work.ReadOnly);
-        if (ImGui.BeginCombo("##trigger", at >= 0 ? CommonEventTriggers[at] : Id(trigger.ToString(), "")))
+        bool noPatch = !work.Game!.Runtime.Maniac;
+        string? shown = noPatch && trigger >= FirstManiacTrigger ? ManiacNote : null;
+        BeginNote(shown);
+        bool open = ImGui.BeginCombo("##trigger", at >= 0 ? CommonEventTriggers[at] : Id(trigger.ToString(), ""));
+        EndNote(shown);
+        if (open)
         {
             for (int i = 0; i < CommonEventTriggers.Length; i++)
-                if (ImGui.Selectable(CommonEventTriggers[i], i == at) && i != at) commonEvent.Set("trigger", CommonEventTriggerValues[i]);
+            {
+                string? note = noPatch && CommonEventTriggerValues[i] >= FirstManiacTrigger ? ManiacNote : null;
+                BeginNote(note);
+                bool picked = ImGui.Selectable(CommonEventTriggers[i], i == at);
+                EndNote(note);
+                if (picked && i != at) commonEvent.Set("trigger", CommonEventTriggerValues[i]);
+            }
             ImGui.EndCombo();
         }
         ImGui.EndDisabled();

@@ -18,6 +18,7 @@ internal sealed partial class AppSettings
     public bool ExplorerDepthLimit;
     public int ExplorerDepth = 3;
     public float ExplorerPaneWidth;
+    public PanePlace ExplorerPaneFloat;
     public bool ExplorerUseSave;
     public bool ExplorerShowMarks = true;
     public bool ExplorerChanges = true;
@@ -47,6 +48,7 @@ internal sealed partial class AppSettings
         Flag("depth_limit", s => ref s.ExplorerDepthLimit),
         Whole("depth", s => ref s.ExplorerDepth, 0, MostDepth),
         Real("pane_width", s => ref s.ExplorerPaneWidth),
+        Place("pane_float", s => ref s.ExplorerPaneFloat),
         Flag("use_save", s => ref s.ExplorerUseSave),
         Flag("marks", s => ref s.ExplorerShowMarks),
         Flag("changes", s => ref s.ExplorerChanges),

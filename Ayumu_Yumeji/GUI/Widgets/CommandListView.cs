@@ -10,6 +10,7 @@ internal sealed partial class CommandListView
 {
     private EventCommand[] _commands = [];
     private string[] _lines = [], _numbers = [];
+    private string?[] _unrun = [];
     private CommandKind[] _kinds = [];
     private CommandText? _text;
     private int _menuLine = -1;
@@ -33,7 +34,7 @@ internal sealed partial class CommandListView
 
     private static EventCommand[]? _clip;
 
-    private int _editHead = -1, _editCode;
+    private int _editHead = -1, _editCode, _editOriginal;
     private string _editText = "";
     private readonly List<int> _editArgs = [];
     private bool _openEdit;
@@ -51,7 +52,7 @@ internal sealed partial class CommandListView
             : work.Index?.MapSizes.TryGetValue(id, out var size) == true ? (size.Width, size.Height)
             : game.HasMap(id) ? (int.MaxValue, int.MaxValue) : null;
         var events = mapId > 0 && work.MapInMemory?.Invoke(mapId) is { } map ? new HashSet<int>(map.Events.Keys) : null;
-        return new CommandContext(game.Database, Size, mapId, events, (folder, name) => game.MediaPath(folder, name) != null);
+        return new CommandContext(game.Database, Size, game.Runtime.Commands2003, mapId, events, (folder, name) => game.MediaPath(folder, name) != null);
     }
 
     private int _translationVersion = -1;
@@ -64,7 +65,8 @@ internal sealed partial class CommandListView
         _lines = text.Describe(commands, mapId, Battle);
         _kinds = new CommandKind[commands.Length];
         if (_numbers.Length != commands.Length) _numbers = [.. Enumerable.Range(1, commands.Length).Select(n => n.ToString())];
-        for (int i = 0; i < commands.Length; i++) _kinds[i] = CommandText.Kind(commands[i].Code);
+        _unrun = new string?[commands.Length];
+        for (int i = 0; i < commands.Length; i++) (_kinds[i], _unrun[i]) = (CommandText.Kind(commands[i].Code), work.Game?.Runtime is { } runtime ? runtime.Missing(commands[i].Code) ?? CommandRules.ManiacNote(commands[i], runtime, runtime.Commands2003) : null);
         if (!same)
         {
             _mark = -1;
@@ -207,7 +209,7 @@ internal sealed partial class CommandListView
         if (_commands.Length == 0) ColoredText(Gray, "No commands.");
         float indent = ImGui.CalcTextSize("  ").X;
         float rowHeight = ImGui.GetTextLineHeightWithSpacing();
-        float textWidth = ImGui.CalcTextSize("Text").X, commentWidth = ImGui.CalcTextSize("Comment").X;
+        float textWidth = ImGui.CalcTextSize("Text").X, commentWidth = ImGui.CalcTextSize("Comment").X, scriptWidth = ImGui.CalcTextSize("Script").X;
         float numberWidth = ImGui.CalcTextSize("0").X * (Math.Max(3, _commands.Length.ToString().Length) + 0.5f);
         if (_scrollToMark && _mark >= 0)
         {
@@ -291,10 +293,14 @@ internal sealed partial class CommandListView
                 ImGui.SetCursorPosX(start + numberWidth - ImGui.CalcTextSize(_numbers[i]).X);
                 ColoredText(PrefixGray, _numbers[i]);
                 ImGui.SameLine(0, 0);
-                float further = c.Code == Cmd.MessageLine ? textWidth : c.Code == Cmd.CommentLine ? commentWidth : 0f;
+                float further = c.Code == Cmd.MessageLine ? textWidth : c.Code == Cmd.CommentLine ? commentWidth : c.Code == Cmd.ScriptLine ? scriptWidth : 0f;
                 ImGui.SetCursorPosX(start + numberWidth + ImGui.GetStyle().ItemSpacing.X + c.Indent * indent + further);
                 if (editable && c.Code is Cmd.EmptyLine or Cmd.End) ColoredText(PrefixGray, "@>");
-                else ColoredText(Color(_kinds[i]), _lines[i]);
+                else
+                {
+                    ColoredText(_unrun[i] != null ? Theme.Beyond : Color(_kinds[i]), _lines[i]);
+                    if (_unrun[i] is { } note && HelpHovered()) WrappedTooltip(note);
+                }
                 ImGui.PopID();
             }
         clipper.End();
@@ -316,7 +322,7 @@ internal sealed partial class CommandListView
     private int _addAt = -1;
     private bool _openAdd;
     private readonly ListFilter _addFilter = new();
-    private IReadOnlyList<(int Code, string Name)> _addable = [];
+    private IReadOnlyList<(int Code, string Name, string Group)> _addable = [];
 
     private void AskAdd(int line)
     {
@@ -326,7 +332,7 @@ internal sealed partial class CommandListView
 
     private void DrawAdd(Workspace work)
     {
-        bool appearing = _openAdd, is2003 = work.Game?.Database.Is2003 ?? false;
+        bool appearing = _openAdd, is2003 = work.Game?.Runtime.Commands2003 ?? false;
         if (_openAdd)
         {
             _openAdd = false;
@@ -341,13 +347,15 @@ internal sealed partial class CommandListView
         if (appearing) ImGui.SetKeyboardFocusHere();
         InputHint("##add_filter", "Filter by name", ref _addFilter.Text, 64);
         bool entered = EnterPressed();
-        _addFilter.Apply(all.Count, i => all[i].Name);
+        _addFilter.Apply(all.Count, i => $"{all[i].Name} {all[i].Group}");
         var rows = _addFilter.Rows;
         int picked = entered && rows.Count > 0 ? rows[0] : -1;
         ImGui.BeginChild("##add_rows", new Vector2(width, ImGui.GetTextLineHeightWithSpacing() * 16f), ImGuiChildFlags.Borders | ImGuiChildFlags.NavFlattened);
         if (rows.Count == 0) ColoredText(Gray, "No command by that name.");
+        string group = "";
         foreach (int i in rows)
         {
+            if (all[i].Group != group && (group = all[i].Group).Length > 0) ImGui.SeparatorText(group);
             ImGui.PushStyleColor(ImGuiCol.Text, Color(CommandText.Kind(all[i].Code)));
             if (ImGui.Selectable(Id(all[i].Name, "##add", all[i].Code.ToString()))) picked = i;
             ImGui.PopStyleColor();
@@ -360,7 +368,7 @@ internal sealed partial class CommandListView
                 foreach (var param in form.Params)
                     if (param.Kind == ParamKind.Place && param.Index < added[0].Args.Length) added[0].Args[param.Index] = _mapId;
             int at = CommandEdit.InsertPoint(_commands, _addAt);
-            if (HasEditor(added[0].Code, is2003)) (_editNext, _editNextAdded) = (at, true);
+            if (HasEditor(added[0].Code, is2003, work.Game?.Runtime.Maniac ?? false, added[0].Args)) (_editNext, _editNextAdded) = (at, true);
             (_picked, _takeKeys) = (at + added.Length, true);
             Changed(CommandEdit.Insert(_commands, _addAt, added));
             ImGui.CloseCurrentPopup();

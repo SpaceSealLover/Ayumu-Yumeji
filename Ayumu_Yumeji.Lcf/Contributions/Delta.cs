@@ -126,7 +126,11 @@ public static partial class DeltaFolder
             try { maps.Add(over.LoadMap(change.Id)); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException) { }
         var after = GameIndex.Of(maps, over.Database.CommonEvents, over.Encoding, over.Database.Is2003);
-        foreach (var (section, used, was) in new[] { (DbSections.Switches, after.Switches, before.Switches), (DbSections.Variables, after.Variables, before.Variables) })
+        foreach (var (section, used, was) in new[]
+                 {
+                     (DbSections.Switches, after.Switches, before.Switches), (DbSections.Variables, after.Variables, before.Variables),
+                     (DbSections.StringVariables, after.Strings, before.Strings),
+                 })
         {
             for (int i = 0; i < changes.Count; i++)
                 if (changes[i] is { Kind: DeltaKind.Added } change && change.Part == section.Key && was.ContainsKey(change.Id)) changes[i] = change with { Detail = Named };

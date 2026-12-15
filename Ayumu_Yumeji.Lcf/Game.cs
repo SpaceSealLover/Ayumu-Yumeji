@@ -42,6 +42,7 @@ public sealed partial class Game
 
     public static Game Open(string folder, int codePage = 0, bool readOnly = false, IReadOnlyList<string>? deltas = null)
     {
+        Rtp.Forget();
         deltas ??= [];
         string[] layers = [.. deltas.Reverse(), folder];
         string? Layered(string name) => layers.Select(layer => Find(layer, name)).FirstOrDefault(found => found != null);
@@ -230,55 +231,25 @@ public sealed partial class Game
 
     private static readonly char[] IniBlanks = [' ', '\t', '\r'];
 
-    public void SetTitle(string title, int keep)
+    public IniText Ini(string name) => IniText.Of(FileOf(name) is { } path ? FileStamp.Read(path, out _) : []);
+
+    public void EditIni(string name, Action<IniText> edit, int keep)
     {
         if (ReadOnly) throw new ReadOnlyGameException();
-        string name = Find(Folder, "RPG_RT.ini") is { } found ? Path.GetFileName(found) : "RPG_RT.ini";
+        name = Find(Folder, name) is { } found ? Path.GetFileName(found) : name;
         string path = FileOf(name) ?? Path.Combine(Folder, name), target = Path.Combine(WriteFolder, name);
         var stamp = FileStamp.None;
-        byte[] ini = File.Exists(path) ? FileStamp.Read(path, out stamp) : [];
-        SafeWrite.Over(target, Delta == null ? null : Under(name), WithTitle(ini, IniEncoding.GetBytes(title)), keep, path == target ? stamp : FileStamp.None);
-        Tree.Rename(0, title);
-        Title = title;
+        var ini = IniText.Of(File.Exists(path) ? FileStamp.Read(path, out stamp) : []);
+        edit(ini);
+        SafeWrite.Over(target, Delta == null ? null : Under(name), ini.ToBytes(), keep, path == target ? stamp : FileStamp.None);
+        _runtime = null;
     }
 
-    private static byte[] WithTitle(byte[] ini, byte[] title)
+    public void SetTitle(string title, int keep)
     {
-        var lines = new List<byte[]>();
-        for (int start = 0; start < ini.Length;)
-        {
-            int end = Array.IndexOf(ini, (byte)'\n', start);
-            int next = end < 0 ? ini.Length : end + 1;
-            lines.Add(ini[start..next]);
-            start = next;
-        }
-        byte[] Titled(ReadOnlySpan<byte> ending) => [.. "GameTitle="u8, .. title, .. ending];
-
-        int heading = -1;
-        bool inPart = false, done = false;
-        for (int i = 0; i < lines.Count && !done; i++)
-        {
-            ReadOnlySpan<byte> line = lines[i];
-            int length = line.TrimEnd("\r\n"u8).Length;
-            var text = line[..length].Trim((byte)' ');
-            if (text.Length > 0 && text[0] == (byte)'[')
-            {
-                inPart = Ascii.EqualsIgnoreCase(text, "[RPG_RT]"u8);
-                if (inPart && heading < 0) heading = i;
-                continue;
-            }
-            int eq = text.IndexOf((byte)'=');
-            if (!inPart || eq <= 0 || !Ascii.EqualsIgnoreCase(text[..eq].Trim((byte)' '), "GameTitle"u8)) continue;
-            lines[i] = Titled(line[length..]);
-            done = true;
-        }
-        if (!done && heading >= 0)
-        {
-            if (lines[heading][^1] != (byte)'\n') lines[heading] = [.. lines[heading], .. "\r\n"u8];
-            lines.Insert(heading + 1, Titled("\r\n"u8));
-        }
-        else if (!done) lines.InsertRange(0, ["[RPG_RT]\r\n"u8.ToArray(), Titled("\r\n"u8)]);
-        return [.. lines.SelectMany(line => line)];
+        EditIni("RPG_RT.ini", ini => ini.Set("RPG_RT", "GameTitle", IniEncoding.GetBytes(title)), keep);
+        Tree.Rename(0, title);
+        Title = title;
     }
 
     private static bool LooksUtf8(byte[] bytes)

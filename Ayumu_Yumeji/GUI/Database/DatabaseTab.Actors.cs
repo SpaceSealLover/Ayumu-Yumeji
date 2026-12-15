@@ -49,21 +49,37 @@ internal sealed partial class DatabaseTab
         actor.Number("critical_hit_chance", 1, PlayerLimits.MostInt, Fill);
         ImGui.EndDisabled();
         EndBox();
-        Box("Faceset", 0, 2);
-        PartField(game, actor, "Faceset", "face_name", "face_index", GraphicKind.Face, Rest(Em(4f), 1));
-        EndBox();
-        Box("Graphic", later ? 1 : 0, later ? 2 : 3);
-        PartField(game, actor, "Graphic", "character_name", "character_index", GraphicKind.Character, Rest(Em(4f), 2));
-        actor.Check("transparent", "Transparent");
-        EndBox();
         if (later)
         {
-            Box("Battleset", 2, 2);
-            DrawBattleset(game, db, actor, "battler_animation", Rest(Em(4f), 1));
+            Box("Graphic", 0, 2, 3);
+            if (SystemLine("##graphic", 3))
+            {
+                ImGui.TableNextColumn();
+                SystemName("Face");
+                PartField(game, actor, "Face", "face_name", "face_index", GraphicKind.Face, Rest(Em(4f), 1));
+                ImGui.TableNextColumn();
+                SystemName("Charset");
+                PartField(game, actor, "Charset", "character_name", "character_index", GraphicKind.Character, Rest(Em(4f), 2));
+                actor.Check("transparent", "Transparent");
+                ImGui.TableNextColumn();
+                SystemName("Animations");
+                DrawBattleset(game, db, actor, "battler_animation", Rest(Em(4f), 1));
+                EndSystemLine();
+            }
             EndBox();
             Box("Parameter curves", 0, 3, 3);
         }
-        else Box("Parameter curves", 1, 2, 2, 2);
+        else
+        {
+            Box("Faceset", 0, 2);
+            PartField(game, actor, "Faceset", "face_name", "face_index", GraphicKind.Face, Rest(Em(4f), 1));
+            EndBox();
+            Box("Graphic", 0, 3);
+            PartField(game, actor, "Graphic", "character_name", "character_index", GraphicKind.Character, Rest(Em(4f), 2));
+            actor.Check("transparent", "Transparent");
+            EndBox();
+            Box("Parameter curves", 1, 2, 2, 2);
+        }
         if (levels == 0)
         {
             ImGui.BeginDisabled(work.ReadOnly);
@@ -75,7 +91,7 @@ internal sealed partial class DatabaseTab
             _form.SetShorts(def, record, "parameters", drawn);
         EndBox();
         Box("Options", 0, 4, 3);
-        DrawActorOptions(actor);
+        DrawActorOptions(actor, later ? "Autobattle" : "Auto battle");
         EndBox();
         Box("Experience curve", 0, 5, 3);
         DrawExperience(actor);
@@ -110,30 +126,27 @@ internal sealed partial class DatabaseTab
         }
         EndBox();
         Box("Barehand animation", 0, line++);
-        actor.Pick("unarmed_animation");
+        actor.Pick("unarmed_animation", EasyRest);
+        DrawEasyButton(actor, EasyActor, EasyActorLists);
         EndBox();
         Box("Skills", 0, line);
         DrawLearned(actor, Rest(Em(5f), 2), top);
-        actor.Check("rename_skill", "Command name");
-        ImGui.SameLine();
-        ImGui.BeginDisabled(actor.Int("rename_skill") == 0);
-        actor.TextBox("skill_name");
-        ImGui.EndDisabled();
+        if (!later || actor.Int("rename_skill") != 0 || actor.Str("skill_name").Length > 0)
+        {
+            actor.Check("rename_skill", "Command name");
+            ImGui.SameLine();
+            ImGui.BeginDisabled(actor.Int("rename_skill") == 0);
+            actor.TextBox("skill_name");
+            ImGui.EndDisabled();
+        }
         EndBox();
 
         line = 0;
-        if (later)
-        {
-            Panel([1f], [0f, 193f, 217f]);
-            Box("Battle commands", 0, line++);
-            DrawBattleCommands(actor);
-            EndBox();
-        }
-        else Panel([1f], [193f, 217f]);
+        Panel([1f], [193f, 217f]);
         Box("State rate", 0, line++);
         actor.RankList("state_ranks", Rest(Em(3f)));
         EndBox();
-        Box("Element rate", 0, line);
+        Box(later ? "Element guard" : "Element rate", 0, line);
         actor.RankList("attribute_ranks", Rest(Em(3f)));
         EndBox();
         EndPage();
@@ -141,13 +154,13 @@ internal sealed partial class DatabaseTab
 
     private int Levels(int curves) => Math.Max(Experience.Levels(_form.Is2003), curves);
 
-    private static void DrawActorOptions(Bound of)
+    private static void DrawActorOptions(Bound of, string autoBattle)
     {
         if (!ImGui.BeginTable("##options", 2, ImGuiTableFlags.SizingStretchSame)) return;
         ImGui.TableNextColumn();
         of.Check("two_weapon", "Dual wield");
         ImGui.TableNextColumn();
-        of.Check("auto_battle", "Auto battle");
+        of.Check("auto_battle", autoBattle);
         ImGui.TableNextColumn();
         of.Check("lock_equipment", "Fixed equipment");
         ImGui.TableNextColumn();

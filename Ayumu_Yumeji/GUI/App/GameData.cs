@@ -13,6 +13,7 @@ internal sealed class GameData(string configDir, string key)
         new[] { Path.Combine(Templates, "play"), Path.Combine(Path.GetTempPath(), "ayumu-yumeji-play", key) }.FirstOrDefault(folder => PlayFolder.SameDrive(folder, game))
         ?? Path.Combine(Templates, "play");
     public string Playtest { get; } = Path.Combine(Path.GetTempPath(), "ayumu-yumeji-playtest", key);
+    public string Copy => Path.Combine(Playtest, "game");
 }
 
 internal static class GameProfiles

@@ -15,7 +15,11 @@ internal sealed class MapTabs
 
     private readonly record struct Replaced(int Key, int Map, MapView? View, double At);
 
+    private readonly record struct Closed(int Map, MapView? View, int At);
+
     private readonly List<Tab> _tabs = [];
+    private readonly List<Closed> _closed = [];
+    private const int MostClosed = 20;
     private int _keys;
     private Replaced? _replaced;
 
@@ -73,12 +77,36 @@ internal sealed class MapTabs
 
     public int Beside(int by) => _tabs.Count == 0 ? -1 : ((Active + by) % _tabs.Count + _tabs.Count) % _tabs.Count;
 
-    public void Close(int index)
+    public void Close(int index, bool keep = false)
     {
         if (index < 0 || index >= _tabs.Count) return;
         _replaced = null;
+        if (keep)
+        {
+            var tab = _tabs[index];
+            _closed.RemoveAll(closed => closed.Map == tab.Map);
+            _closed.Add(new Closed(tab.Map, tab.View, index));
+            if (_closed.Count > MostClosed) _closed.RemoveAt(0);
+        }
         _tabs.RemoveAt(index);
         if (index < Active || Active == _tabs.Count) Active--;
+    }
+
+    public int ToReopen(Func<int, bool> exists)
+    {
+        _closed.RemoveAll(closed => !exists(closed.Map));
+        return _closed.Count > 0 ? _closed[^1].Map : 0;
+    }
+
+    public void Reopen()
+    {
+        if (_closed.Count == 0) return;
+        var closed = _closed[^1];
+        _closed.RemoveAt(_closed.Count - 1);
+        _replaced = null;
+        int at = IndexOf(closed.Map);
+        if (at < 0) _tabs.Insert(at = Math.Min(closed.At, _tabs.Count), new Tab(++_keys, closed.Map) { View = closed.View });
+        Active = at;
     }
 
     public void Reorder(List<int> keys)
@@ -101,6 +129,7 @@ internal sealed class MapTabs
     public void Clear()
     {
         _tabs.Clear();
+        _closed.Clear();
         (Active, _replaced) = (-1, null);
     }
 }

@@ -31,14 +31,14 @@ internal sealed partial class DatabaseTab
             _form.SetShorts(def, record, "parameters", drawn);
         EndBox();
         Box("Options", 0, 2);
-        DrawActorOptions(cls);
+        DrawActorOptions(cls, "Auto battle");
         EndBox();
         Box("Experience curve", 0, 3);
         DrawExperience(cls);
         EndBox();
 
         Panel([1f], [0f, 0f, 1f]);
-        Box("Battleset", 0, 0);
+        Box("Animations", 0, 0);
         DrawBattleset(game, db, cls, "battler_animation", Em(6f));
         EndBox();
         Box("Battle commands", 0, 1);

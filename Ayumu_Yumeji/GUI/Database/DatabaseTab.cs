@@ -147,6 +147,9 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
 
     private bool _focusPicked;
 
+    private bool TabShown(DbSection section, Database db) =>
+        !(section.Only2003 && !db.Is2003) && (section != DbSections.StringVariables || work.Game?.Runtime.Maniac == true || db.Table(section).Count > 0);
+
     private void DrawSections(Database db)
     {
         const string readOnly = "The game is open read-only.";
@@ -156,7 +159,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         int tabs = 0;
         foreach (var section in DbSections.All)
         {
-            if (section.Only2003 && !db.Is2003) continue;
+            if (!TabShown(section, db)) continue;
             names += TextWidth(section.Label);
             tabs++;
         }
@@ -171,9 +174,13 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         {
             foreach (var section in DbSections.All)
             {
-                if (section.Only2003 && !db.Is2003) continue;
+                if (!TabShown(section, db)) continue;
                 var flags = _showSection == section ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
-                if (!ImGui.BeginTabItem(section.Label, ref Unsafe.NullRef<bool>(), flags)) continue;
+                string? beyond = section == DbSections.StringVariables && work.Game?.Runtime.Maniac == false ? ManiacNote : null;
+                BeginNote(beyond);
+                bool open = ImGui.BeginTabItem(section.Label, ref Unsafe.NullRef<bool>(), flags);
+                EndNote(beyond);
+                if (!open) continue;
                 if (_showSection == null || _showSection == section) _section = section;
                 ImGui.EndTabItem();
             }
@@ -282,8 +289,19 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         }
         int picked = _picked.GetValueOrDefault(key);
         if (!db.Table(_section).ContainsKey(picked) && _rows.Count > 0) _picked[key] = picked = _rows[0];
+        int step = ImGui.IsKeyPressed(ImGuiKey.F5) ? 1 : ImGui.IsKeyPressed(ImGuiKey.F4) ? -1 : 0;
+        if (step != 0 && _rows.Count > 0 && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup))
+        {
+            int at = _rows.IndexOf(picked);
+            int to = at < 0 ? (step > 0 ? 0 : _rows.Count - 1) : Math.Clamp(at + step, 0, _rows.Count - 1);
+            if (to != at)
+            {
+                _picked[key] = picked = _rows[to];
+                _focusPicked = true;
+            }
+        }
 
-        bool many = _section != DbSections.Switches && _section != DbSections.Variables;
+        bool many = _section != DbSections.Switches && _section != DbSections.Variables && _section != DbSections.StringVariables;
         var io = ImGui.GetIO();
         bool free = !io.WantTextInput && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
         bool keys = ImGui.IsWindowFocused(ImGuiFocusedFlags.ChildWindows) && ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows) && free;
@@ -547,7 +565,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             _page = _section.Key;
             if (_section == DbSections.Actors) DrawActor(game, db, record);
             else if (_section == DbSections.Skills) DrawSkill(game, db, record);
-            else if (_section == DbSections.Switches || _section == DbSections.Variables) DrawNamed(game, def, record);
+            else if (_section == DbSections.Switches || _section == DbSections.Variables || _section == DbSections.StringVariables) DrawNamed(game, def, record);
             else if (_section == DbSections.Items) DrawItem(game, db, record);
             else if (_section == DbSections.Enemies) DrawEnemy(game, db, record, path);
             else if (_section == DbSections.Troops) DrawTroop(game, db, record, path);
@@ -576,6 +594,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             return use.Kind == UseKind.Write
                 ? (use.Op < 6 ? Writes[use.Op] : "writes") + (use.Value == int.MinValue ? " ..." : " " + use.Value)
                 : use.Value == int.MinValue ? "reads" : "if " + (use.Op < 6 ? Compares[use.Op] : "?") + " " + use.Value;
+        if (_section == DbSections.StringVariables) return use.Kind == UseKind.Write ? "writes" : "reads";
         if (_section == DbSections.Items) return use.Kind == UseKind.Write ? (use.Op == 0 ? "adds" : "removes") : "checks";
         if (_section == DbSections.Skills) return use.Kind == UseKind.Write ? (use.Op == 0 ? "learns" : "forgets") : "checks";
         if (_section == DbSections.States) return use.Kind == UseKind.Write ? (use.Op == 0 ? "adds" : "removes") : "checks";
@@ -639,6 +658,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             if (events && index != null)
                 _uses.AddRange(_section == DbSections.Switches ? index.SwitchUses(id)
                     : _section == DbSections.Variables ? index.VariableUses(id)
+                    : _section == DbSections.StringVariables ? index.StringUses(id)
                     : _section == DbSections.Items ? index.Items.GetValueOrDefault(id) ?? []
                     : _section == DbSections.Skills ? index.Skills.GetValueOrDefault(id) ?? []
                     : _section == DbSections.States ? index.States.GetValueOrDefault(id) ?? []

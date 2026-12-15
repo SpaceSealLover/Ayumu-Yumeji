@@ -19,6 +19,10 @@ internal sealed partial class DatabaseTab
         ["Normal attack", "Double attack", "Defend", "Observe battle", "Charge up", "Self-destruct", "Escape", "No action"];
     private static readonly string[] EnemyConditions =
         ["Always", "Switch", "Turn count", "Group size", "Monster HP", "Monster MP", "Average party level", "Actor's health"];
+    private static readonly string[] EnemyConditions2003 =
+        ["Always", "Switch", "Turn count", "Group size", "Monster HP", "Monster MP", "Average actor level", "Actor's health"];
+
+    private string[] EnemyConditionNames => _form.Is2003 ? EnemyConditions2003 : EnemyConditions;
 
     private (long Path, int Number) _enemyPattern;
     private readonly List<(string Behaviour, string Condition, string Rating)> _enemyRows = [];
@@ -35,7 +39,8 @@ internal sealed partial class DatabaseTab
 
         Panel([145f, 169f, 425f], [0f, 0f, 0f, 0f, 1f], 9f);
         Box("Name", 0, 0, 2);
-        enemy.TextBox("name");
+        enemy.TextBox("name", EasyRest);
+        DrawEasyButton(enemy, EasyEnemy, EasyEnemyLists);
         EndBox();
         float gap = style.CellPadding.X * 2f;
         Box("Battler stats", 0, 1, 2);
@@ -60,7 +65,7 @@ internal sealed partial class DatabaseTab
         float half = MathF.Floor((Inner - gap) / 2f);
         ColoredText(Gray, "Experience");
         ElementSkipTo(left + half + gap);
-        ColoredText(Gray, "Items");
+        ColoredText(Gray, _form.Is2003 ? "Item" : "Items");
         enemy.Number("exp", 0, PlayerLimits.MostInt, half);
         ImGui.SameLine(0, gap);
         enemy.Pick("drop_id", none: true);
@@ -129,13 +134,14 @@ internal sealed partial class DatabaseTab
                 _ => basic >= 0 && basic < EnemyBasics.Length ? EnemyBasics[basic] : basic.ToString(),
             };
             int a = pattern.Int("condition_param1"), b = pattern.Int("condition_param2");
+            string[] names = EnemyConditionNames;
             string condition = type switch
             {
-                0 => EnemyConditions[0],
+                0 => names[0],
                 1 => $"Switch {_form.LineOf("Switch", pattern.Int("switch_id"))} is ON",
-                2 => $"{EnemyConditions[2]} {a}x+{b}",
-                3 or 6 => $"{EnemyConditions[type]} {a} ~ {b}",
-                4 or 5 or 7 => $"{EnemyConditions[type]} {a}% ~ {b}%",
+                2 => $"{names[2]} {a}x+{b}",
+                3 or 6 => $"{names[type]} {a} ~ {b}",
+                4 or 5 or 7 => $"{names[type]} {a}% ~ {b}%",
                 _ => type.ToString(),
             };
             _enemyRows.Add((behaviour, condition, pattern.Int("rating").ToString()));
@@ -207,7 +213,7 @@ internal sealed partial class DatabaseTab
         _enemyPattern = (path, picked);
     }
 
-    private static void DrawEnemyPattern(Bound pattern, int number)
+    private void DrawEnemyPattern(Bound pattern, int number)
     {
         float gap = ImGui.GetStyle().CellPadding.X * 2f;
         float left = ImGui.GetCursorPosX(), half = MathF.Floor((Inner - gap) / 2f), right = left + half + gap;
@@ -215,13 +221,13 @@ internal sealed partial class DatabaseTab
         foreach (string kind in EnemyKinds) behaviour = MathF.Max(behaviour, OptionRow.ControlWidth(kind, null));
         ImGui.PushID(number);
         ImGui.Spacing();
-        ColoredText(Gray, "Conditions");
+        ColoredText(Gray, _form.Is2003 ? "Condition" : "Conditions");
         ElementSkipTo(right);
         ColoredText(Gray, "Behaviour");
         if (RecordForm.OpenRows("##conditions", conditions, half))
         {
             RecordForm.Row("Type");
-            pattern.Choice("condition_type", EnemyConditions);
+            pattern.Choice("condition_type", EnemyConditionNames);
             RecordForm.Row("Rating");
             pattern.Number("rating", 1, PlayerLimits.MostInt, Fill);
             RecordForm.Row("");

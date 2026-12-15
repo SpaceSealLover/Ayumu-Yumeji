@@ -31,6 +31,8 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
     private ExplorerThumbnails? _thumbnails;
 
+    private readonly FloatingPane _floatingPane = new("Details###explorer_pane_float", "##explorer_pane", right: true);
+
     private int _selected, _routeFrom;
     private int _centerMap;
 
@@ -107,20 +109,34 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
         float avail = ImGui.GetContentRegionAvail().X;
         const float splitter = 6f;
         float least = Em(15f), pane = Em(22f);
+        bool floating = settings.SidePanes == "floating";
         if (settings.ExplorerPaneWidth <= 0f) settings.ExplorerPaneWidth = Math.Clamp(avail * 0.27f, pane, Em(25f));
         settings.ExplorerPaneWidth = Math.Clamp(settings.ExplorerPaneWidth, pane, MathF.Max(pane, avail * 0.5f));
-        float left = MathF.Max(least, avail - settings.ExplorerPaneWidth - splitter - style.ItemSpacing.X * 2f);
+        float left = floating ? 0f : MathF.Max(least, avail - settings.ExplorerPaneWidth - splitter - style.ItemSpacing.X * 2f);
 
         ImGui.BeginChild("##explorer_graph", new Vector2(left, 0), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         DrawToolbar(graph);
-        DrawCanvas(graph);
+        if (floating)
+        {
+            Vector2 min = ImGui.GetCursorScreenPos();
+            _floatingPane.Place(ref settings.ExplorerPaneFloat, min, min + ImGui.GetContentRegionAvail(), new Vector2(pane, Em(8f)), settings.ExplorerPaneWidth);
+        }
+        DrawCanvas(graph, floating ? [_floatingPane.Rect] : []);
         ImGui.EndChild();
-        ImGui.SameLine();
-        settings.ExplorerPaneWidth -= Splitter("##explorer_split", new Vector2(splitter, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
-        ImGui.SameLine();
-        ImGui.BeginChild("##explorer_pane", new Vector2(0, 0));
-        DrawPane(game, graph);
-        ImGui.EndChild();
+        if (!floating)
+        {
+            ImGui.SameLine();
+            settings.ExplorerPaneWidth -= Splitter("##explorer_split", new Vector2(splitter, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
+            ImGui.SameLine();
+            ImGui.BeginChild("##explorer_pane", new Vector2(0, 0));
+            DrawPane(game, graph);
+            ImGui.EndChild();
+        }
+        else if (_floatingPane.Begin(ref settings.ExplorerPaneFloat))
+        {
+            DrawPane(game, graph);
+            _floatingPane.End();
+        }
         Keys(graph);
         Remember();
         WriteMarks(force: false);

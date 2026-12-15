@@ -494,9 +494,14 @@ internal sealed partial class MapsTab
     public void SaveAll()
     {
         Shelve();
+        Save([.. _unsaved.Values.Select(doc => doc.Map)]);
+    }
+
+    private void Save(IReadOnlyList<Map> maps)
+    {
         var saved = new List<int>();
-        foreach (var doc in _unsaved.Values.ToList())
-            if (SaveMap(doc.Map)) saved.Add(doc.Map.Id);
+        foreach (var map in maps)
+            if (SaveMap(map)) saved.Add(map.Id);
         if (saved.Count > 0) work.Reindex(saved);
     }
 

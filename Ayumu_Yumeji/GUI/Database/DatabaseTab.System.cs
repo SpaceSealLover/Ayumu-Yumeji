@@ -9,16 +9,18 @@ namespace Ayumu_Yumeji.GUI;
 internal sealed partial class DatabaseTab
 {
     private static readonly string[] SystemMenu = ["(none)", "Items", "Skills", "Equipment", "Save", "Status", "Row", "Order", "Wait"];
+    private static readonly string[] SystemOptions = ["(none)", "Fight", "Autobattle", "Escape", "Win", "Lose"];
+    private static readonly string[] SystemOptionIds = ["##option1", "##option2", "##option3", "##option4", "##option5"];
     private static readonly string[] SystemMenuIds =
         ["##menu1", "##menu2", "##menu3", "##menu4", "##menu5", "##menu6", "##menu7", "##menu8"];
     private static readonly float[] SystemColumns = [156f, 78f, 117f, 117f, 117f, 117f, 117f, 117f];
-    private static readonly float[] SystemColumns2003 = [4f, 3.25f, 4.75f, 1f, 4f, 1f, 2f, 4f];
+    private static readonly float[] SystemColumns2003 = [4f, 3.25f, 4.75f, 1f, 4f, 1f, 2f, 5f];
     private static readonly (int Column, int Line, int Columns)[] SystemCells =
         [(0, 0, 1), (1, 0, 3), (4, 0, 4), (0, 1, 4), (4, 1, 2), (6, 1, 2), (0, 2, 2), (2, 2, 2), (4, 2, 2), (6, 2, 2)];
     private static readonly (int Column, int Line, int Columns)[] SystemCells2003 =
         [(0, 0, 1), (1, 0, 2), (3, 0, 5), (0, 1, 3), (3, 1, 3), (6, 1, 2), (0, 3, 1), (1, 3, 1), (2, 3, 2), (4, 3, 1)];
-    private ReadOnlyMemory<byte>? _systemMenuFrom;
-    private int[]? _systemMenu;
+    private ReadOnlyMemory<byte>? _systemMenuFrom, _systemOptionsFrom;
+    private int[]? _systemMenu, _systemOptions;
 
     private static readonly string[] SystemFadeouts =
     [
@@ -33,6 +35,9 @@ internal sealed partial class DatabaseTab
         "Horizontal blinds", "Vertical blinds", "Inwards", "Center outwards", "Scroll from bottom", "Scroll up", "Scroll right", "Scroll left",
         "Join horizontally", "Join vertically", "Omnidirectional", "Zoom out", "Mosaic", "Raster scroll", "Cut in",
     ];
+
+    private static readonly string[] SystemBattleFadeins =
+        [.. SystemFadeins.Select((name, i) => i switch { 9 => "Scroll down", 14 => "Vertical join", _ => name })];
 
     private static readonly (string Key, string Name)[] SystemMusic =
     [
@@ -86,24 +91,24 @@ internal sealed partial class DatabaseTab
         DrawSystemSounds(system, SystemSounds, 3);
         EndBox();
         NextBox("Transfer player");
-        DrawSystemFades(system, "transition_out", "transition_in");
+        DrawSystemFades(system, "transition_out", "transition_in", SystemFadeins, easy: true);
         EndBox();
         NextBox("Battle start");
-        DrawSystemFades(system, "battle_start_fadeout", "battle_start_fadein");
+        DrawSystemFades(system, "battle_start_fadeout", "battle_start_fadein", later ? SystemBattleFadeins : SystemFadeins);
         EndBox();
         NextBox("Battle end");
-        DrawSystemFades(system, "battle_end_fadeout", "battle_end_fadein");
+        DrawSystemFades(system, "battle_end_fadeout", "battle_end_fadein", later ? SystemBattleFadeins : SystemFadeins);
         EndBox();
         if (later)
         {
             Box("Menu commands", 0, 2, 8);
-            DrawSystemMenu(record, def.Field("menu_commands")!);
+            DrawOrdered("##menu", record, def.Field("menu_commands")!, SystemMenu, SystemMenuIds, 0, ref _systemMenuFrom, ref _systemMenu);
             EndBox();
         }
 
         NextBox("Title graphic");
         PictureField(game, system, "Title graphic", "title_name", "Title", Rest(Em(4f), later ? 2 : 1));
-        if (later) system.Check("show_title", "Show title screen");
+        if (later) system.Check("show_title", "Use");
         EndBox();
         NextBox("Game over graphic");
         PictureField(game, system, "Game over graphic", "gameover_name", "GameOver", Rest(Em(4f), 1));
@@ -116,43 +121,50 @@ internal sealed partial class DatabaseTab
         EndBox();
         if (later)
         {
-            Box("Frame", 5, 3, 2);
-            PictureField(game, system, "Frame", "frame_name", "Frame", Rest(Em(4f), 2), keyed: true);
-            system.Check("show_frame", "Use frame");
-            EndBox();
-            Box("Battle graphics", 7, 3);
-            PictureField(game, system, "Battle graphics", "system2_name", "System2", Rest(Em(4f), 2));
-            system.Check("invert_animations", "Invert animations");
+            Box("Screen graphic", 5, 3, 3);
+            if (SystemLine("##screen_graphic", 2))
+            {
+                ImGui.TableNextColumn();
+                SystemName("Screen frame");
+                PictureField(game, system, "Screen frame", "frame_name", "Frame", Rest(Em(4f), 3), keyed: true);
+                system.Check("show_frame", "Display");
+                ImGui.TableNextColumn();
+                SystemName("Battle UI skin");
+                PictureField(game, system, "Battle UI skin", "system2_name", "System2", Rest(Em(4f), 3));
+                EndSystemLine();
+            }
+            system.Check("invert_animations", "Flip assets if facing the other direction");
             if (HelpHovered()) WrappedTooltip("Mirrors the battle animations of a back attack.");
             EndBox();
         }
         EndPage();
     }
 
-    private void DrawSystemMenu(ChunkList record, FieldDef field)
+    private void DrawOrdered(string table, ChunkList record, FieldDef field, string[] labels, string[] ids, int shift,
+                             ref ReadOnlyMemory<byte>? from, ref int[]? shown)
     {
         var held = record.Get(field.Id);
-        if (_systemMenu == null || !Nullable.Equals(held, _systemMenuFrom))
-            (_systemMenuFrom, _systemMenu) = (held, [.. LcfValue.Numbers(record, field).Where(command => command > 0 && command < SystemMenu.Length)]);
-        int[] menu = _systemMenu;
-        if (!SystemLine("##menu", SystemMenuIds.Length)) return;
-        for (int place = 0; place < SystemMenuIds.Length; place++)
+        if (shown == null || !Nullable.Equals(held, from))
+            (from, shown) = (held, [.. LcfValue.Numbers(record, field).Select(value => value + shift).Where(command => command > 0 && command < labels.Length)]);
+        int[] list = shown;
+        if (!SystemLine(table, ids.Length)) return;
+        for (int place = 0; place < ids.Length; place++)
         {
             ImGui.TableNextColumn();
-            int command = place < menu.Length ? menu[place] : 0, to = command;
-            ImGui.BeginDisabled(place > menu.Length || work.ReadOnly);
+            int command = place < list.Length ? list[place] : 0, to = command;
+            ImGui.BeginDisabled(place > list.Length || work.ReadOnly);
             ImGui.SetNextItemWidth(Fill);
-            if (ImGui.BeginCombo(SystemMenuIds[place], SystemMenu[command]))
+            if (ImGui.BeginCombo(ids[place], labels[command]))
             {
-                for (int i = 0; i < SystemMenu.Length; i++)
-                    if (ImGui.Selectable(SystemMenu[i], i == command)) to = i;
+                for (int i = 0; i < labels.Length; i++)
+                    if (ImGui.Selectable(labels[i], i == command)) to = i;
                 ImGui.EndCombo();
             }
             ImGui.EndDisabled();
             if (to == command) continue;
-            int[] next = to == 0 ? [.. menu[..place], .. menu[(place + 1)..]] : place < menu.Length ? [.. menu] : [.. menu, to];
+            int[] next = to == 0 ? [.. list[..place], .. list[(place + 1)..]] : place < list.Length ? [.. list] : [.. list, to];
             if (to != 0) next[place] = to;
-            LcfValue.SetNumbers(record, field, next);
+            LcfValue.SetNumbers(record, field, [.. next.Select(value => value - shift)]);
             _form.Touched = true;
         }
         EndSystemLine();
@@ -160,8 +172,10 @@ internal sealed partial class DatabaseTab
 
     private void DrawSystemWindow(Game game, Bound system)
     {
-        float settings = ImGui.GetFrameHeightWithSpacing() * 3f + ImGui.GetTextLineHeightWithSpacing() * 2f;
+        bool extra = !_form.Is2003 || system.Int("message_stretch") != 0 || system.Int("font_id") != 0;
+        float settings = extra ? ImGui.GetFrameHeightWithSpacing() * 3f + ImGui.GetTextLineHeightWithSpacing() * 2f : ImGui.GetFrameHeightWithSpacing();
         PictureField(game, system, "Window graphic", "system_name", "System", MathF.Max(Em(4f), ImGui.GetContentRegionAvail().Y - settings));
+        if (!extra) return;
         SystemName("Window background");
         DrawSystemChoices(system, "message_stretch", SystemBackgrounds);
         SystemName("Font");
@@ -254,11 +268,12 @@ internal sealed partial class DatabaseTab
         }
     }
 
-    private static void DrawSystemFades(Bound system, string fadeout, string fadein)
+    private void DrawSystemFades(Bound system, string fadeout, string fadein, string[] fadeins, bool easy = false)
     {
         SystemName("Fadeout screen");
         system.Choice(fadeout, SystemFadeouts);
         SystemName("Fadein screen");
-        system.Choice(fadein, SystemFadeins);
+        system.Choice(fadein, fadeins, easy ? EasyRest : Fill);
+        if (easy) DrawEasyButton(system, EasySystem);
     }
 }

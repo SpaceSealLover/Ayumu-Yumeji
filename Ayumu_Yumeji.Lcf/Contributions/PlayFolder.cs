@@ -39,13 +39,19 @@ public static class PlayFolder
         foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
             if (Path.GetRelativePath(folder, file) is var relative && !Game.IsSave(relative) && !wanted.ContainsKey(relative)) File.Delete(file);
         bool linking = SameDrive(game.Folder, folder);
-        foreach (var (relative, (source, shared)) in wanted)
+        foreach (var (relative, (source, shared)) in wanted) Bring(source, Path.Combine(folder, relative), shared && linking);
+    }
+
+    public static void Bring(string source, string path, bool link)
+    {
+        var (have, from) = (new FileInfo(path), new FileInfo(source));
+        if (have.Exists && have.Length == from.Length && have.LastWriteTimeUtc == from.LastWriteTimeUtc) return;
+        Directory.CreateDirectory(have.DirectoryName!);
+        if (have.Exists)
         {
-            var (have, from) = (new FileInfo(Path.Combine(folder, relative)), new FileInfo(source));
-            if (have.Exists && have.Length == from.Length && have.LastWriteTimeUtc == from.LastWriteTimeUtc) continue;
-            Directory.CreateDirectory(have.DirectoryName!);
-            if (have.Exists) have.Delete();
-            if (!shared || !linking || !CreateHardLink(have.FullName, source, 0)) File.Copy(source, have.FullName);
+            have.IsReadOnly = false;
+            have.Delete();
         }
+        if (!link || !CreateHardLink(path, source, 0)) File.Copy(source, path);
     }
 }

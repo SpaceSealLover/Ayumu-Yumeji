@@ -356,14 +356,14 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
                                       : "There is no EasyRPG Player or RPG_RT.exe to start the game with. Put Player.exe in the game folder, or choose it in Settings under Game files.");
             return;
         }
-        if (Playtest.Arguments(this, game, easy, at, testMode, out string problem) is not { } arguments)
+        if (Playtest.Arguments(this, game, easy, at, testMode, root, out string folder, out string problem) is not { } arguments)
         {
             Log.LogWarning(problem);
             return;
         }
         if (UnsavedMaps() > 0) Log.LogWarning("The game runs from its saved files, so unsaved changes aren't included.");
         var start = new System.Diagnostics.ProcessStartInfo(player ?? own) { WorkingDirectory = root, UseShellExecute = false };
-        AddProjectPath(start, player, root);
+        AddProjectPath(start, player, folder);
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
         try
         {

@@ -17,11 +17,17 @@ public static class ResourceUses
         [Cmd.ChangeBattleBackground] = "Backdrop",
     };
 
+    public const string FontFolder = "Font";
+
     public static bool IsNone(string name) => name.Length == 0 || name == "(OFF)";
 
+    public static bool ReplacesName(EventCommand command) => command.Code == Cmd.ShowPicture && command.Arg(18) > 0 && command.Arg(19) != 0;
+
     public static string? FolderOf(EventCommand command) =>
-        CommandFolders.TryGetValue(command.Code, out string? folder) ? folder
+        ReplacesName(command) ? null
+        : CommandFolders.TryGetValue(command.Code, out string? folder) ? folder
         : command.Code == Cmd.EnemyEncounter && command.Arg(2) == 1 ? "Backdrop"
+        : command.Code == Cmd.AddMoveRoute ? CommandForms.RouteFolder(command.Args)
         : null;
 
     public static void InCommands(EventCommand[] commands, Encoding encoding, Action<string, string, int> found, Func<byte[], string>? decode = null)
@@ -32,9 +38,17 @@ public static class ResourceUses
             if (FolderOf(command) is { } folder && command.RawText.Length > 0 && (decode?.Invoke(command.RawText) ?? command.Text(encoding)) is var name &&
                 !IsNone(name))
                 found(folder, name, line);
+            if (command.Code == Cmd.ShowStringPicture) InStringPicture(decode?.Invoke(command.RawText) ?? command.Text(encoding), name => found(name.Folder, name.Name, line));
             if (command.Code == Cmd.MoveEvent && MayNameFiles(command.Args))
                 foreach (var step in MoveRoute.StepsFromArgs(command.Args, 4, encoding)) InStep(step, name => found(StepFolder(step), name, line));
         }
+    }
+
+    private static void InStringPicture(string text, Action<(string Folder, string Name)> found)
+    {
+        var (modes, texts) = TextPieces.Split(text);
+        foreach (var (folder, segment) in (ReadOnlySpan<(string, int)>)[("System", 1), (FontFolder, 2)])
+            if (modes[segment] == 0 && !IsNone(texts[segment])) found((folder, texts[segment]));
     }
 
     private static bool MayNameFiles(int[] args)

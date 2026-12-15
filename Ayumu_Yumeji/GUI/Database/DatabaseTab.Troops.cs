@@ -43,6 +43,8 @@ internal sealed partial class DatabaseTab
     private readonly int[] _testStats = [-1, -1, -1, -1, -1, -1];
     private readonly string[] _testStatsText = ["", "", "", "", "", ""];
 
+    private static readonly string[] TroopConfigurations = ["Manual", "Automatic"];
+
     private void DrawTroop(Game game, Database db, ChunkList record, long path)
     {
         var def = LcfSchema.Struct("Troop");
@@ -75,9 +77,10 @@ internal sealed partial class DatabaseTab
         EndBox();
         if (later)
         {
-            Box("Options", 0, 1, 2);
-            troop.Check("auto_alignment", "Auto alignment");
-            ImGui.SameLine(0, OptionGap);
+            Box("Configuration", 0, 1);
+            troop.Radios("auto_alignment", TroopConfigurations);
+            EndBox();
+            Box("Options", 1, 1);
             troop.Check("appear_randomly", "Appear randomly");
             EndBox();
         }
@@ -362,15 +365,11 @@ internal sealed partial class DatabaseTab
     {
         if (_testItemsFor == (db.Version, actor)) return _testItems;
         _testItemsFor = (db.Version, actor);
-        foreach (var list in _testItems) list.Clear();
-        var def = LcfSchema.Struct("Item");
-        var users = def.Field("actor_set")!;
-        foreach (var (id, item) in db.Table(DbSections.Items))
+        var wearable = ActorStats.Wearable(db, actor);
+        for (int slot = 0; slot < _testItems.Length; slot++)
         {
-            int kind = _form.Int(def, item, "type");
-            if (kind < 1 || kind > TestWorn.Length) continue;
-            if (item.Get(users.Id) is { } set && actor >= 1 && actor <= set.Length && set.Span[actor - 1] == 0) continue;
-            _testItems[kind - 1].Add(id);
+            _testItems[slot].Clear();
+            _testItems[slot].AddRange(wearable[slot]);
         }
         if (dual)
         {
@@ -423,19 +422,7 @@ internal sealed partial class DatabaseTab
             if (to >= 0 && to != current) member.Set(TestWorn[slot], to == 0 ? 0 : items[slot][to - 1]);
         }
 
-        Span<int> stats = stackalloc int[CurveEditor.Names.Length];
-        short[] curves = of != null ? _form.Shorts(actorDef, of, "parameters") : [];
-        int levels = curves.Length / stats.Length, level = member.Int("level");
-        for (int stat = 0; stat < stats.Length; stat++) stats[stat] = levels > 0 ? (ushort)curves[stat * levels + Math.Clamp(level, 1, levels) - 1] : 0;
-        var itemDef = LcfSchema.Struct("Item");
-        for (int slot = 0; slot < TestWorn.Length; slot++)
-        {
-            if (!db.Table(DbSections.Items).TryGetValue(TestItem(record, slot), out var worn)) continue;
-            stats[2] += _form.Int(itemDef, worn, "atk_points1");
-            stats[3] += _form.Int(itemDef, worn, "def_points1");
-            stats[4] += _form.Int(itemDef, worn, "spi_points1");
-            stats[5] += _form.Int(itemDef, worn, "agi_points1");
-        }
+        int[] stats = ActorStats.Of(work.Game!, actor, member.Int("level"), [.. Enumerable.Range(0, TestWorn.Length).Select(slot => TestItem(record, slot))]);
         ImGui.TableNextColumn();
         ImGui.SeparatorText("Actor stats");
         if (BeginFacts("##stats"))
@@ -752,8 +739,9 @@ internal sealed partial class DatabaseTab
     private void DrawTroopConditions(Bound condition, string[] enemies)
     {
         if (!RecordForm.OpenRows("##conditions")) return;
+        string percents = _form.Is2003 ? "% and" : "% ~";
         float inner = ImGui.GetStyle().ItemInnerSpacing.X, number = NumberFits(ShortNumberWidth, 0, PlayerLimits.MostInt);
-        float said = MathF.Max(TextWidth("is ON"), TextWidth(_form.Is2003 ? "'s turn No." : "'s HP is")), sign = MathF.Max(TextWidth("x+"), TextWidth("% ~"));
+        float said = MathF.Max(TextWidth("is ON"), TextWidth(_form.Is2003 ? "'s turn count is" : "'s HP is")), sign = MathF.Max(TextWidth("x+"), TextWidth(percents));
         float range = number + inner + sign + inner + number;
 
         TroopCondition(condition, "Switch##a", 0);
@@ -782,44 +770,46 @@ internal sealed partial class DatabaseTab
         ImGui.EndDisabled();
 
         TroopCondition(condition, "Party HP", 4);
-        TroopRange(condition, "fatigue_min", "fatigue_max", from, number, sign, "% ~", "%");
+        TroopRange(condition, "fatigue_min", "fatigue_max", from, number, sign, percents, "%");
         ImGui.EndDisabled();
 
         TroopCondition(condition, "Enemy", 5);
         condition.Choice("enemy_id", enemies, list);
         TroopText(words, "'s HP is");
         ElementSkipTo(first);
-        TroopRange(condition, "enemy_hp_min", "enemy_hp_max", first, number, sign, "% ~", "%");
+        TroopRange(condition, "enemy_hp_min", "enemy_hp_max", first, number, sign, percents, "%");
         ImGui.EndDisabled();
 
-        TroopCondition(condition, "Actor", 6);
+        TroopCondition(condition, _form.Is2003 ? "Actors" : "Actor", 6);
         condition.Pick("actor_id", list);
         TroopText(words, "'s HP is");
         ElementSkipTo(first);
-        TroopRange(condition, "actor_hp_min", "actor_hp_max", first, number, sign, "% ~", "%");
+        TroopRange(condition, "actor_hp_min", "actor_hp_max", first, number, sign, percents, "%");
         ImGui.EndDisabled();
 
         if (_form.Is2003)
         {
-            TroopCondition(condition, "Enemy##turn", 7);
+            TroopCondition(condition, "Battle command", 9);
+            condition.Pick("command_actor_id", list);
+            TroopText(words, "'s");
+            ElementSkipTo(first);
+            condition.Pick("command_id", range + inner + TextWidth("%") - inner - TextWidth("selected"));
+            ImGui.SameLine(0, inner);
+            ColoredText(Gray, "selected");
+            ImGui.EndDisabled();
+
+            TroopCondition(condition, "Enemies", 7);
             condition.Choice("turn_enemy_id", enemies, list);
-            TroopText(words, "'s turn No.");
+            TroopText(words, "'s turn count is");
             ElementSkipTo(first);
             TroopRange(condition, "turn_enemy_a", "turn_enemy_b", first, number, sign, "x+", "");
             ImGui.EndDisabled();
 
-            TroopCondition(condition, "Actor##turn", 8);
+            TroopCondition(condition, "Actors##turn", 8);
             condition.Pick("turn_actor_id", list);
-            TroopText(words, "'s turn No.");
+            TroopText(words, "'s turn count is");
             ElementSkipTo(first);
             TroopRange(condition, "turn_actor_a", "turn_actor_b", first, number, sign, "x+", "");
-            ImGui.EndDisabled();
-
-            TroopCondition(condition, "Actor##command", 9);
-            condition.Pick("command_actor_id", list);
-            TroopText(words, "uses");
-            ElementSkipTo(first);
-            condition.Pick("command_id", range + inner + TextWidth("%"));
             ImGui.EndDisabled();
         }
         RecordForm.CloseRows();

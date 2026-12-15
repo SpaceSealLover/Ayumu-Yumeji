@@ -69,8 +69,8 @@ internal sealed partial class AppSettings
     public bool PlayNoMusic, PlayNoSound, PlayNoRtp;
     public bool PlayStart;
     public int PlayStartMap, PlayStartX, PlayStartY;
-    public bool PlayParty;
-    public List<int> PlayPartyActors = [];
+    public bool PlayParty, PlayNoEncounters;
+    public List<int> PlayPartyActors = [], PlayPartyKits = [];
 
     public bool StartedOver;
 
@@ -255,7 +255,9 @@ internal sealed partial class AppSettings
             Whole("start_x", s => ref s.PlayStartX, 0),
             Whole("start_y", s => ref s.PlayStartY, 0),
             Flag("party", s => ref s.PlayParty),
+            Flag("no_encounters", s => ref s.PlayNoEncounters),
             Wholes("party_actors", s => ref s.PlayPartyActors, 1, 9999, 4),
+            Wholes("party_kits", s => ref s.PlayPartyKits, 0, int.MaxValue, 28),
         ]),
         ("yume2kki",
         [

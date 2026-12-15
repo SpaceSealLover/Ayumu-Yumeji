@@ -8,7 +8,7 @@ public static partial class CommandScript
 {
     private static readonly (int Code, string Name, int Count)[] Names =
     [
-        (Cmd.ShowMessage, "Text", 0), (Cmd.MessageLine, "SubT", 0), (Cmd.Comment, "Note", 0), (Cmd.CommentLine, "SubN", 0),
+        (Cmd.ShowMessage, "Text", 0), (Cmd.MessageLine, "SubT", 0), (Cmd.Comment, "Note", 0), (Cmd.CommentLine, "SubN", 0), (Cmd.Script, "Script", 0), (Cmd.ScriptLine, "SubScript", 0),
         (Cmd.MessageOptions, "TextOption", 4), (Cmd.ChangeFace, "Faice", 3), (Cmd.ShowChoice, "Choice", 1), (Cmd.ChoiceCase, "Branch", 0),
         (Cmd.ChoiceEnd, "EndChoice", 0), (Cmd.InputNumber, "ValueEntry", 2), (Cmd.Switch, "Switch", 4), (Cmd.Variable, "Variable", 7),
         (Cmd.Timer, "Timer", 5), (Cmd.Gold, "Money", 3), (Cmd.Item, "Item", 5), (Cmd.Party, "Member", 3), (Cmd.Exp, "XP", 6),
@@ -42,6 +42,20 @@ public static partial class CommandScript
         (Cmd.BattleEndBranch, "EndIfBattle", 0), (Cmd.AbortBattle, "BattleStop", 0), (Cmd.EnableCombo, "ContinuousAttack", 3),
         (Cmd.ForceFlee, "Ejection", 3), (Cmd.BattleCallCommonEvent, "CommonEvent", 1), (Cmd.ChangeClass, "JobChange", 7),
         (Cmd.ChangeBattleCommands, "BattleCommand", 4), (Cmd.BattleShowAnimation, "BattleAnim", 3),
+        (Cmd.TriggerEventAt, "TriggerEventAt", 5), (Cmd.Pathfinder, "Pathfinder", 15), (Cmd.CallMovementAction, "CallMovementAction", 6),
+        (Cmd.WaitForSingleMovement, "WaitForSingleMovement", 6), (Cmd.AnimateVariable, "AnimateVariable", 8), (Cmd.SetInterpreterFlag, "SetInterpreterFlag", 3),
+        (Cmd.ProcessJson, "ProcessJson", 11), (Cmd.CloneMapEvent, "CloneMapEvent", 12), (Cmd.DestroyMapEvent, "DestroyMapEvent", 2),
+        (Cmd.StringPictureMenu, "StringPictureMenu", 7), (Cmd.GetSaveInfo, "GetSaveInfo", 12), (Cmd.SaveGame, "SaveGame", 4),
+        (Cmd.LoadGame, "LoadGame", 3), (Cmd.EndLoadProcess, "EndLoadProcess", 0), (Cmd.GetMousePosition, "GetMousePosition", 2),
+        (Cmd.SetMousePosition, "SetMousePosition", 3), (Cmd.ShowStringPicture, "ShowStringPicture", 21), (Cmd.GetPictureInfo, "GetPictureInfo", 8),
+        (Cmd.ControlBattle, "ControlBattle", 4), (Cmd.ControlAtbGauge, "ControlATBGauge", 7), (Cmd.ChangeBattleCommandEx, "BattleCommandEx", 2),
+        (Cmd.GetBattleInfo, "GetBattleInfo", 5), (Cmd.ControlVariableArray, "ControlVarArray", 5), (Cmd.KeyInputEx, "KeyEntryEx", 2),
+        (Cmd.RewriteMap, "RewriteMap", 9), (Cmd.ControlGlobalSave, "ControlSharedSave", 1), (Cmd.ChangePictureId, "SetPictureID", 6),
+        (Cmd.SetGameOption, "SetGameOption", 3), (Cmd.CallCommand, "CallCommand", 4), (Cmd.ControlStrings, "ControlStrings", 7),
+        (Cmd.GetGameInfo, "GetGameInfo", 3), (Cmd.EditPicture, "EditPicture", 7), (Cmd.WritePicture, "OutputImage", 0),
+        (Cmd.AddMoveRoute, "AddMoveRoute", 2), (Cmd.EditTile, "EditPictureTile", 12), (Cmd.ControlMessage, "ControlMessage", 0),
+        (Cmd.Zoom, "ZoomScreen", 7), (Cmd.Console, "Console", 5), (Cmd.OpenLoadMenu, "OpenLoadMenu", 0), (Cmd.ExitGame, "ExitGame", 0),
+        (Cmd.ToggleAtbMode, "ToggleATBWait", 0), (Cmd.ToggleFullscreen, "ToggleFullscreen", 0), (Cmd.OpenVideoOptions, "OpenVideoOptions", 0),
     ];
 
     private static readonly Dictionary<int, (string Name, int Count)> NameOf = Names.ToDictionary(n => n.Code, n => (n.Name, n.Count));
@@ -107,8 +121,7 @@ public static partial class CommandScript
         if (Plain(c.RawText, encoding) is not { } text || (further != 0 && text.Contains(Break, StringComparison.Ordinal))) return null;
         if (c.Code == Cmd.MoveEvent) return text.Length == 0 ? Route(c, encoding) : null;
         string inside = string.Join(", ", c.Args);
-        if (further != 0 || c.Code == Cmd.ChangeBattleBackground) inside = c.Args.Length > 0 ? $"\"{text}\", {inside}" : $"\"{text}\"";
-        else if (text.Length > 0) inside = $"\"{text}\", {inside}";
+        if (text.Length > 0 || further != 0 || c.Code == Cmd.ChangeBattleBackground) inside = c.Args.Length > 0 ? $"\"{text}\", {inside}" : $"\"{text}\"";
         return Tabs(c.Indent) + known.Name + (inside.Length > 0 ? $"({inside})" : "");
     }
 

@@ -124,7 +124,6 @@ internal sealed partial class MainWindow
     internal void AskToClose() => _work.Guard(() => Closing = true);
 
     private const string UnsavedPopup = "Unsaved changes";
-    private const int MostUnsavedNamed = 12;
     private readonly List<string> _unsavedFiles = [];
     private bool _saveFailed;
 
@@ -148,10 +147,7 @@ internal sealed partial class MainWindow
             if (Asked(tab)) _unsavedFiles.AddRange(tab.UnsavedFiles);
         int count = _unsavedFiles.Count;
         ImGui.TextUnformatted(count == 1 ? "1 file has unsaved changes:" : $"{count} files have unsaved changes:");
-        ImGui.Indent();
-        for (int i = 0; i < Math.Min(count, MostUnsavedNamed); i++) ImGui.TextUnformatted(_unsavedFiles[i]);
-        if (count > MostUnsavedNamed) ImGui.TextUnformatted($"and {count - MostUnsavedNamed} more");
-        ImGui.Unindent();
+        UI.DialogList(_unsavedFiles);
         if (_saveFailed) UI.ColoredText(UI.Red, "Some files could not be saved. The log says why.");
         ImGui.Spacing();
         void Go()

@@ -44,7 +44,9 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         _tabs.Clear();
         _tabNames.Clear();
         _tabsCut.Clear();
-        (_pickedTab, _closingTab, _shownTab, _promptTab, _openPrompt, _triedInitial) = (0, 0, 0, 0, false, false);
+        _closingTabs.Clear();
+        _promptTabs.Clear();
+        (_pickedTab, _shownTab, _menuTab, _openPrompt, _openTabMenu, _reopenTab, _triedInitial) = (0, 0, 0, false, false, false, false);
     }
 
     private readonly record struct Place(int Map, Vector2 Center, int Event);

@@ -1,5 +1,3 @@
-using Microsoft.Win32;
-
 namespace Ayumu_Yumeji.Lcf;
 
 public static partial class Rtp
@@ -26,9 +24,6 @@ public static partial class Rtp
 
     private const string Value = "RuntimePackagePath";
 
-    // Registry keys under Software. The Steam edition of RPG Maker 2000 uses KADOKAWA, older editions Enterbrain or ASCII.
-    private static readonly string[] Companies = ["KADOKAWA", "Enterbrain", "ASCII"];
-
     private static readonly string[] Variables2000 = ["RPG2K_RTP_PATH", "RPG_RTP_PATH"], Variables2003 = ["RPG2K3_RTP_PATH", "RPG_RTP_PATH"];
 
     private static readonly Lock Gate = new();
@@ -49,29 +44,19 @@ public static partial class Rtp
         }
     }
 
+    public static void Forget()
+    {
+        lock (Gate) (_looked2000, _looked2003) = (false, false);
+    }
+
+    public static IEnumerable<string> Registered(bool is2003) => RpgMakerInstall.Settings(is2003, Value).OfType<string>();
+
     private static string? Find(bool is2003)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            string program = is2003 ? "RPG2003" : "RPG2000";
-            foreach (var (hive, view) in new[] { (RegistryHive.CurrentUser, RegistryView.Default), (RegistryHive.LocalMachine, RegistryView.Registry64),
-                                                 (RegistryHive.LocalMachine, RegistryView.Registry32) })
-            {
-                using var root = RegistryKey.OpenBaseKey(hive, view);
-                foreach (string company in Companies)
-                {
-                    try
-                    {
-                        using var key = root.OpenSubKey($@"Software\{company}\{program}");
-                        if (key?.GetValue(Value) is string path && path.Trim().Trim('"') is { Length: > 0 } folder && Directory.Exists(folder))
-                            return folder;
-                    }
-                    catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
-                }
-            }
-        }
+        foreach (string setting in Registered(is2003))
+            if (setting.Trim().Trim('"') is { Length: > 0 } folder && Directory.Exists(folder)) return folder;
         foreach (string name in is2003 ? Variables2003 : Variables2000)
             if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } path && Directory.Exists(path)) return path;
-        return null;
+        return RpgMakerInstall.Folder(is2003) is { } install && Path.Combine(install, "RTP") is var bundled && Directory.Exists(bundled) ? bundled : null;
     }
 }

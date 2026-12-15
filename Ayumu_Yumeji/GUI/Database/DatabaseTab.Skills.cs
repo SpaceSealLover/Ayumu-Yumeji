@@ -12,6 +12,7 @@ internal sealed partial class DatabaseTab
     private static readonly string[] SkillCosts = ["MP", "%"];
     private string[] _skillTypes = SkillTypes;
     private (Database? Of, int Version) _skillTypesFor;
+    private static readonly string[] SkillStateEffects = ["Inflict", "Remove"];
     private static readonly string[] SkillScopes = ["Single enemy", "All enemies", "The user", "One ally", "All allies"];
     private static readonly float[] SkillColumns = [97f, 97f, 97f, 97f, 165f, 165f];
     private static readonly float[] SkillColumns2003 = [90f, 90f, 97f, 111f, 165f, 165f];
@@ -52,22 +53,30 @@ internal sealed partial class DatabaseTab
     private void DrawSkillTop(Database db, Bound skill)
     {
         Box("Name", 0, 0, 2);
-        skill.TextBox("name");
+        bool easy = skill.Int("type") is not (1 or 2 or 3);
+        skill.TextBox("name", easy ? EasyRest : Fill);
+        if (easy) DrawEasyButton(skill, EasySkill);
         EndBox();
         Box("Skill type", 2, 0);
         skill.Choice("type", SkillTypeNames(db));
         EndBox();
         Box("MP cost", 3, 0);
-        if (_form.Is2003)
-        {
-            float inner = ImGui.GetStyle().ItemInnerSpacing.X, unit = Em(3.5f);
-            bool share = skill.Int("sp_type") != 0;
-            skill.Number(share ? "sp_percent" : "sp_cost", share ? 1 : 0, share ? 100 : PlayerLimits.MostInt, -(unit + inner));
-            ImGui.SameLine(0, inner);
-            skill.Choice("sp_type", SkillCosts, unit);
-        }
-        else skill.Number("sp_cost", 0, PlayerLimits.MostInt, Fill);
+        DrawSkillCost(skill, "sp_type", "sp_percent", "sp_cost", SkillCosts);
         EndBox();
+    }
+
+    private void DrawSkillCost(Bound skill, string type, string percent, string cost, string[] units)
+    {
+        if (!_form.Is2003)
+        {
+            skill.Number(cost, 0, PlayerLimits.MostInt, Fill);
+            return;
+        }
+        float inner = ImGui.GetStyle().ItemInnerSpacing.X, unit = Em(3.5f);
+        bool share = skill.Int(type) != 0;
+        skill.Number(share ? percent : cost, share ? 1 : 0, share ? 100 : PlayerLimits.MostInt, -(unit + inner));
+        ImGui.SameLine(0, inner);
+        skill.Choice(type, units, unit);
     }
 
     private void DrawSkillUsage(Bound skill, int line, int columns)
@@ -92,43 +101,51 @@ internal sealed partial class DatabaseTab
         EndBox();
     }
 
+    private bool SkillSaysUsage(Bound skill) =>
+        !_form.Is2003 || skill.Str("using_message1").Length > 0 || skill.Str("using_message2").Length > 0;
+
     private void DrawSkillNormal(Game game, Database db, Bound skill)
     {
-        bool later = _form.Is2003;
-        Panel(later ? SkillColumns2003 : SkillColumns, [0f, 0f, 0f, 0f, 0f, 0f, 1f], 9f);
+        bool later = _form.Is2003, usage = SkillSaysUsage(skill), failure = !later || skill.Int("failure_message") != 0;
+        int gone = usage ? 0 : 1;
+        if (usage) Panel(later ? SkillColumns2003 : SkillColumns, [0f, 0f, 0f, 0f, 0f, 0f, 1f], 9f);
+        else Panel(SkillColumns2003, [0f, 0f, 0f, 0f, 0f, 1f], 9f);
         DrawSkillTop(db, skill);
         Box("Description", 0, 1, 4);
         skill.TextBox("description");
         EndBox();
-        DrawSkillUsage(skill, 2, 4);
-        Box("Base value", 0, 3);
+        if (usage) DrawSkillUsage(skill, 2, 4);
+        Box("Base value", 0, 3 - gone);
         skill.Number("power", 0, PlayerLimits.MostInt, Fill);
         EndBox();
-        Box("Success rate", 1, 3);
+        Box("Success rate", 1, 3 - gone);
         SkillPercent(skill, "hit");
         EndBox();
-        Box("Scope", 2, 3, 2);
+        Box("Scope", 2, 3 - gone, 2);
         skill.Choice("scope", SkillScopes);
         EndBox();
-        Box("Physical rate", 0, 4, 2);
+        Box("Physical rate", 0, 4 - gone, 2);
         skill.Slider("physical_rate", 0, 10, past: true);
         EndBox();
-        Box("Magical rate", 2, 4, 2);
+        Box("Magical rate", 2, 4 - gone, 2);
         skill.Slider("magical_rate", 0, 10, past: true);
         EndBox();
-        Box("Variance", 0, 5, 2);
+        Box("Variance", 0, 5 - gone, failure ? 2 : 4);
         skill.Slider("variance", 0, 10, past: true);
         EndBox();
-        Box("Skill fail message", 2, 5, 2);
-        skill.Choice("failure_message", SkillFailures(db));
-        EndBox();
+        if (failure)
+        {
+            Box("Skill fail message", 2, 5 - gone, 2);
+            skill.Choice("failure_message", SkillFailures(db));
+            EndBox();
+        }
 
         Box("Animation", 4, 0, 1, 3);
         AnimationBox(game, db, "##skill_animation", skill.Int("animation_id"), new Vector2(Inner, Rest(Em(4f), later ? 2 : 1)));
         skill.Pick("animation_id");
         if (later) DrawBattlerData(game, db, skill, "battler_animation_data", weapon: false, Fill);
         EndBox();
-        Box("Reduce parameter", 5, 0, 1, 3);
+        Box("Reduce parameter", 5, 0, 1, 3 + gone);
         skill.Check("affect_hp", "HP");
         skill.Check("affect_sp", "MP");
         skill.Check("affect_attack", "Attack");
@@ -139,20 +156,21 @@ internal sealed partial class DatabaseTab
         skill.Check("ignore_defense", "Ignore defense");
         EndBox();
 
-        Box("Attack element", 4, 3, 1, 4);
+        Box("Attack element", 4, 3, 1, 4 - gone);
         skill.Checks("attribute_effects", Rest(Em(3f), 1));
         skill.Check("affect_attr_defence", "Reduce resistance");
         EndBox();
-        Box("Inflict state", 5, 3, 1, 4);
-        skill.Checks("state_effects", Rest(Em(3f), later ? 1 : 0));
-        if (later) skill.Check("reverse_state_effect", "Remove instead");
+        Box(later ? "States" : "Inflict state", 5, 3 + gone, 1, 4 - gone * 2);
+        if (later) skill.Radios("reverse_state_effect", SkillStateEffects, down: true);
+        skill.Checks("state_effects", Rest(Em(3f)));
         EndBox();
-        UsesBox(game, 0, 6, 4);
+        UsesBox(game, 0, 6 - gone, 4);
     }
 
     private void DrawSkillTeleport(Game game, Database db, Bound skill)
     {
-        Panel(_form.Is2003 ? SkillColumns2003 : SkillColumns, [0f, 0f, 0f, 1f], 9f);
+        bool usage = SkillSaysUsage(skill);
+        Panel(_form.Is2003 ? SkillColumns2003 : SkillColumns, usage ? [0f, 0f, 0f, 1f] : [0f, 0f, 1f], 9f);
         DrawSkillTop(db, skill);
         Box("Sound effect", 4, 0, 2);
         skill.Sound("sound_effect");
@@ -160,13 +178,14 @@ internal sealed partial class DatabaseTab
         Box("Description", 0, 1, 6);
         skill.TextBox("description");
         EndBox();
-        DrawSkillUsage(skill, 2, 6);
-        UsesBox(game, 0, 3, 6);
+        if (usage) DrawSkillUsage(skill, 2, 6);
+        UsesBox(game, 0, usage ? 3 : 2, 6);
     }
 
     private void DrawSkillSwitch(Game game, Database db, Bound skill)
     {
-        Panel(_form.Is2003 ? SkillColumns2003 : SkillColumns, [0f, 0f, 0f, 0f, 1f], 9f);
+        bool usage = SkillSaysUsage(skill);
+        Panel(_form.Is2003 ? SkillColumns2003 : SkillColumns, usage ? [0f, 0f, 0f, 0f, 1f] : [0f, 0f, 0f, 1f], 9f);
         DrawSkillTop(db, skill);
         Box("Occasion", 4, 0, 2);
         skill.Check("occasion_field", "Field");
@@ -184,11 +203,11 @@ internal sealed partial class DatabaseTab
         Box("Sound effect", 4, 1, 2);
         skill.Sound("sound_effect");
         EndBox();
-        Box("Switch toggle ON/OFF", 0, 2, 6);
+        Box(_form.Is2003 ? "Toggle ON/OFF" : "Switch toggle ON/OFF", 0, 2, 6);
         skill.Pick("switch_id");
         EndBox();
-        DrawSkillUsage(skill, 3, 6);
-        UsesBox(game, 0, 4, 6);
+        if (usage) DrawSkillUsage(skill, 3, 6);
+        UsesBox(game, 0, usage ? 4 : 3, 6);
     }
 
     private static void SkillPercent(Bound skill, string key)

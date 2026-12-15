@@ -8,12 +8,12 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class DatabaseTab
 {
-    private static readonly string[] BattleTypes = ["Traditional", "Alternative", "Gauge"];
-    private static readonly string[] BattlePlaces = ["Manual", "Auto"];
+    private static readonly string[] BattleTypes = ["Type A", "Type B", "Type C"];
+    private static readonly string[] BattlePlaces = ["Manual", "Automatic"];
     private static readonly string[] BattleRows = ["Front", "Back"];
-    private static readonly string[] BattleWindows = ["Large", "Small"];
+    private static readonly string[] BattleWindows = ["Large window", "Small window"];
     private static readonly string[] BattleCommandTypes = ["Attack", "Skill", "Skill subset", "Defend", "Item", "Escape", "Link to event"];
-    private static readonly string[] BattleDeaths = ["Game over", "Call event"];
+    private static readonly string[] BattleDeaths = ["Game over", "Call common event"];
     private static readonly string[] BattleFacings =
         Array.Find(CommandForms.Of(Cmd.Teleport)?.Params ?? [], static param => param.Kind == ParamKind.Options)?.Choices ?? [];
     private static readonly Vector2 BattleScreen = new(320f, 240f), BattlerSize = new(48f, 48f);
@@ -37,27 +37,30 @@ internal sealed partial class DatabaseTab
         Box("Battle commands", 0, 0);
         DrawBattleCommandList(battle);
         EndBox();
-        Box("Character place", 0, 1);
+        Box("Configuration", 0, 1);
         battle.Radios("placement", BattlePlaces);
         bool manual = battle.Int("placement") == 0;
         DrawBattlePlaces(db, manual, Rest(Em(4f)));
         EndBox();
-        Box("Random encounter death handler", 0, 2);
+        Box("Death handler", 0, 2);
         DrawBattleDeath(battle);
         EndBox();
 
         Panel([1.2f, 1.2f, 1f], [1f, 0f], 15f);
-        Box("Battle screen", 0, 0, 3);
+        Box("Individual setting", 0, 0, 2);
         DrawBattleScreen(game, db, manual, Rest(Em(5f)));
         EndBox();
-        Box("Battle type", 0, 1);
+        Box("Actor commands", 2, 0);
+        DrawActorBattleCommands(db);
+        EndBox();
+        Box("Battle screen interface", 0, 1);
         battle.Radios("battle_type", BattleTypes, down: true);
         EndBox();
-        Box("Window options", 1, 1);
+        Box("Window", 1, 1);
         battle.Radios("window_size", BattleWindows, down: true);
-        battle.Check("transparency", "Transparent");
+        if (battle.Int("transparency") != 0) battle.Check("transparency", "Transparent");
         EndBox();
-        Box("Row", 2, 1);
+        Box("Actor row", 2, 1);
         battle.Radios("row", BattleRows, down: true);
         EndBox();
         EndPage();
@@ -96,8 +99,9 @@ internal sealed partial class DatabaseTab
             EndGrid();
         }
         ImGui.BeginDisabled(work.ReadOnly);
-        bool resizing = ImGui.Button("Maximum number...", new Vector2(Fill, 0f));
+        bool resizing = ImGui.Button("Maximum number...", new Vector2(EasyRest, 0f));
         ImGui.EndDisabled();
+        DrawEasyButton(battle, EasyBattle);
         if (resizing)
         {
             _battleCount = count;
@@ -265,6 +269,16 @@ internal sealed partial class DatabaseTab
         if (!work.ReadOnly && (under > 0 || _battleDrag.Actor > 0)) ImGui.SetMouseCursor(ImGuiMouseCursor.ResizeAll);
     }
 
+    private void DrawActorBattleCommands(Database db)
+    {
+        if (!db.Table(DbSections.Actors).TryGetValue(_battleActor, out var actor)) return;
+        bool was = _form.Touched;
+        _form.Touched = false;
+        DrawBattleCommands(_form.On(LcfSchema.Struct("Actor"), actor));
+        if (_form.Touched) db.Touch(DbSections.Actors);
+        _form.Touched = was;
+    }
+
     private void DrawBattleDeath(Bound battle)
     {
         float inner = ImGui.GetStyle().ItemInnerSpacing.X;
@@ -286,13 +300,13 @@ internal sealed partial class DatabaseTab
         ImGui.SameLine(0, inner);
         battle.Pick("death_event");
 
-        battle.Check("death_teleport", "Teleport before executing handler");
+        battle.Check("death_teleport", "Transfer player after death");
         int map = battle.Int("death_teleport_id"), x = battle.Int("death_teleport_x"), y = battle.Int("death_teleport_y"), face = battle.Int("death_teleport_face");
         uint field = ImGui.GetID("##death_teleport_place");
         ImGui.BeginDisabled(battle.Int("death_teleport") == 0 || work.ReadOnly);
         ImGui.SameLine(0, inner);
         if (ImGui.Button("Set...##death_teleport_place"))
-            _battlePlace.Ask(field, "Teleport before executing handler", map, x, y, directions: BattleFacings, direction: face);
+            _battlePlace.Ask(field, "Transfer player after death", map, x, y, directions: BattleFacings, direction: face);
         ImGui.SameLine();
         ImGui.AlignTextToFramePadding();
         var of = (map, x, y, face, work.GameVersion, work.TranslationVersion);

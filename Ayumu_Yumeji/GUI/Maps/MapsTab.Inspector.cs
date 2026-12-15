@@ -435,7 +435,7 @@ internal sealed partial class MapsTab
             Trailing("exists");
             ImGui.EndDisabled();
 
-            changed |= ConditionRow("Timer", PageCondition.UsesTimer, ref flags);
+            changed |= ConditionRow(db.Is2003 ? "Timer 1" : "Timer", PageCondition.UsesTimer, ref flags);
             changed |= Seconds("##timer", ref timer);
             ImGui.EndDisabled();
 
@@ -834,7 +834,7 @@ internal sealed partial class MapsTab
 
             if (info != null)
             {
-                FactName("Encounter(s)", framed: true);
+                FactName(game.Database.Is2003 ? "Encounters" : "Encounter(s)", framed: true);
                 DrawEncounters(game, info);
                 FactName("Set encounter rate", framed: true);
                 int steps = info.EncounterSteps;

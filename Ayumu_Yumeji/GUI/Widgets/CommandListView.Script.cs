@@ -37,7 +37,7 @@ internal sealed partial class CommandListView
         float report = _report.Any ? _report.Height(ImGui.GetContentRegionAvail().X) + style.ItemSpacing.Y : 0f;
         float total = height > 0f ? height : ImGui.GetContentRegionAvail().Y;
         float tall = MathF.Max(ImGui.GetFrameHeightWithSpacing() * 3f, total - rows * ImGui.GetFrameHeightWithSpacing() - report);
-        bool is2003 = game.Database.Is2003;
+        bool is2003 = game.Runtime.Commands2003;
         _box.Draw(id, ref _script, new Vector2(0f, tall), !editable, _report.Marks, line => CommandScript.Help(line, is2003, game.Database));
 
         ImGui.PushID(id);

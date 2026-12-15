@@ -43,6 +43,18 @@ public static partial class LcfSchema
 72|state_ranks|V|UInt8|||71||State|States
 =Resistance to elements
 74|attribute_ranks|V|UInt8|||73||Attribute|Elements
+=EasyRPG Player
+201|easyrpg_actorai|I||-1|||||Auto battle
+202|easyrpg_prevent_critical|B||0|||||Prevent critical hits
+203|easyrpg_raise_evasion|B||0|||||Physical evasion up
+204|easyrpg_immune_to_attribute_downshifts|B||0|||||Immune to element down
+205|easyrpg_ignore_evasion|B||0|||||Barehand ignores evasion
+206|easyrpg_unarmed_hit|I||-1|||||Barehand accuracy
+208|easyrpg_unarmed_state_set|M||||207||State|Barehand states
+209|easyrpg_unarmed_state_chance|I||0|||||Barehand state chance
+211|easyrpg_unarmed_attribute_set|M||||210||Attribute|Barehand elements
+212|easyrpg_dual_attack|B||0|||||Barehand double attack
+213|easyrpg_attack_all|B||0|||||Barehand hits all enemies
 #Class
 1|name|T|||||||Name
 21|two_weapon|B||0|||||Two weapons
@@ -105,6 +117,20 @@ public static partial class LcfSchema
 =Battler animation
 49|battler_animation|R|Actor|-1|||1||Animation of actor
 50|battler_animation_data|A|BattlerAnimationItemSkill||||1||By actor
+=EasyRPG Player
+201|easyrpg_battle2k3_message|T|||||1||Message when used in battle
+202|easyrpg_ignore_reflect|B||0|||1||Ignores reflect
+203|easyrpg_state_hit|I||-1|||||State accuracy
+204|easyrpg_attribute_hit|I||-1|||||Element accuracy
+205|easyrpg_ignore_restrict_skill|B||0|||||Ignores the physical restriction
+206|easyrpg_ignore_restrict_magic|B||0|||||Ignores the magical restriction
+207|easyrpg_enable_stat_absorbing|B||0|||||Absorbs statistics
+208|easyrpg_affected_by_evade_all_physical_attacks|B||0|||1||Affected by evade all attacks
+209|easyrpg_critical_hit_chance|I||0|||||Critical rate
+210|easyrpg_affected_by_row_modifiers|B||0|||1||Affected by row
+211|easyrpg_hp_type|E|Skill_SpType|0|||1||HP cost is
+212|easyrpg_hp_percent|I||0|||1||HP cost, percent
+213|easyrpg_hp_cost|I||0|||||HP cost
 #Item
 1|name|T|||||||Name
 2|description|T|||||||Description
@@ -165,6 +191,9 @@ public static partial class LcfSchema
 68|reverse_state_effect|B||0|||||Removes the states instead
 =Elements
 66|attribute_set|M||||65||Attribute|Elements
+=EasyRPG Player
+201|easyrpg_using_message|T|||||||Message when used in battle
+202|easyrpg_max_count|I||-1|||||Most that can be carried
 #Enemy
 1|name|T|||||||Name
 2|battler_name|T|Monster||||||Picture
@@ -192,6 +221,20 @@ public static partial class LcfSchema
 32|state_ranks|V|UInt8|||31||State|States
 =Resistance to elements
 34|attribute_ranks|V|UInt8|||33||Attribute|Elements
+=EasyRPG Player
+201|easyrpg_enemyai|I||-1|||||Behavior
+202|easyrpg_prevent_critical|B||0|||||Prevent critical hits
+203|easyrpg_raise_evasion|B||0|||||Physical evasion up
+204|easyrpg_immune_to_attribute_downshifts|B||0|||||Immune to element down
+205|easyrpg_ignore_evasion|B||0|||||Attacks ignore evasion
+206|easyrpg_hit|I||-1|||||Attack accuracy
+208|easyrpg_state_set|M||||207||State|Attack states
+209|easyrpg_state_chance|I||0|||||Attack state chance
+211|easyrpg_attribute_set|M||||210||Attribute|Attack elements
+212|easyrpg_super_guard|B||0|||||Mighty guard
+213|easyrpg_attack_all|B||0|||||Attacks the whole party
+=Maniac Patch
+15|maniac_unarmed_animation|R|Animation|1|||||Attack animation
 #EnemyAction
 1|kind|E|EnemyAction_Kind|0|||||Kind
 2|basic|E|EnemyAction_Basic|1|||||Basic action
@@ -309,6 +352,8 @@ public static partial class LcfSchema
 53|message_already|T|||||||When already in it
 54|message_affected|T|||||||While in it
 55|message_recovery|T|||||||When it ends
+=EasyRPG Player
+201|easyrpg_immune_states|M||||200||State|States removed when inflicted
 #Animation
 1|name|T|||||||Name
 2|animation_name|T|Battle||||||Picture
@@ -376,6 +421,9 @@ public static partial class LcfSchema
 46|grid_top_y|I||120|||1||Grid top
 47|grid_elongation|I||392|||1||Grid length
 48|grid_inclination|I||16000|||1||Grid slope
+=EasyRPG Player
+200|easyrpg_damage_in_percent|B||0|||||Damage in percent
+201|easyrpg_damage_can_kill|B||0|||||Damage can kill
 #Chipset
 1|name|T|||||||Name
 2|chipset_name|T|ChipSet||||||Picture
@@ -478,6 +526,27 @@ public static partial class LcfSchema
 91|save_count|I||0|||||Times saved
 81|selected_condition|I||0|||||State last shown
 82|selected_hero|R|Actor|0|||||Actor last shown
+=EasyRPG Player
+200|easyrpg_alternative_exp|I||0|||||EXP formula
+201|easyrpg_battle_options|V|Int16|[0,1,2]|||||Battle options
+202|easyrpg_max_actor_hp|I||-1|||||Actor maximum HP
+203|easyrpg_max_enemy_hp|I||-1|||||Enemy maximum HP
+211|easyrpg_max_actor_sp|I||-1|||||Actor maximum MP
+212|easyrpg_max_enemy_sp|I||-1|||||Enemy maximum MP
+204|easyrpg_max_damage|I||-1|||||Maximum damage
+205|easyrpg_max_exp|I||-1|||||Maximum EXP
+206|easyrpg_max_level|I||-1|||||Maximum level
+213|easyrpg_max_stat_base_value|I||-1|||||Maximum base statistic
+214|easyrpg_max_stat_battle_value|I||-1|||||Maximum battle statistic
+208|easyrpg_max_item_count|I||-1|||||Most items carried
+207|easyrpg_max_savefiles|I||15|||||Save slots
+209|easyrpg_variable_min_value|I||0|||||Variable minimum
+210|easyrpg_variable_max_value|I||0|||||Variable maximum
+218|easyrpg_default_actorai|I||-1|||||Actors' auto battle
+219|easyrpg_default_enemyai|I||-1|||||Enemies' behavior
+215|easyrpg_use_rpg2k_battle_system|B||0|||1||RPG Maker 2000 battle system
+216|easyrpg_battle_use_rpg2ke_strings|B||0|||1||RPG Maker 2000 battle messages
+217|easyrpg_use_rpg2k_battle_commands|B||0|||1||RPG Maker 2000 battle commands
 #Terms
 =Battle
 1|encounter|T|||||||Encounter
@@ -612,6 +681,34 @@ public static partial class LcfSchema
 151|exit_game_message|T|||||||Exit game message
 152|yes|T|||||||Yes
 153|no|T|||||||No
+=EasyRPG Player
+200|easyrpg_item_number_separator|T|||||||Item number separator
+201|easyrpg_skill_cost_separator|T|||||||Skill cost separator
+202|easyrpg_equipment_arrow|T|||||||Equipment arrow
+203|easyrpg_status_scene_name|T|||||1||Status screen, name
+204|easyrpg_status_scene_class|T|||||1||Status screen, class
+205|easyrpg_status_scene_title|T|||||1||Status screen, nickname
+206|easyrpg_status_scene_condition|T|||||1||Status screen, condition
+207|easyrpg_status_scene_front|T|||||1||Status screen, front
+208|easyrpg_status_scene_back|T|||||1||Status screen, back
+209|easyrpg_order_scene_confirm|T|||||1||Order screen, confirm
+210|easyrpg_order_scene_redo|T|||||1||Order screen, redo
+211|easyrpg_battle2k3_double_attack|T|||||1||Double attack message
+212|easyrpg_battle2k3_defend|T|||||1||Defend message
+213|easyrpg_battle2k3_observe|T|||||1||Observe message
+214|easyrpg_battle2k3_charge|T|||||1||Charge message
+215|easyrpg_battle2k3_selfdestruct|T|||||1||Self-destruct message
+216|easyrpg_battle2k3_escape|T|||||1||Escape message
+217|easyrpg_battle2k3_special_combat_back|T|||||1||Back attack and pincer attack message
+218|easyrpg_battle2k3_skill|T|||||1||Skill message
+219|easyrpg_battle2k3_item|T|||||1||Item message
+=Maniac Patch
+161|maniac_item_received_a|T|||||||Item obtained, part 1
+162|maniac_level_up_a|T|||||||Level up, part 1
+163|maniac_level_up_b|T|||||||Level up, part 3
+164|maniac_level_up_c|T|||||||Level up, part 4
+165|maniac_exp_received_a|T|||||||Experience earned, part 1
+166|maniac_skill_learned_a|T|||||||New skill learned, part 1
 #BattleCommands
 7|battle_type|E|BattleCommands_BattleType|0|||||Battle layout
 2|placement|E|BattleCommands_Placement|0|||||Places the party
@@ -630,6 +727,13 @@ public static partial class LcfSchema
 =Not used
 4|death_handler_unused|B||0|||1||Unused flag
 9|unused_display_normal_parameters|B||1|||||Unused flag
+=EasyRPG Player
+200|easyrpg_default_atb_mode|E|SaveSystem_AtbMode|0|||1||ATB mode
+201|easyrpg_enable_battle_row_command|B||1|||1||Row command
+202|easyrpg_sequential_order|B||0|||1||Take turns in order
+203|easyrpg_disable_row_feature|B||0|||1||Disable rows
+204|easyrpg_fixed_actor_facing_direction|I||0|||1||Actor facing
+205|easyrpg_fixed_enemy_facing_direction|I||0|||1||Enemy facing
 #BattleCommand
 1|name|T|||||||Name
 2|type|E|BattleCommand_Type|0|||||Kind
@@ -662,6 +766,8 @@ public static partial class LcfSchema
 13|battle_animation_id|R|Animation|1|||1||Animation
 14|pose|R|BattlerAnimationPose|3|||1||Pose
 2|unknown02|I||0|||1||Unknown
+#StringVariable
+1|name|T|||||||Name
 %Skill_Type
 0|Normal
 1|Teleport
@@ -768,6 +874,8 @@ public static partial class LcfSchema
 3|By itself
 4|Beside the map
 5|When called
+6|Battle start
+7|Parallel process in battle
 %System_Stretch
 0|Stretch
 1|Tiled
@@ -856,6 +964,9 @@ public static partial class LcfSchema
 2|Right
 3|Down
 4|Left
+%SaveSystem_AtbMode
+0|Active
+1|Wait
 %BattleCommand_Type
 0|Attack
 1|Skill
