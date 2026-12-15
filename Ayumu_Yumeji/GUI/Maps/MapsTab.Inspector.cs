@@ -270,6 +270,7 @@ internal sealed partial class MapsTab
         ImGui.SameLine(0, 1f);
         if (_pageSettings ? Theme.PrimaryButton("Settings") : ImGui.Button("Settings")) _pageSettings = true;
 
+        if (_scene is { } scene) DrawGraphicDialog(scene, map, ev, page);
         if (_pageSettings)
         {
             DrawPageSettings(game, map, ev, page);
@@ -288,7 +289,7 @@ internal sealed partial class MapsTab
             Fact("Conditions", _showsWhen);
             Fact("Trigger", _startsBy);
             FactName("Graphic");
-            if (GraphicPreview(page)) (_pageSettings, _focusGraphic) = (true, true);
+            if (GraphicPreview(page)) _openGraphic = true;
             ImGui.SameLine();
             ImGui.PushTextWrapPos(0f);
             ImGui.TextUnformatted(_graphic);
@@ -541,7 +542,8 @@ internal sealed partial class MapsTab
             page.Translucent = translucent;
             Commit(map, ev, before);
         }
-        if (_scene is { } scene) DrawGraphicPicker(scene, map, ev, page);
+        if (_scene is { } inline) DrawGraphicPicker(inline, map, ev, page,
+            new Vector2(ImGui.GetContentRegionAvail().X - (ImGui.GetScrollMaxY() > 0f ? 0f : ImGui.GetStyle().ScrollbarSize), float.MaxValue));
         ImGui.EndDisabled();
         ImGui.EndChild();
     }
@@ -602,7 +604,21 @@ internal sealed partial class MapsTab
     }
 
     private readonly GridCursor _graphicCursor = new();
-    private bool _focusGraphic;
+    private bool _focusGraphic, _openGraphic;
+
+    private void DrawGraphicDialog(MapScene scene, Map map, MapEvent ev, EventPage page)
+    {
+        if (_openGraphic)
+        {
+            _openGraphic = false;
+            ImGui.OpenPopup("Graphic");
+        }
+        if (!BeginDialog("Graphic")) return;
+        DrawGraphicPicker(scene, map, ev, page, ImGui.GetMainViewport().WorkSize - new Vector2(Em(3f), Em(8f)));
+        ImGui.Spacing();
+        if (ImGui.Button("Close", DialogButton)) ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
+    }
 
     private void FocusGraphic()
     {
@@ -631,10 +647,9 @@ internal sealed partial class MapsTab
         return clicked;
     }
 
-    private void DrawGraphicPicker(MapScene scene, Map map, MapEvent ev, EventPage page)
+    private void DrawGraphicPicker(MapScene scene, Map map, MapEvent ev, EventPage page, Vector2 room)
     {
         var dl = ImGui.GetWindowDrawList();
-        float room = ImGui.GetContentRegionAvail().X - (ImGui.GetScrollMaxY() > 0f ? 0f : ImGui.GetStyle().ScrollbarSize);
         uint accent = ImGui.GetColorU32(Theme.AccentActive);
         var mouse = ImGui.GetIO().MousePos;
         if (page.UsesTile)
@@ -644,7 +659,7 @@ internal sealed partial class MapsTab
                 ColoredText(Gray, scene.Problem ?? "The map's tileset has no picture.");
                 return;
             }
-            int scale = Math.Clamp((int)(room / palette.Width), 1, (int)PixelZoom(2f));
+            int scale = Math.Clamp((int)MathF.Min(room.X / palette.Width, room.Y / palette.Height), 1, (int)PixelZoom(2f));
             float cell = TileSet.Size * scale;
             Vector2 origin = ImGui.GetCursorScreenPos(), size = new Vector2(palette.Width, palette.Height) * scale;
             FocusGraphic();
@@ -677,7 +692,7 @@ internal sealed partial class MapsTab
             return;
         }
         {
-            float fits = room / sheet.Texture.Width, scale = fits >= 1f ? MathF.Min(MathF.Floor(fits), PixelZoom(2f)) : fits;
+            float fits = MathF.Min(room.X / sheet.Texture.Width, room.Y / sheet.Texture.Height), scale = fits >= 1f ? MathF.Min(MathF.Floor(fits), PixelZoom(2f)) : fits;
             Vector2 origin = ImGui.GetCursorScreenPos(), size = new Vector2(sheet.Texture.Width, sheet.Texture.Height) * scale;
             FocusGraphic();
             ImGui.InvisibleButton("##sheet_graphic", size, ImGuiButtonFlags.EnableNav);
@@ -705,6 +720,7 @@ internal sealed partial class MapsTab
             var before = ev.Clone();
             (page.CharIndex, page.Pattern, page.Direction) = (toIndex, toStep, toDirection);
             Commit(map, ev, before, merge: false);
+            return;
         }
     }
 
