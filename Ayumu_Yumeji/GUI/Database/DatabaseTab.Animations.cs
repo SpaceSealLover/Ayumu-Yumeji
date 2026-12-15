@@ -551,7 +551,7 @@ internal sealed partial class DatabaseTab
 
     private void StopAnimation()
     {
-        if (_animationPlayFrom >= 0.0 && _animationSound.Length > 0 && work.IsPlaying("Sound", _animationSound)) work.Sounds.Stop();
+        if (_animationPlayFrom >= 0.0 && _animationSound.Length > 0 && work.IsPlaying("Sound", _animationSound)) work.Effects.Stop();
         (_animationPlayFrom, _animationSound) = (-1.0, "");
     }
 
@@ -973,7 +973,13 @@ internal sealed partial class DatabaseTab
             ImGui.TableSetupColumn("No.", ImGuiTableColumnFlags.WidthFixed, Em(2.5f));
             ImGui.TableSetupColumn("Sound effect", ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn("Flash", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableHeadersRow();
+            HeadersRow("animation_timings", _animationTimingRows, false, column => column switch
+            {
+                "No." => (a, b) => Natural.Compare(a.Frame, b.Frame),
+                "Sound effect" => (a, b) => Natural.Compare(a.Sound, b.Sound),
+                "Flash" => (a, b) => Natural.Compare(a.Flash, b.Flash),
+                _ => null,
+            });
             foreach (var (key, frame, sound, flash) in _animationTimingRows)
             {
                 ImGui.PushID(key);

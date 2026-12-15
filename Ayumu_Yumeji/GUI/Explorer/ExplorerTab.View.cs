@@ -1004,8 +1004,8 @@ internal sealed partial class ExplorerTab
             var (teleport, guard, ev, several) = StepTeleport(game, graph, from, to);
             string needs = guard.Text(game.Database, work.Translation);
             ColoredText(Gray, $"{ev}{several}; {(needs.Length > 0 ? needs : "no conditions")}");
-            if (save != null && graph.Way(from, to).Kind != WayKind.Uncertain)
-                ColoredText(Gray, !teleport.Several && guard.Checkable && guard.Holds(save) ? "Open with this save." : "Closed with this save.");
+            if (save != null)
+                foreach (string line in WayWords.WithSave(guard, teleport.Several, game.Database, work.Translation, save)) ColoredText(Gray, line);
             ImGui.Unindent(indent);
             Rail(top.X, top.Y, ImGui.GetItemRectMax().Y, rail, colours);
         }

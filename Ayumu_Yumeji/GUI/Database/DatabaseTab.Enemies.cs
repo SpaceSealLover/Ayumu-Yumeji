@@ -25,7 +25,7 @@ internal sealed partial class DatabaseTab
     private string[] EnemyConditionNames => _form.Is2003 ? EnemyConditions2003 : EnemyConditions;
 
     private (long Path, int Number) _enemyPattern;
-    private readonly List<(string Behaviour, string Condition, string Rating)> _enemyRows = [];
+    private readonly List<(int Number, string Behaviour, string Condition, string Rating)> _enemyRows = [];
     private ReadOnlyMemory<byte>? _enemyRowsOf;
     private int _enemyRowsVersion = -1;
     private float _enemyUnder;
@@ -123,7 +123,7 @@ internal sealed partial class DatabaseTab
         (_enemyRowsOf, _enemyRowsVersion) = (data, version);
         _enemyRows.Clear();
         var def = LcfSchema.Struct("EnemyAction");
-        foreach (var record in patterns.Values)
+        foreach (var (number, record) in patterns)
         {
             var pattern = _form.On(def, record);
             int basic = pattern.Int("basic"), type = pattern.Int("condition_type");
@@ -144,7 +144,7 @@ internal sealed partial class DatabaseTab
                 4 or 5 or 7 => $"{names[type]} {a}% ~ {b}%",
                 _ => type.ToString(),
             };
-            _enemyRows.Add((behaviour, condition, pattern.Int("rating").ToString()));
+            _enemyRows.Add((number, behaviour, condition, pattern.Int("rating").ToString()));
         }
     }
 
@@ -165,11 +165,16 @@ internal sealed partial class DatabaseTab
             ImGui.TableSetupColumn("Behaviour", ImGuiTableColumnFlags.WidthStretch, 164f);
             ImGui.TableSetupColumn("Condition", ImGuiTableColumnFlags.WidthStretch, 168f);
             ImGui.TableSetupColumn("Rating", ImGuiTableColumnFlags.WidthFixed, Em(4f));
-            ImGui.TableHeadersRow();
-            int row = 0;
-            foreach (int number in patterns.Keys)
+            HeadersRow("enemy_actions", _enemyRows, false, column => column switch
             {
-                var line = _enemyRows[row++];
+                "Behaviour" => (a, b) => Natural.Compare(a.Behaviour, b.Behaviour),
+                "Condition" => (a, b) => Natural.Compare(a.Condition, b.Condition),
+                "Rating" => (a, b) => Natural.Compare(a.Rating, b.Rating),
+                _ => null,
+            });
+            foreach (var line in _enemyRows)
+            {
+                int number = line.Number;
                 ImGui.PushID(number);
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();

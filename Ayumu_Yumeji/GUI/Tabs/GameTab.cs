@@ -18,6 +18,17 @@ internal sealed class GameTab(Workspace work) : ITab
 
     private sealed record SaveRow(int Slot, string Path, string Hero, int Level, string Written, string Place, string Size);
 
+    private static Comparison<SaveRow>? SaveOrder(string column) => column switch
+    {
+        "Slot" => (a, b) => a.Slot.CompareTo(b.Slot),
+        "Name" => (a, b) => Natural.Compare(a.Hero, b.Hero),
+        "Level" => (a, b) => a.Level.CompareTo(b.Level),
+        "Written" => (a, b) => Natural.Compare(a.Written, b.Written),
+        "On map" => (a, b) => Natural.Compare(a.Place, b.Place),
+        "Size" => (a, b) => Natural.Compare(a.Size, b.Size),
+        _ => null,
+    };
+
     private bool _readOnly;
 
     public void Draw()
@@ -621,7 +632,8 @@ internal sealed class GameTab(Workspace work) : ITab
 
     private void DrawSaves(Game game, float width)
     {
-        if (_savesFor != (work.SaveVersion, work.GameVersion, work.TranslationVersion))
+        bool fresh = _savesFor != (work.SaveVersion, work.GameVersion, work.TranslationVersion);
+        if (fresh)
         {
             _savesFor = (work.SaveVersion, work.GameVersion, work.TranslationVersion);
             _saves.Clear();
@@ -676,7 +688,7 @@ internal sealed class GameTab(Workspace work) : ITab
             TextColumn("Written", written);
             ImGui.TableSetupColumn("On map", ImGuiTableColumnFlags.WidthFixed, Em(22f));
             ImGui.TableSetupColumn("Size", ImGuiTableColumnFlags.WidthStretch);
-            HeadersRow();
+            HeadersRow("saves", _saves, fresh, SaveOrder);
             foreach (var row in _saves)
             {
                 ImGui.TableNextRow();

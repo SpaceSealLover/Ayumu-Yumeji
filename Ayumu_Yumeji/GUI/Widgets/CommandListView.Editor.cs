@@ -91,7 +91,7 @@ internal sealed partial class CommandListView
 
     private bool Shown(ParamDef param, bool is2003) =>
         param.Used(_editArgs) && (!param.Only2003 || is2003 || param.Read(_editArgs) != 0) &&
-        (!param.Maniac || _maniac || param.ManiacHeld(_editArgs)) && !(param.Plain && _maniac);
+        (!param.Maniac || _maniac || Form(_editCode, is2003)?.ManiacOnly(param, _editArgs) == true) && !(param.Plain && _maniac);
 
     private bool TextShown(CommandDef def, bool is2003) =>
         def.TextUsed(_editArgs) && !(def.TextAdded && def.TextWhen.All(when => when.Any(condition =>
@@ -384,6 +384,39 @@ internal sealed partial class CommandListView
         _editArgs[param.Counted]++;
     }
 
+    private void DrawResults(Game game, Workspace work, CommandDef def, ParamDef param, float label, bool is2003)
+    {
+        float inner = ImGui.GetStyle().ItemInnerSpacing.X, remove = ButtonWidth("Remove") + inner, kind = ChoiceFit(CommandForms.ResultNames);
+        int first = param.At(_editArgs), count = param.Length(_editArgs) / 2;
+        for (int i = 0; i < count; i++)
+        {
+            FormLabel(i == 0 ? param.Label : "", label);
+            ImGui.PushID(i);
+            int type = _editArgs[first + i * 2], id = _editArgs[first + i * 2 + 1];
+            ImGui.SetNextItemWidth(kind);
+            if (ImGui.BeginCombo("##type", type >= 0 && type < CommandForms.ResultNames.Length ? CommandForms.ResultNames[type] : type.ToString()))
+            {
+                for (int k = 0; k < CommandForms.ResultNames.Length; k++)
+                    if (ImGui.Selectable(CommandForms.ResultNames[k], k == type) && k != type) (_editArgs[first + i * 2], _editArgs[first + i * 2 + 1]) = (k, 1);
+                ImGui.EndCombo();
+            }
+            ImGui.SameLine(0, inner);
+            if (DrawParam(game, work, def, ResultPickers.ElementAtOrDefault(type) ?? ResultNumber, ref id, _field - kind - remove - inner, true, is2003))
+                _editArgs[first + i * 2 + 1] = id;
+            ImGui.SameLine(0, inner);
+            bool removed = ImGui.Button("Remove");
+            ImGui.PopID();
+            if (!removed) continue;
+            _editArgs.RemoveRange(first + i * 2, 2);
+            _editArgs[param.Counted]--;
+            return;
+        }
+        FormLabel(count == 0 ? param.Label : "", label);
+        if (!ImGui.Button("Add")) return;
+        _editArgs.InsertRange(first + count * 2, [2, 1]);
+        _editArgs[param.Counted]++;
+    }
+
     private void DrawJson(float label)
     {
         bool pathText = _editArgs[8] == 0, jsonText = _editArgs[2] == 0;
@@ -466,7 +499,7 @@ internal sealed partial class CommandListView
             if (!PlayButton("##play", playing)) return;
             int at = _editCode switch { Cmd.PlayBgm => 1, Cmd.SystemBgm => 2, Cmd.SystemSe => 1, Cmd.AddMoveRoute => 2, _ => 0 };
             int Number(int index, int fallback) => index < _editArgs.Count ? _editArgs[index] : fallback;
-            if (playing) work.Sounds.Stop();
+            if (playing) work.Player(folder).Stop();
             else work.PlaySound(folder, _editText, Number(at, 100), Number(at + 1, 100), Number(at + 2, 50));
         }
         else
@@ -476,48 +509,11 @@ internal sealed partial class CommandListView
         }
     }
 
-    private const int FaceColumns = 38, PlainColumns = 50;
-    private const string Fifty = "00000000000000000000000000000000000000000000000000";
-    private string? _fixedFor;
-    private bool _fixed;
-
     private void DrawMessage()
     {
-        var style = ImGui.GetStyle();
-        var font = ImGuiApp.FixedFont;
-        if (_fixedFor != _editText) (_fixedFor, _fixed) = (_editText, !font.IsNull && Shows(font, _editText));
-        if (_fixed) ImGui.PushFont(font, 0f);
-        float column = _fixed ? ImGui.CalcTextSize(Fifty).X / Fifty.Length : ImGui.GetFontSize() * 0.5f;
-        uint id = ImGui.GetID("##text");
-        ImGui.InputTextMultiline("##text", ref _editText, 4096, new Vector2(_field, ImGui.GetTextLineHeight() * 4f + style.FramePadding.Y * 2f));
-        if (_fixed) ImGui.PopFont();
-
-        var typing = ImGuiP.GetActiveID() == id ? ImGuiP.GetInputTextState(id) : default;
-        float scrolled = typing.IsNull ? 0f : typing.Scroll.X;
-        var children = ImGuiP.GetCurrentWindow().DC.ChildWindows;
-        for (int i = 0; i < children.Size; i++)
-        {
-            var box = children[i];
-            if (box.ChildId != id) continue;
-            var dl = box.DrawList;
-            Vector2 min = box.InnerClipRect.Min, max = box.InnerClipRect.Max;
-            float left = box.Pos.X + style.FramePadding.X - scrolled;
-            uint grey = ImGui.GetColorU32(ImGuiCol.TextDisabled, 0.6f);
-            dl.PushClipRect(min, max, true);
-            foreach (int columns in (ReadOnlySpan<int>)[FaceColumns, PlainColumns])
-            {
-                float x = MathF.Round(left + columns * column);
-                dl.AddRectFilled(new Vector2(x, min.Y), new Vector2(x + 1f, max.Y), grey);
-            }
-            dl.PopClipRect();
-        }
-    }
-
-    private static bool Shows(ImFontPtr font, string text)
-    {
-        foreach (var rune in text.EnumerateRunes())
-            if (rune.Value >= 0x20 && !font.IsGlyphInFont((uint)rune.Value)) return false;
-        return true;
+        var guides = TextGuides.Begin(_editText, TextGuides.Message);
+        ImGui.InputTextMultiline("##text", ref _editText, 4096, new Vector2(_field, ImGui.GetTextLineHeight() * 4f + ImGui.GetStyle().FramePadding.Y * 2f));
+        guides.End("##text");
     }
 
     private void DrawRow(Game game, Workspace work, CommandDef def, Row row, float label, bool is2003, ref string? group, ref bool focus)
@@ -531,6 +527,11 @@ internal sealed partial class CommandListView
         if (lead.Kind == ParamKind.Events)
         {
             DrawEvents(lead, label);
+            return;
+        }
+        if (lead.Kind == ParamKind.Results)
+        {
+            DrawResults(game, work, def, lead, label, is2003);
             return;
         }
         if (lead.Kind == ParamKind.Rest)
@@ -911,6 +912,9 @@ internal sealed partial class CommandListView
     }
 
     private static readonly ParamDef StringChoice = new(0, "", ParamKind.StringVariable, [], []), VariableChoice = new(0, "", ParamKind.Variable, [], []);
+
+    private static readonly ParamDef SwitchChoice = new(0, "", ParamKind.Switch, [], []), ResultNumber = new(0, "", ParamKind.Number, [], []);
+    private static readonly ParamDef[] ResultPickers = [SwitchChoice, VariableChoice, VariableChoice, VariableChoice, StringChoice, VariableChoice];
 
     private void DrawSegment(Game game, Workspace work, CommandDef def, ParamDef param, float width, bool is2003)
     {

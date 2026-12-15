@@ -9,7 +9,7 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class MapsTab
 {
-    private const string EventTab = "Event", EventsTab = "Events", TilesTab = "Tiles", MapTab = "Map";
+    private const string EventTab = "Event", EventsTab = "Events", TilesTab = "Tiles", MapTab = "Map", ConditionsTab = "Conditions";
 
     private string? _tabAsked;
     private string _tabShown = EventTab;
@@ -130,6 +130,12 @@ internal sealed partial class MapsTab
             else DrawMapInfo(game, map);
             ImGui.EndTabItem();
         }
+        if (Tab(ConditionsTab, ConditionsTab, asked))
+        {
+            shown = ConditionsTab;
+            DrawConditions(game, map);
+            ImGui.EndTabItem();
+        }
         ImGui.EndTabBar();
         if (shown == _tabShown) return;
         _tabShown = shown;
@@ -198,8 +204,9 @@ internal sealed partial class MapsTab
         float operations = PageButtons(named);
         ColoredText(Gray, "Page");
         if (HelpHovered())
-            WrappedTooltip("* marks the page the game shows: the last one whose conditions are met, in the open save or a new game. No * means the event doesn't appear at all. " +
-                           "Right-click a page to see the map as if its conditions were met. Reset in Show... undoes that.");
+            WrappedTooltip("* marks the page the game shows: the last one whose conditions are met by the values on the Conditions tab. " +
+                           "No * means the event doesn't appear at all. Right-click a page to see the map as if its conditions were met. " +
+                           "That changes the values on the Conditions tab, where Reset undoes it.");
         ImGui.SameLine(0, inner);
         if (_pagesOf != ev || _pagesActive != active)
         {
@@ -280,7 +287,12 @@ internal sealed partial class MapsTab
         {
             Fact("Conditions", _showsWhen);
             Fact("Trigger", _startsBy);
-            Fact("Graphic", _graphic);
+            FactName("Graphic");
+            if (GraphicPreview(page)) (_pageSettings, _focusGraphic) = (true, true);
+            ImGui.SameLine();
+            ImGui.PushTextWrapPos(0f);
+            ImGui.TextUnformatted(_graphic);
+            ImGui.PopTextWrapPos();
             EndFacts();
         }
         ImGui.Spacing();
@@ -521,6 +533,8 @@ internal sealed partial class MapsTab
             page.CharSet = charSet;
             Commit(map, ev, before, merge: false);
         }
+        if (GraphicPreview(page)) _focusGraphic = true;
+        ImGui.SameLine();
         if (ImGui.Checkbox("Transparent", ref translucent))
         {
             var before = ev.Clone();
@@ -588,11 +602,39 @@ internal sealed partial class MapsTab
     }
 
     private readonly GridCursor _graphicCursor = new();
+    private bool _focusGraphic;
+
+    private void FocusGraphic()
+    {
+        if (!_focusGraphic) return;
+        _focusGraphic = false;
+        ImGui.SetKeyboardFocusHere();
+    }
+
+    private static Vector2 GraphicBox => new(Em(60f / 17f), Em(68f / 17f));
+
+    private bool GraphicPreview(EventPage page)
+    {
+        Vector2 box = GraphicBox, at = ImGui.GetCursorScreenPos();
+        bool clicked = ImGui.InvisibleButton("##graphic_preview", box);
+        var dl = ImGui.GetWindowDrawList();
+        dl.AddRectFilled(at, at + box, Rgba(0, 0, 0));
+        long ticks = work.Settings.AnimateEvents ? (long)(ImGui.GetTime() * 60.0) : 0;
+        if (_scene?.GameSprite(page, ticks) is { } sprite)
+        {
+            float zoom = MathF.Max(1f, MathF.Min(PixelZoom(2f), MathF.Floor(MathF.Min(box.X / sprite.Width, box.Y / sprite.Height))));
+            Sampling.Pixel(dl);
+            MapCanvas.SpriteImage(dl, sprite, page, Snap(at + (box - new Vector2(sprite.Width, sprite.Height) * zoom) * 0.5f), zoom, 255);
+            Sampling.Smooth(dl);
+        }
+        dl.AddOutline(at, at + box, ImGui.GetColorU32(ImGuiCol.Border));
+        return clicked;
+    }
 
     private void DrawGraphicPicker(MapScene scene, Map map, MapEvent ev, EventPage page)
     {
         var dl = ImGui.GetWindowDrawList();
-        float room = ImGui.GetContentRegionAvail().X;
+        float room = ImGui.GetContentRegionAvail().X - (ImGui.GetScrollMaxY() > 0f ? 0f : ImGui.GetStyle().ScrollbarSize);
         uint accent = ImGui.GetColorU32(Theme.AccentActive);
         var mouse = ImGui.GetIO().MousePos;
         if (page.UsesTile)
@@ -605,6 +647,7 @@ internal sealed partial class MapsTab
             int scale = Math.Clamp((int)(room / palette.Width), 1, (int)PixelZoom(2f));
             float cell = TileSet.Size * scale;
             Vector2 origin = ImGui.GetCursorScreenPos(), size = new Vector2(palette.Width, palette.Height) * scale;
+            FocusGraphic();
             ImGui.InvisibleButton("##tile_graphic", size, ImGuiButtonFlags.EnableNav);
             var tiles = _graphicCursor;
             bool keys = tiles.Update(MapScene.PaletteColumns, TileId.UpperCount / MapScene.PaletteColumns);
@@ -636,6 +679,7 @@ internal sealed partial class MapsTab
         {
             float fits = room / sheet.Texture.Width, scale = fits >= 1f ? MathF.Min(MathF.Floor(fits), PixelZoom(2f)) : fits;
             Vector2 origin = ImGui.GetCursorScreenPos(), size = new Vector2(sheet.Texture.Width, sheet.Texture.Height) * scale;
+            FocusGraphic();
             ImGui.InvisibleButton("##sheet_graphic", size, ImGuiButtonFlags.EnableNav);
             var frames = _graphicCursor;
             bool keys = frames.Update(12, 8);
@@ -680,8 +724,10 @@ internal sealed partial class MapsTab
         ClearButton("×##clear_event_filter", "Clear the filter", ref _eventFilter);
 
         string filter = _eventFilter.Trim();
+        bool fresh = false;
         if (_eventRows == null || filter != _eventFilterApplied)
         {
+            fresh = true;
             _eventFilterApplied = filter;
             _eventRows = [.. map.Events.Values.Where(e => filter.Length == 0 ||
                 e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) || e.Id.ToString("0000").Contains(filter, StringComparison.Ordinal))];
@@ -695,7 +741,7 @@ internal sealed partial class MapsTab
         ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
         TextColumn("At", TextWidth(Id(side, ", ", side)));
         TextColumn("Pages", TextWidth("00"));
-        HeadersRow();
+        HeadersRow("map_events", rows, fresh, EventOrder);
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(rows.Count);
         MapEvent? deleted = null;
@@ -738,6 +784,15 @@ internal sealed partial class MapsTab
             }
         }
     }
+
+    private static Comparison<MapEvent>? EventOrder(string column) => column switch
+    {
+        "No." => (a, b) => a.Id.CompareTo(b.Id),
+        "Name" => (a, b) => Natural.Compare(a.Name, b.Name),
+        "At" => (a, b) => a.X.CompareTo(b.X) is var c and not 0 ? c : a.Y.CompareTo(b.Y),
+        "Pages" => (a, b) => a.Pages.Count.CompareTo(b.Pages.Count),
+        _ => null,
+    };
 
     private void ClickRow(List<MapEvent> rows, int row)
     {

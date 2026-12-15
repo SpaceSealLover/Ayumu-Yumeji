@@ -10,6 +10,8 @@ public static partial class CommandForms
 
     public static string[] WordingNames { get; } = Wordings.Split(';');
 
+    public static string[] ResultNames { get; } = ["Switch", "Switch ID", "Variable", "Variable ID", "String", "String ID"];
+
     public static string? RouteFolder(IReadOnlyList<int> args) =>
         args.Count > 1 ? args[1] switch { GraphicAction => "CharSet", SoundAction => "Sound", _ => null } : null;
 
@@ -72,8 +74,11 @@ public static partial class CommandForms
         ";12:Special effects:O(None;Rotation;Sine wave;?Fixed angle);13:Speed:P(0,9+)@12=1;13:Strength:P(0,9+)@12=2;" +
         Operand(angleMode, "13", "Angle", Whole, "@12=3") + ";" + Operand(divisorMode, divisorAt, "Divisor", "N", "@12=3");
 
-    private static string ZoomHeight(string mode, string at) =>
-        $"{mode}:Zoom height:C(Same as zoom;Constant;Variable;Variable ID)?;{at}:+:N(0,2000,%)@{mode}=1;{at}:+:V@{mode}=2;{at}:+:V*@{mode}=3";
+    private static string ZoomHeight(string mode, string at, bool flagged = false)
+    {
+        var (choices, variable, pointer) = flagged ? ("Same as zoom;Constant;;Variable;;Variable ID", 3, 5) : ("Same as zoom;Constant;Variable;Variable ID", 2, 3);
+        return $"{mode}:Zoom height:C({choices})?;{at}:+:N(0,2000,%)@{mode}=1;{at}:+:V@{mode}={variable};{at}:+:V*@{mode}={pointer}";
+    }
 
     private static string Blending(string at) =>
         $"{at}.2:Blending:C(Normal;Multiply;Add;Overlay)?;{at}.3:Flip|Horizontally:B(1)?;{at}.3:Flip|Vertically:B(2)?";
@@ -145,7 +150,7 @@ public static partial class CommandForms
             $"2:X:N({-MostInt},{MostInt})?@1.0=0@5=2", $"3:+Y:N({-MostInt},{MostInt})?@1.0=0@5=2",
             "2:X:V?@1.0=1@5=0,2", "3:+Y:V?@1.0=1@5=0,2", "2:X:V*?@1.0=2@5=0,2", "3:+Y:V*?@1.0=2@5=0,2",
             Operand("1.0", "2", "X", Whole, "@5=1,3", Modes, false, "?"), Operand("1.1", "3", "Y", Whole, "@5=1,3", Modes, false, "?"),
-            Operand("1.3", "4", "Direction", "C(Retain;Up;Right;Down;Left)", "", Modes, false, "?"),
+            Added("1.3", "4", "Direction", "C(Retain;Up;Right;Down;Left)!", "", "Direction"),
             "5:Options|Individual X and Y:B(1)?", "5:Options|Relative:B(2)?",
         ];
         return string.Join(';', rows);
@@ -191,7 +196,7 @@ public static partial class CommandForms
         3027;File@CharSet#2;{MoveRouteStep()}
         3028;;{Operand("0.0", "1", "Picture", Picture)};{Operand("0.1", "2", "X")};{Operand("0.2", "3", "Y")};{Operand("0.3", "4", "Width")};{Operand("0.4", "5", "Height")};8:Source tiles:O(Single;Range);{Operand("0.5", "6", "Tile", "N", "@8=0")};{Bound("0.5", "6", "First variable", "@8=1")};9:Layer:O(Lower;Upper);{Operand("0.6", "10", "Tileset", "L(current map)")};{Operand("0.7", "11", "Pattern", $"N(-1,{MostInt})")};7:Options|Disable autotile:B(1);7:Options|Clear first:B(2)
         3029;;{Operand("0", "2", "Common event", "E(none)")};1:Options|Watch \e in text:B(1);1:Options|Watch window opening:B(2);1:Options|Watch window closing:B(4);1:Options|Watch character drawing:B(8);3:System variables:V<*;4:System strings:Str<;5:User variables:V<*;6:User strings:Str<
-        3030;Script*;{Wording("0", "1", "Source")};*@0=0;4:Results:N(0,{MostInt});5::Rest@4=*
+        3030;Script*;{Wording("0", "1", "Source")};*@0=0;5:Results:Results(4)
         3032;;{ZoomScreen()}
         3033;;{ConsoleWindow()}
         """;

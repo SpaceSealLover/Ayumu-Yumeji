@@ -14,6 +14,17 @@ public static class PlayerLimits
 
 public enum Measure { None, Variable, Money, Items, Level, Hp, Mp, Parameter, Picture }
 
+[Flags]
+public enum Players { None = 0, RpgRt = 1, EasyRpg = 2 }
+
+public readonly record struct Feature(int Maniac = 0, bool EasyRpgSkips = false, bool EasyRpgOnly = false, bool Unreleased = false, bool Newer = false,
+                                      bool NewerOrManiac = false, bool EasyRpgAnyway = false)
+{
+    public Feature With(Feature other) => new(Math.Max(Maniac, other.Maniac), EasyRpgSkips || other.EasyRpgSkips, EasyRpgOnly || other.EasyRpgOnly,
+                                              Unreleased || other.Unreleased, Newer || other.Newer, NewerOrManiac || other.NewerOrManiac,
+                                              EasyRpgAnyway && other.EasyRpgAnyway);
+}
+
 public sealed class RuntimeLimits
 {
     private static readonly Dictionary<Measure, (int Rpg2000, int Rpg2003)> OfficialLimits = new()
@@ -43,115 +54,252 @@ public sealed class RuntimeLimits
 
     public static readonly Measure[] Curves = [Measure.Hp, Measure.Mp, Measure.Parameter, Measure.Parameter, Measure.Parameter, Measure.Parameter];
 
+    public static readonly (string Key, string Name)[] Engines =
+    [
+        ("rpg2k", "RPG Maker 2000"), ("rpg2kv150", "RPG Maker 2000 1.50"), ("rpg2ke", "RPG Maker 2000 English"),
+        ("rpg2k3", "RPG Maker 2003"), ("rpg2k3v105", "RPG Maker 2003 1.05"), ("rpg2k3e", "RPG Maker 2003 English"),
+    ];
+
+    public const string PlayerFile = "EasyRPG.ini", PatchSection = "Patch";
+
+    public static readonly string[] PatchKeys =
+    [
+        "EasyRPG", "DynRPG", "Maniac", "CommonThisEvent", "PicUnlock", "KeyPatch", "RPG2k3Commands", "AntiLagSwitch", "DirectMenu", "BetterAEP",
+        "PowerMode2003", "EncounterAlert.Switch", "EncounterAlert.Var", "MonSca.MaxHP", "MonSca.MaxSP", "MonSca.Attack", "MonSca.Defense",
+        "MonSca.Spirit", "MonSca.Agility", "MonSca.Experience", "MonSca.Money", "MonSca.ItemId", "MonSca.ItemDropRate", "MonSca.LevelScaling",
+        "MonSca.Plus", "EXPlus.VarExpBoost", "EXPlus.VarActorInParty", "GuardRevamp.NormalDefense", "GuardRevamp.StrongDefense",
+    ];
+
+    private const int OldManiac = 200128, RewrittenManiac = 211010;
+
     public static Measure Of(string structName, string field) => Fields.GetValueOrDefault((structName, field));
 
     public static int Official(Measure measure, bool is2003) => is2003 ? OfficialLimits[measure].Rpg2003 : OfficialLimits[measure].Rpg2000;
 
     private enum Build { Unknown, Legacy, Updated, English }
 
-    private readonly Dictionary<Measure, int> _own = [], _easy = [];
-    private int _easyLeast;
-    private bool _runsNewer;
-    private readonly Dictionary<(Measure, bool, bool), (string Line, string Text)> _notes = [];
+    private sealed class Runtime
+    {
+        public bool Is2003;
+        public Build Build;
+        public int Maniac;
+        public bool Extensions, Commands2003E;
+        public readonly Dictionary<Measure, int> Most = [];
+        public int Least;
+    }
 
-    private string Engine { get; init; } = "";
+    private readonly Runtime _own = new(), _easy = new();
+    private readonly Dictionary<(Measure, bool, bool, bool), (string Line, string Text)> _notes = [];
+    private readonly Dictionary<(Feature, bool), string?> _says = [];
+
+    public Players Targets { get; private init; }
+
+    public bool HasRpgRt { get; private init; }
+
+    public string RpgRtName { get; private init; } = "";
+
+    public IReadOnlyDictionary<string, int> Detected { get; private init; } = new Dictionary<string, int>();
 
     public bool Maniac { get; private init; }
 
-    public bool EasyRpg { get; private init; }
-
     public bool Commands2003 { get; private init; }
+
+    private bool Own => (Targets & Players.RpgRt) != 0;
+
+    private bool Easy => (Targets & Players.EasyRpg) != 0;
 
     public static RuntimeLimits Detect(Game game)
     {
-        var ini = Game.ReadIni(game.FileOf("EasyRPG.ini"), out _);
+        var ini = game.Ini(PlayerFile);
+        string? Get(string section, string key) => ini.Get(section, key, game.IniEncoding);
+        string? enginePath = Get("Game", "EnginePath") is { Length: > 0 } named ? named : null;
         var exe = game.FileOf("RPG_RT.exe") is { } path ? Exe.Read(path) : null;
-        bool is2003 = game.Database.Is2003, unknown = false;
-        var build = Build.Unknown;
-        foreach (var named in (ReadOnlySpan<(bool, Build)?>)[Named(ini.GetValueOrDefault("engine")), exe?.Engine])
-            if (named is (var engine, var made) && made > build) (is2003, build) = (engine, made);
-        if (build == Build.Unknown) (build, unknown) = (Build.English, true);
-        bool On(string key) => ini.GetValueOrDefault(key) is { Length: > 0 } value && value != "0" && !value.Equals("false", StringComparison.OrdinalIgnoreCase);
-        bool maniacs = exe?.Maniacs > 0 || On("maniac") || game.FileOf("accord.dll") != null, dynRpg = game.FileOf("dynloader.dll") != null || On("dynrpg");
+        var probe = enginePath != null ? game.FileOf(enginePath) is { } other ? Exe.Read(other) : null : exe;
+        bool overridden = Array.Exists(PatchKeys, key => Get(PatchSection, key) != null);
+        bool Tick(string key) => Get(PatchSection, key)?.Trim().ToLowerInvariant() is "1" or "true" or "yes" or "on";
+        bool Has(string file) => game.FileOf(file) != null;
+
+        var easyEngine = Named(Get("Game", "Engine"));
+        bool engineFromExe = easyEngine == null && probe is { IsEasyRpg: false, Engine: not null };
+        easyEngine ??= engineFromExe ? probe!.Engine : null;
+        var detected = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (engineFromExe && probe!.Maniac > 0) detected["Maniac"] = probe.Stated > 0 ? probe.Stated : 1;
+        else if (Has("accord.dll")) detected["Maniac"] = 1;
+        if (Has("dynloader.dll")) detected["DynRPG"] = 1;
+        if (Has("harmony.dll")) detected["KeyPatch"] = 1;
+        if (Has("warp.dll")) detected["PowerMode2003"] = 1;
+        int easyManiac = overridden ? Leading(Get(PatchSection, "Maniac")) : detected.GetValueOrDefault("Maniac");
+
+        bool hasOwn = exe is { IsEasyRpg: false };
+        bool is2003 = game.Database.Is2003, unknown = exe?.Engine == null;
+        var build = Build.English;
+        if (exe?.Engine is var (engine, made)) (is2003, build) = (engine, made);
+        int ownManiac = exe?.Maniac > 0 ? exe.Maniac : hasOwn && is2003 && Has("accord.dll") ? int.MaxValue : 0;
+
+        var found = Players.None;
+        if (hasOwn) found |= Players.RpgRt;
+        if (!hasOwn || game.IsEasyRpg || Has(PlayerFile) || Has("Player.exe") || Has("EasyRPG Player.exe") || Has("easyrpg-player.exe")) found |= Players.EasyRpg;
+        var chosen = (game.Players ?? found) & (hasOwn ? Players.RpgRt | Players.EasyRpg : Players.EasyRpg);
+        if (chosen == Players.None) chosen = Players.EasyRpg;
 
         var limits = new RuntimeLimits
         {
-            Engine = is2003 ? "RPG Maker 2003" : "RPG Maker 2000", Maniac = maniacs, EasyRpg = On("easyrpg"),
-            Commands2003 = game.Database.Is2003 || On("rpg2k3commands"),
+            Targets = chosen, HasRpgRt = hasOwn, Detected = detected,
+            RpgRtName = hasOwn ? NameOf(unknown ? null : (is2003, build), ownManiac) : "",
+            Maniac = (chosen & Players.RpgRt) != 0 && ownManiac > 0 || (chosen & Players.EasyRpg) != 0 && easyManiac > 0,
+            Commands2003 = game.Database.Is2003 || Tick("RPG2k3Commands"),
         };
-        foreach (var (measure, (of2000, of2003)) in OfficialLimits) limits._own[measure] = limits._easy[measure] = is2003 ? of2003 : of2000;
-        limits._own[Measure.Picture] = build switch
+        var (own, easy) = (limits._own, limits._easy);
+        (own.Is2003, own.Build, own.Maniac) = (is2003, build, ownManiac);
+        var (easy2003, easyBuild) = easyEngine ?? (game.Database.Is2003 && !Has("ultimate_rt_eb.dll") ? (true, Build.Legacy) : (game.Database.Is2003, Build.English));
+        (easy.Is2003, easy.Build, easy.Maniac, easy.Extensions) = (easy2003, easyBuild, easyManiac, Tick("EasyRPG"));
+        easy.Commands2003E = easy2003 && easyBuild == Build.English || Tick("RPG2k3Commands");
+        own.Commands2003E = is2003 && build == Build.English || ownManiac > 0;
+
+        foreach (var (measure, (of2000, of2003)) in OfficialLimits)
+            (own.Most[measure], easy.Most[measure]) = (is2003 ? of2003 : of2000, easy2003 ? of2003 : of2000);
+        bool dynRpg = Has("dynloader.dll");
+        own.Most[Measure.Picture] = unknown ? 1000 : build switch
         {
             Build.Legacy => is2003 ? 40 : 20,
             Build.Updated => is2003 && dynRpg ? 2000 : 50,
             _ => 1000,
         };
-        limits._easy[Measure.Picture] = PlayerLimits.MostInt;
+        easy.Most[Measure.Picture] = PlayerLimits.MostInt;
+        own.Least = -own.Most[Measure.Variable];
         var system = game.Database.Single(DbSections.System);
         var fields = LcfSchema.Struct("System");
         int Easy(string key) => LcfValue.Int(system, fields.Field(key)!, game.Database.Is2003);
-        limits._easyLeast = Easy("easyrpg_variable_min_value") is var least && least != 0 ? least : -limits._easy[Measure.Variable];
+        easy.Least = Easy("easyrpg_variable_min_value") is var least && least != 0 ? least : -easy.Most[Measure.Variable];
         foreach (var (measure, field) in EasyRpgFields)
-            if (Easy(field) is var raised && raised != -1 && (measure != Measure.Variable || raised != 0)) limits._easy[measure] = raised;
-        limits.Raise(StatDelimiter, exe?.StatDelimiter == true, unknown);
-        limits.Raise(ItalianPatch, exe?.Italian == true, unknown && is2003);
-        if (maniacs || unknown && is2003) limits._own[Measure.Variable] = limits._own[Measure.Picture] = PlayerLimits.MostInt;
-        if (maniacs) (limits._easy[Measure.Variable], limits._easyLeast) = (PlayerLimits.MostInt, -PlayerLimits.MostInt);
-        limits._runsNewer = is2003 && build >= Build.English || maniacs || On("rpg2k3commands");
+            if (Easy(field) is var raised && raised != -1 && (measure != Measure.Variable || raised != 0)) easy.Most[measure] = raised;
+        limits.Raise(StatDelimiter, exe?.StatDelimiter == true, probe?.StatDelimiter == true, unknown);
+        limits.Raise(ItalianPatch, exe?.Italian == true, probe?.Italian == true, unknown && is2003);
+        if (ownManiac > 0 || unknown && is2003) (own.Most[Measure.Variable], own.Most[Measure.Picture], own.Least) = (PlayerLimits.MostInt, PlayerLimits.MostInt, -PlayerLimits.MostInt);
+        if (easyManiac > 0) (easy.Most[Measure.Variable], easy.Least) = (PlayerLimits.MostInt, -PlayerLimits.MostInt);
         return limits;
     }
 
-    private void Raise((Measure Measure, int Most)[] patch, bool found, bool could)
+    private void Raise((Measure Measure, int Most)[] patch, bool own, bool easy, bool could)
     {
-        if (!found && !could) return;
         foreach (var (measure, most) in patch)
         {
-            _own[measure] = Math.Max(_own[measure], most);
-            if (!found) continue;
-            _easy[measure] = Math.Max(_easy[measure], most);
-            if (measure == Measure.Variable) _easyLeast = Math.Min(_easyLeast, -most);
+            if (own || could) _own.Most[measure] = Math.Max(_own.Most[measure], most);
+            if (measure == Measure.Variable && (own || could)) _own.Least = Math.Min(_own.Least, -most);
+            if (!easy) continue;
+            _easy.Most[measure] = Math.Max(_easy.Most[measure], most);
+            if (measure == Measure.Variable) _easy.Least = Math.Min(_easy.Least, -most);
         }
     }
 
-    public int Most(Measure measure) => _easy[measure];
+    private static int Leading(string? text)
+    {
+        var digits = (text ?? "").Trim().TakeWhile(char.IsAsciiDigit).ToArray();
+        return digits.Length > 0 && int.TryParse(digits, out int value) ? value : 0;
+    }
+
+    private static string NameOf((bool Is2003, Build Build)? engine, int maniac)
+    {
+        string name = engine is var (is2003, build) ? Array.Find(Engines, e => Named(e.Key) == (is2003, build)).Name : "RPG Maker";
+        if (maniac == 0) return name;
+        string era = maniac switch
+        {
+            int.MaxValue => "",
+            OldManiac => " from 2020/01/28 or earlier",
+            RewrittenManiac => " from 2021",
+            _ => " from " + Date(maniac),
+        };
+        return $"RPG Maker 2003 with the Maniac Patch{era}";
+    }
+
+    private static string Date(int version) => $"20{version / 10000:00}/{version / 100 % 100:00}/{version % 100:00}";
+
+    public int Most(Measure measure) => _easy.Most[measure];
 
     public string? Note(Measure measure, long value) => Find(measure, value)?.Text;
 
     public string? Line(Measure measure, long value) => Find(measure, value)?.Line;
 
-    public string? Newer(bool used) => used && !_runsNewer
-        ? "Neither this game's RPG_RT nor EasyRPG Player runs this. It needs RPG_RT 1.10 or later, or RPG Maker 2003 commands ticked in Player settings on the Game tab."
-        : null;
+    public string? Runs(Feature feature) => Says(feature, false);
 
-    private const string ManiacNote = "Only the Maniac Patch runs this. EasyRPG Player runs it with Maniac Patch ticked in Player settings on the Game tab.";
+    public string? Uses(Feature feature) => Says(feature, true);
 
-    private const string ManiacOnlyNote = "Only the Maniac Patch runs this. EasyRPG Player doesn't.";
+    private enum Why { None, EasyRpgOnly, Maniac, LaterManiac, Newer, ManiacOff, ExtensionsOff, Commands2003Off, Unreleased, Unsupported }
 
-    private const string UnreleasedNote = "Only EasyRPG Player runs this, and no released version does yet.";
+    private Why OwnLacks(Feature feature) =>
+        feature.EasyRpgOnly || feature.Unreleased ? Why.EasyRpgOnly
+        : feature.Maniac > 0 && _own.Maniac == 0 ? Why.Maniac
+        : feature.Maniac > _own.Maniac ? Why.LaterManiac
+        : (feature.Newer || feature.NewerOrManiac) && !_own.Commands2003E ? Why.Newer
+        : Why.None;
 
-    public string? Missing(int code) =>
-        CommandEdit.Unreleased(code) ? UnreleasedNote
-        : CommandEdit.IsManiac(code) && !Maniac ? (CommandEdit.OnlyManiacRuns(code) ? ManiacOnlyNote : ManiacNote)
-        : CommandEdit.IsEasyRpg(code) && !EasyRpg ? "Only EasyRPG Player runs this, with EasyRPG extensions ticked in Player settings on the Game tab."
-        : null;
+    private Why EasyLacks(Feature feature) =>
+        feature.Unreleased ? Why.Unreleased
+        : feature.EasyRpgSkips ? Why.Unsupported
+        : feature.EasyRpgOnly && !_easy.Extensions ? Why.ExtensionsOff
+        : feature.Maniac > 0 && _easy.Maniac == 0 && !feature.EasyRpgAnyway ? Why.ManiacOff
+        : (feature.Newer || feature.NewerOrManiac && _easy.Maniac == 0) && !_easy.Commands2003E ? Why.Commands2003Off
+        : Why.None;
 
-    public string? ManiacOnly(bool used) => used && !Maniac ? ManiacNote : null;
+    private string? Says(Feature feature, bool uses)
+    {
+        if (_says.TryGetValue((feature, uses), out string? said)) return said;
+        var own = Own ? OwnLacks(feature) : Why.None;
+        var easy = Easy ? EasyLacks(feature) : Why.None;
+        if (own == Why.None && easy == Why.None) return _says[(feature, uses)] = null;
+        string verb = uses ? "use" : "run";
+        string text = (own != Why.None, easy != Why.None) switch
+        {
+            (true, true) => $"Neither this game's RPG_RT nor EasyRPG Player {verb}s this.",
+            (true, false) => $"This game's RPG_RT doesn't {verb} this.",
+            _ => $"EasyRPG Player doesn't {verb} this.",
+        };
+        string? ownHint = own switch
+        {
+            Why.EasyRpgOnly when !Easy => feature.Unreleased ? $"No released version of EasyRPG Player {verb}s it yet." : $"Only EasyRPG Player {verb}s it.",
+            Why.Maniac or Why.LaterManiac when feature.Maniac > 1 => $"It needs the Maniac Patch from {Date(feature.Maniac)} or later.",
+            Why.Maniac => "It needs the Maniac Patch.",
+            Why.Newer => "It needs RPG_RT 1.10 or later.",
+            _ => null,
+        };
+        string? easyHint = easy switch
+        {
+            Why.ManiacOff => $"EasyRPG Player {verb}s it with Maniac Patch ticked in Player settings on the Game tab.",
+            Why.ExtensionsOff => $"EasyRPG Player {verb}s it with EasyRPG extensions ticked in Player settings on the Game tab.",
+            Why.Commands2003Off => $"EasyRPG Player {verb}s it with RPG Maker 2003 commands ticked in Player settings on the Game tab.",
+            Why.Unreleased => $"No released version of EasyRPG Player {verb}s it yet.",
+            _ => null,
+        };
+        foreach (string? hint in (ReadOnlySpan<string?>)[ownHint, easyHint])
+            if (hint != null) text += " " + hint;
+        return _says[(feature, uses)] = text;
+    }
 
     private (string Line, string Text)? Find(Measure measure, long value)
     {
         if (measure == Measure.None) return null;
         bool below = value < 0;
-        int own = _own[measure];
-        if (below ? value >= -own : value <= own) return null;
-        bool easy = below ? value >= _easyLeast : value <= _easy[measure];
-        if (_notes.TryGetValue((measure, below, easy), out var note)) return note;
-        string limit = (below ? -own : own).ToString("N0", CultureInfo.InvariantCulture), way = below ? "lower" : "higher";
-        string line = $"{Engine}'s own player stops at {limit}.";
-        return _notes[(measure, below, easy)] = (line, line + " " +
-            (easy ? $"Only EasyRPG Player goes {way}." : $"EasyRPG Player goes {way} when the game raises its limit."));
+        long Bound(Runtime runtime) => below ? measure == Measure.Variable ? runtime.Least : -runtime.Most[measure] : runtime.Most[measure];
+        bool Fails(Runtime runtime) => below ? value < Bound(runtime) : value > Bound(runtime);
+        bool own = Own && Fails(_own), easy = Easy && Fails(_easy);
+        if (!own && !easy) return null;
+        if (_notes.TryGetValue((measure, below, own, easy), out var known)) return known;
+        string Limit(Runtime runtime) => Bound(runtime).ToString("N0", CultureInfo.InvariantCulture);
+        string way = below ? "lower" : "higher";
+        string line = (own, easy) switch
+        {
+            (true, true) when Bound(_own) == Bound(_easy) => $"This game's RPG_RT and EasyRPG Player stop at {Limit(_own)}.",
+            (true, true) => $"This game's RPG_RT stops at {Limit(_own)} and EasyRPG Player at {Limit(_easy)}.",
+            (true, false) => $"This game's RPG_RT stops at {Limit(_own)}.",
+            _ => $"EasyRPG Player stops at {Limit(_easy)}.",
+        };
+        string more = !easy && Easy ? $" EasyRPG Player goes {way}."
+                    : easy && Array.Exists(EasyRpgFields, f => f.Measure == measure) ? $" EasyRPG Player goes {way} when the game raises its limit."
+                    : "";
+        return _notes[(measure, below, own, easy)] = (line, line + more);
     }
 
-    private static (bool, Build)? Named(string? engine) => engine?.ToLowerInvariant() switch
+    private static (bool, Build)? Named(string? engine) => engine?.Trim().ToLowerInvariant() switch
     {
         "rpg2k" or "2000" => (false, Build.Legacy),
         "rpg2kv150" or "2000v150" => (false, Build.Updated),
@@ -162,7 +310,7 @@ public sealed class RuntimeLimits
         _ => null,
     };
 
-    private sealed record Exe((bool, Build)? Engine, int Maniacs, bool StatDelimiter, bool Italian)
+    private sealed record Exe((bool, Build)? Engine, int Maniac, int Stated, bool StatDelimiter, bool Italian, bool IsEasyRpg = false)
     {
         public static Exe? Read(string path)
         {
@@ -210,7 +358,7 @@ public sealed class RuntimeLimits
                     int at = U32(resources + leaf.Data) - resourcesAt + resources, size = U32(resources + leaf.Data + 4);
                     if (at >= 0 && size > 0 && at + size <= b.Length) info = b.AsSpan(at, size);
                 }
-            if (info.IndexOf(Encoding.Unicode.GetBytes("EasyRPG Player")) >= 0) return new(null, 0, false, false);
+            if (info.IndexOf(Encoding.Unicode.GetBytes("EasyRPG Player")) >= 0) return new(null, 0, 0, false, false, true);
 
             int[]? version = null;
             if (info.IndexOf((ReadOnlySpan<byte>)[0xBD, 0x04, 0xEF, 0xFE]) is >= 0 and var sign && sign + 24 <= info.Length)
@@ -218,15 +366,17 @@ public sealed class RuntimeLimits
                 int high = BitConverter.ToInt32(info[(sign + 16)..]), low = BitConverter.ToInt32(info[(sign + 20)..]);
                 version = [high >> 16 & 0xFF, high & 0xFF, low >> 16 & 0xFF, low & 0xFF];
             }
-            int maniacs = 0;
+            int stated = 0;
             if (info.IndexOf(Encoding.Unicode.GetBytes("Maniacs, v")) is >= 0 and var mark)
             {
                 var after = info[(mark + 20)..];
                 string digits = Encoding.Unicode.GetString(after[..Math.Min(12, after.Length & ~1)]);
-                maniacs = int.TryParse(string.Concat(digits.Where(char.IsAsciiDigit)), out int number) ? number : 0;
+                stated = int.TryParse(string.Concat(digits.Where(char.IsAsciiDigit)), out int number) ? number : 0;
             }
+            int maniac = stated;
 
             (bool, Build)? engine;
+            bool hacked = version is [1, 1, 2, 1];
             if (version == null)
                 engine = logos switch
                 {
@@ -235,12 +385,13 @@ public sealed class RuntimeLimits
                     1 => (false, Build.Updated),
                     _ => null,
                 };
-            else if (logos == 0 && version is [1, 1, 2, 1] && code == 0 && cherry == 0)
+            else if (logos == 0)
             {
-                engine = (true, Build.English);
-                if (maniacs == 0 && geep > 0) maniacs = 1;
+                engine = hacked && code == 0 && cherry == 0 ? (true, Build.English) : null;
+                if (engine != null && maniac == 0) maniac = RewrittenManiac;
             }
             else
+            {
                 engine = logos != 1 ? null : (version[0], version[1], version[2]) switch
                 {
                     (1, 6, _) => (false, Build.English),
@@ -249,11 +400,13 @@ public sealed class RuntimeLimits
                     (1, 1, _) => (true, Build.English),
                     _ => null,
                 };
+                if (engine != null && hacked && maniac == 0 && (geep > 0 || cherry > 0x10000)) maniac = OldManiac;
+            }
 
             bool At(int offset, string text) =>
                 codeAt + offset + text.Length <= b.Length && b.AsSpan(codeAt + offset, text.Length).SequenceEqual(Encoding.ASCII.GetBytes(text));
             bool statDelimiter = code switch { 0x9CC00 => At(0x07DAA6, "XXX"), 0xC8E00 => At(0x09D279, "XXX"), 0xC9000 => At(0x09C5AD, "XXX"), _ => false };
-            return new(engine, maniacs, statDelimiter, code == 0xC8E00 && At(0x08EBE0, "NoTitolo"));
+            return new(engine, maniac, stated, statDelimiter, code == 0xC8E00 && At(0x08EBE0, "NoTitolo"));
         }
     }
 }

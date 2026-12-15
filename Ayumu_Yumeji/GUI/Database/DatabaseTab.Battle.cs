@@ -21,7 +21,7 @@ internal sealed partial class DatabaseTab
     private readonly PlacePicker _battlePlace = new();
     private int _battleActor = 1;
     private (int Actor, Vector2 Grip, int X, int Y) _battleDrag;
-    private readonly List<int> _battleActors = [];
+    private readonly List<int> _battleActors = [], _commandRows = [];
     private (Database? Of, int Version) _battleActorsFor;
     private int _battleCount;
     private string _battlePlaceLine = "";
@@ -80,11 +80,19 @@ internal sealed partial class DatabaseTab
             NumberColumn("No.", count);
             ControlColumn("Name", NumberWidth, stretch: true);
             ControlColumn("Type", Em(9f));
-            HeadersRow();
-            for (int number = 1; number <= count; number++)
+            _commandRows.Clear();
+            foreach (int number in commands.Keys)
+                if (number >= 1) _commandRows.Add(number);
+            HeadersRow("battle_commands", _commandRows, true, column => column switch
             {
-                if (!commands.TryGetValue(number, out var record)) continue;
-                var command = _form.On(def, record);
+                "No." => (a, b) => a.CompareTo(b),
+                "Name" => (a, b) => Natural.Compare(_form.Str(def, commands[a], "name"), _form.Str(def, commands[b], "name")),
+                "Type" => (a, b) => _form.Int(def, commands[a], "type").CompareTo(_form.Int(def, commands[b], "type")),
+                _ => null,
+            });
+            foreach (int number in _commandRows)
+            {
+                var command = _form.On(def, commands[number]);
                 ImGui.PushID(number);
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
@@ -134,7 +142,8 @@ internal sealed partial class DatabaseTab
     private void DrawBattlePlaces(Database db, bool manual, float height)
     {
         var table = db.Table(DbSections.Actors);
-        if (_battleActorsFor != (db, db.Version))
+        bool fresh = _battleActorsFor != (db, db.Version);
+        if (fresh)
         {
             _battleActorsFor = (db, db.Version);
             _battleActors.Clear();
@@ -153,7 +162,13 @@ internal sealed partial class DatabaseTab
             ImGui.TableSetupColumn("Actor", ImGuiTableColumnFlags.WidthStretch);
             ControlColumn("X", NumberFits(ShortNumberWidth, -PlayerLimits.MostInt, PlayerLimits.MostInt));
             ControlColumn("Y", NumberFits(ShortNumberWidth, -PlayerLimits.MostInt, PlayerLimits.MostInt));
-            HeadersRow();
+            HeadersRow("battle_places", _battleActors, fresh, column => column switch
+            {
+                "Actor" => (a, b) => a.CompareTo(b),
+                "X" => (a, b) => _form.Int(def, table[a], "battle_x").CompareTo(_form.Int(def, table[b], "battle_x")),
+                "Y" => (a, b) => _form.Int(def, table[a], "battle_y").CompareTo(_form.Int(def, table[b], "battle_y")),
+                _ => null,
+            });
             var clipper = ImGui.ImGuiListClipper();
             clipper.Begin(_battleActors.Count);
             while (clipper.Step())

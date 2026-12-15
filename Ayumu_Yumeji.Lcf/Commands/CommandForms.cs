@@ -7,7 +7,7 @@ public enum ParamKind
 {
     Number, Flag, Choice, Options, Slider, Time, Switch, Variable, Item, Actor, Skill, State, CommonEvent, Animation, Tileset,
     Target, Event, Troop, Place, Square, Tile, Class, BattleCommand, Terrain,
-    TintSample, FlashSample, StringVariable, Events, Rest, Part, Segment, Expression, ExpressionTail, ExpressionList,
+    TintSample, FlashSample, StringVariable, Events, Results, Rest, Part, Segment, Expression, ExpressionTail, ExpressionList,
 }
 
 public readonly record struct Slot(int Index, int Nibble = -1, int Shift = -1, int Width = 1)
@@ -87,6 +87,7 @@ public sealed record ParamDef(int Index, string Label, ParamKind Kind, string[] 
         {
             ParamKind.Events => Math.Clamp(Counted < args.Count ? args[Counted] : 0, 0, Math.Max(0, args.Count - At(args))),
             ParamKind.Expression => Math.Clamp(At(args) is >= 1 and var at && at - 1 < args.Count ? args[at - 1] : 0, 0, Math.Max(0, args.Count - At(args))),
+            ParamKind.Results => Math.Clamp(Counted < args.Count ? args[Counted] : 0, 0, Math.Max(0, (args.Count - At(args)) / 2)) * 2,
             ParamKind.ExpressionTail or ParamKind.ExpressionList => Math.Max(0, args.Count - At(args)),
             _ => Span,
         };
@@ -108,10 +109,15 @@ public sealed record CommandDef(int Code, string TextLabel, string TextFolder, b
     public int TextAfter { get; init; }
     public Condition[][] TextWhen { get; init; } = [];
 
+    public bool Covered(ParamDef param, IReadOnlyList<int> args) =>
+        Array.Exists(Params, other => !other.Maniac && other.Used(args) && other.Index <= param.Index && param.Index < other.Index + other.Span);
+
+    public bool ManiacOnly(ParamDef param, IReadOnlyList<int> args) =>
+        param.Maniac && (param.Nibble > 0 || param.Mask != 0 || !Covered(param, args)) && param.ManiacHeld(args);
+
     public bool HoldsManiac(IReadOnlyList<int> args) =>
         Array.Exists(Params, param => param.Used(args) &&
-            (param.Maniac && (param.Nibble > 0 || param.Mask != 0 || !Array.Exists(Params, other => !other.Maniac && other.Index <= param.Index && param.Index < other.Index + other.Span))
-                && param.ManiacHeld(args)
+            (ManiacOnly(param, args)
              || param.Kind == ParamKind.Choice && param.ChoiceManiac.ElementAtOrDefault(param.Read(args) - param.First)));
 
     public bool TextAdded => TextLabel.Length == 0 && TextFolder.Length == 0 && !Lines;
@@ -259,7 +265,7 @@ public static partial class CommandForms
         11050;;0:Power:P(1,9+);1:Speed:P(1,9+);2:Time:N(0,{{Tenths}},x0.1 sec);3:Options|Wait for completion:B;4::O(Shake once;Start shake;End shake)!
         11060;;0:Operation:C(Fix;Unfix;Shift position;Return to origin;?Shift by pixels;?Shift by pixels over time;?Move to pixel;?Move to pixel over time);1:Direction:O(Up;Right;Down;Left)@0=2;2:Distance:N({{-PanSquares}},{{PanSquares}})@0=2;3:Speed:C(=1;1: x8 slower;2: x4 slower;3: x2 slower;4: Normal;5: x2 faster;6: x4 faster)@0=2,3;4:Option|Wait for completion:B@0=2,3;{{PixelScroll()}}
         11070;;0:Type:O(None;Rain;Snow;!Mist;!Sandstorm);1:Power:O(Weak;Medium;Strong)
-        11110;Picture graphic@Picture;0:Number:N(1,#)@17.0=0;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=0;0:Number:V@17.0=1;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=1;0:Number:V*@17.0=2;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=2;{{Wording("17.2", "30", "File name", "", "?")}};*@17.2=0;18:Replace last>chars:N(0,99)!!;19:with value of variable:V(none)!!;1.0x2:Display position:O(Constant;Variable);2:X:N({{-MostInt}},{{MostInt}})@1.0x2=0;3:+Y:N({{-MostInt}},{{MostInt}})@1.0x2=0;2:X:V@1.0x2=1;3:Y:V@1.0x2=1;1.2x2:Origin:C({{Origins}})?;4:|Scroll picture with map:B;7:{Transparent color||Use transparent color}:O(No;Yes)/1>-1;5:Zoom:N(0,2000,%)@20.0=0;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=0;5:Zoom:V@20.0=1;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=1;5:Zoom:V*@20.0=2;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=2;{{ZoomHeight("20.1", "31")}};6:Transparency:N(0,100,%)@21=0;21:+:O(Constant;Variable)!!@21=0;6:Transparency:V@21=1;21:+:O(Constant;Variable)!!@21=1;{{Tone("16.0", "16.1", "15")}};{{Blending("14")}};22:Spritesheet|Columns:N(0,{{MostShort}})!!;23:+Rows:N(0,{{MostShort}})!!;24:Spritesheet|Frame:O(Constant;Variable;Animated)!!@22=*;25:Spritesheet|:N(1,{{MostShort}})^1!!@22=*@24=0;25:Spritesheet|:V!!@22=*@24=1;25:Spritesheet|Speed:N(1,{{MostByte}},frames per second)!!@22=*@24=2;26:Option|Play once:B!!@22=*@24=2;{{Layers(27, "!!")}};{{Affects(29, "!!")}}
+        11110;Picture graphic@Picture;0:Number:N(1,#)@17.0=0;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=0;0:Number:V@17.0=1;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=1;0:Number:V*@17.0=2;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=2;{{Wording("17.2", "30", "File name", "", "?")}};*@17.2=0;18:Replace last>chars:N(0,99)!!;19:with value of variable:V(none)!!;1.0x2:Display position:O(Constant;Variable);2:X:N({{-MostInt}},{{MostInt}})@1.0x2=0;3:+Y:N({{-MostInt}},{{MostInt}})@1.0x2=0;2:X:V@1.0x2=1;3:Y:V@1.0x2=1;1.2x2:Origin:C({{Origins}})?;4:|Scroll picture with map:B;7:{Transparent color||Use transparent color}:O(No;Yes)/1>-1;5:Zoom:N(0,2000,%)@20.0=0;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=0;5:Zoom:V@20.0=1;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=1;5:Zoom:V*@20.0=2;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=2;{{ZoomHeight("20.1", "31", flagged: true)}};6:Transparency:N(0,100,%)@21=0;21:+:O(Constant;Variable)!!@21=0;6:Transparency:V@21=1;21:+:O(Constant;Variable)!!@21=1;{{Tone("16.0", "16.1", "15")}};{{Blending("14")}};22:Spritesheet|Columns:N(0,{{MostShort}})!!;23:+Rows:N(0,{{MostShort}})!!;24:Spritesheet|Frame:O(Constant;Variable;Animated)!!@22=*;25:Spritesheet|:N(1,{{MostShort}})^1!!@22=*@24=0;25:Spritesheet|:V!!@22=*@24=1;25:Spritesheet|Speed:N(1,{{MostByte}},frames per second)!!@22=*@24=2;26:Option|Play once:B!!@22=*@24=2;{{Layers(27, "!!")}};{{Affects(29, "!!")}}
         11120;;0:Number:N(1,#)@17.0=0;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=0;0:Number:V@17.0=1;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=1;0:Number:V*@17.0=2;17.0:+:O(Constant;Variable;?Variable ID)!!@17.0=2;1.0x2:Display position:O(Constant;Variable);2:X:N({{-MostInt}},{{MostInt}})@1.0x2=0;3:+Y:N({{-MostInt}},{{MostInt}})@1.0x2=0;2:X:V@1.0x2=1;3:Y:V@1.0x2=1;1.2x2:Origin:C({{Origins}})?;5:Zoom:N(0,2000,%)@20.0=0;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=0;5:Zoom:V@20.0=1;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=1;5:Zoom:V*@20.0=2;20.0:+:O(Constant;Variable;?Variable ID)!!@20.0=2;{{ZoomHeight("20.1", "18")}};6:Transparency:N(0,100,%)@21=0;21:+:O(Constant;Variable)!!@21=0;6:Transparency:V@21=1;21:+:O(Constant;Variable)!!@21=1;{{Tone("4.0", "4.1", "7")}};{{Blending("16")}};{{Added("17.2", "14", "Time", $"N(0,{Tenths},x0.1 sec)", "", "Time")}};15:{Options||Operation}|Wait for completion:B(1);{{MoveOptions()}}
         11130;;1:Picture:O(Single;Variable;Batch;?Variable range;?Variable ID;?All)/2>0!!;0:Number:N(1,#)@1=0;0:Number:V@1=1;0:Number:V*@1=4;0:First:N(1,#)@1=2;2:Last:N(1,#)^1!!@1=2;0:First:V@1=3;2:Last:V@1=3
         11210;;{{ShowAnimation()}}
@@ -283,7 +289,7 @@ public static partial class CommandForms
         11840;;0:Operation:O(Disable;Enable)
         11930;;0:Operation:O(Disable;Enable)
         11960;;0:Operation:O(Disable;Enable)
-        12010;;0:Condition:C(Switch;Variable;{Timer||Timer 1};Money;Item;Actor;Event;Vehicle;Event was triggered by decision key;Current BGM has completed a loop;!Timer 2;!!Other;?System;?Switch of variable;?Variable of variable;?String;?Expression)/10>2;1::S@0=0;2:+is:O(ON;OFF)@0=0;1::V@0=1;4:is:{compare}@0=1;2::O(Constant;Variable;?Variable ID)@0=1;3::N({{-MostInt}},{{MostInt}})@0=1@2=0;3::V@0=1@2=1;3::V*@0=1@2=2;1::Q@0=2,10;2::O(or more;or less)@0=2,10;1::N(0,{{MostInt}})@0=3;2::O(or more;or less)@0=3;{{Added("3", "1", "Item", "I", "@0=4")}};2:is:O(in inventory;not in inventory)@0=4;{{Added("4", "1", "Actor", "A", "@0=5")}};2::C(is in the party;'s name is;'s level is;'s HP is;'s skill;'s item;'s state)@0=5;{{ConditionStrings()}};*@0=5@2=1;*@0=15@1.1=0;3:>or more:N(0,{{MostInt}})@0=5@2=2;3:>or more:N(0,{{MostInt}})@0=5@2=3;3:>learned:K@0=5@2=4;3:>equipped:I@0=5@2=5;3:>inflicted:D@0=5@2=6;{{Added("3", "1", "Event", "T", "@0=6")}};4:Check:O(Direction;Exists)?@0=6;2:is facing:O(Up;Right;Down;Left)@0=6@4=0;1:>is driven:O(Boat;Ship;Airship)@0=7;1::C({others})@0=11;1::C(Loaded this frame;Gamepad connected;File output possible;Save exists)@0=12;1::V@0=13;2:+is:O(ON;OFF)@0=13;{{ConditionByVariable()}};4.2:Option|Ignore case:B(1)@0=15;6:Expression:ExprTail@0=16;5:Option|Set handling when conditions do not apply:B
+        12010;;0:Condition:C(Switch;Variable;{Timer||Timer 1};Money;Item;Actor;Event;Vehicle;Event was triggered by decision key;Current BGM has completed a loop;!Timer 2;!!Other;?System;?Switch of variable;?Variable of variable;?String;?Expression)/10>2;1::S@0=0;2:+is:O(ON;OFF)@0=0;1::V@0=1;4:is:{compare}@0=1;2::O(Constant;Variable;?Variable ID)@0=1;3::N({{-MostInt}},{{MostInt}})@0=1@2=0;3::V@0=1@2=1;3::V*@0=1@2=2;1::Q@0=2,10;2::O(or more;or less)@0=2,10;1::N(0,{{MostInt}})@0=3;2::O(or more;or less)@0=3;{{Added("3", "1", "Item", "I", "@0=4")}};2:is:O(in inventory;not in inventory)@0=4;{{Added("4", "1", "Actor", "A", "@0=5")}};2::C(is in the party;'s name is;'s level is;'s HP is;'s skill;'s item;'s state)@0=5;{{ConditionStrings()}};*@0=5@2=1;*@0=15@1.1=0;3:>or more:N(0,{{MostInt}})@0=5@2=2;3:>or more:N(0,{{MostInt}})@0=5@2=3;3:>learned:K@0=5@2=4;3:>equipped:I@0=5@2=5;3:>inflicted:D@0=5@2=6;{{Added("3", "1", "Event", "T", "@0=6")}};4:Check:O(Direction;Exists)?@0=6;2:is facing:O(Up;Right;Down;Left)@0=6@4=0;1:>is driven:O(Boat;Ship;Airship)@0=7;1::C({others})@0=11;1::C(Loaded this frame;Gamepad connected;Window is active;File output possible)@0=12;1::V@0=13;2:+is:O(ON;OFF)@0=13;{{ConditionByVariable()}};4.2:Option|Ignore case:B(1)@0=15;6:Expression:ExprTail@0=16;5:Option|Set handling when conditions do not apply:B
         12110;;0:Number:N(1,{{MostInt}})
         12120;;0:Number:N(1,{{MostInt}})
         12210;;{{LoopCount()}}
@@ -446,7 +452,7 @@ public static partial class CommandForms
             choiceManiac = [.. entries.Select(e => e.StartsWith('?'))];
             choices = [.. entries.Select(e => e.TrimStart('!', '?'))];
         }
-        else if (kind == "Events") counted = int.Parse(inner);
+        else if (kind is "Events" or "Results") counted = int.Parse(inner);
         else if (kind is "Part" or "Segment")
         {
             string[] held = inner.Split(';');
@@ -469,7 +475,7 @@ public static partial class CommandForms
             "D" => ParamKind.State, "E" => ParamKind.CommonEvent, "G" => ParamKind.Animation, "L" => ParamKind.Tileset,
             "T" => ParamKind.Target, "J" => ParamKind.Event, "R" => ParamKind.Troop, "W" => ParamKind.Place, "H" => ParamKind.Square,
             "U" => ParamKind.Tile, "Y" => ParamKind.Class, "X" => ParamKind.BattleCommand, "Z" => ParamKind.Terrain,
-            "M" => ParamKind.TintSample, "F" => ParamKind.FlashSample, "Str" => ParamKind.StringVariable, "Events" => ParamKind.Events,
+            "M" => ParamKind.TintSample, "F" => ParamKind.FlashSample, "Str" => ParamKind.StringVariable, "Events" => ParamKind.Events, "Results" => ParamKind.Results,
             "Rest" => ParamKind.Rest, "Part" => ParamKind.Part, "Segment" => ParamKind.Segment, "Expr" => ParamKind.Expression,
             "ExprTail" => ParamKind.ExpressionTail, "ExprList" => ParamKind.ExpressionList, _ => ParamKind.Number,
         }, choices, when)

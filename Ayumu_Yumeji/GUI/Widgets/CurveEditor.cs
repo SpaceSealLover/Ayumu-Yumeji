@@ -12,7 +12,12 @@ internal sealed class CurveEditor
     private static readonly string[] Growths = ["Fast", "Standard", "Slow"];
 
     private static readonly uint[] Colors =
-        [Rgba(214, 92, 92), Rgba(86, 132, 222), Rgba(222, 150, 70), Rgba(96, 178, 110), Rgba(170, 120, 214), Rgba(84, 190, 196)];
+        [Rgba(255, 85, 51), Rgba(238, 85, 255), Rgba(255, 204, 17), Rgba(17, 221, 51), Rgba(85, 119, 255), Rgba(17, 221, 255)];
+
+    private static readonly uint Black = Rgba(0, 0, 0), White = Rgba(255, 255, 255);
+
+    private readonly string[] _nowText = new string[Names.Length];
+    private readonly int[] _nowValue = [.. Enumerable.Repeat(-1, Names.Length)];
 
     private short[] _values = [];
     private int _levels, _stat, _last = -1;
@@ -29,38 +34,42 @@ internal sealed class CurveEditor
         return most;
     }
 
-    private static void Graph(ImDrawListPtr dl, ReadOnlySpan<short> values, int most, Vector2 at, Vector2 size, uint color)
+    private static int Column(ReadOnlySpan<short> values, int x, int width, int height, int most) =>
+        (int)MathF.Round(Math.Clamp((int)values[Math.Min(values.Length - 1, x * values.Length / width)], 0, most) / (float)most * height);
+
+    private static void Graph(ImDrawListPtr dl, ReadOnlySpan<short> values, int most, Vector2 at, Vector2 size, uint color, string? now = null)
     {
-        dl.AddRectFilled(at, at + size, GameArt.Back);
-        if (values.Length > 0)
+        Vector2 min = Snap(at), max = Snap(at + size);
+        dl.AddRectFilled(min, max, Black);
+        int width = (int)(max.X - min.X) - 2, height = (int)(max.Y - min.Y) - 2, start = 0, high = -1;
+        float floor = max.Y - 1f, left = min.X + 1f;
+        for (int x = 0; values.Length > 0 && width > 0 && x <= width; x++)
         {
-            float step = size.X / values.Length, floor = at.Y + size.Y;
-            for (int i = 0; i < values.Length; i++)
-            {
-                float height = MathF.Round(Math.Clamp(values[i], (short)0, (short)most) / (float)most * (size.Y - 2f));
-                if (height < 1f) continue;
-                dl.AddRectFilled(new Vector2(MathF.Floor(at.X + i * step), floor - height), new Vector2(MathF.Floor(at.X + (i + 1) * step) + 0.5f, floor), color);
-            }
+            int tall = x < width ? Column(values, x, width, height, most) : -1;
+            if (tall == high) continue;
+            if (high > 0) dl.AddRectFilled(new Vector2(left + start, floor - high), new Vector2(left + x, floor), color);
+            (start, high) = (x, tall);
         }
-        dl.AddOutline(at, at + size, GameArt.Edge);
+        if (now != null) dl.AddText(Snap(min + new Vector2(Em(0.25f), Em(0.1f))), White, now);
+        dl.AddOutline(min, max, GameArt.Edge);
     }
 
     public short[]? Draw(uint record, short[] values, int levels, RuntimeLimits limits, bool is2003, float width, float height, int toLine = 2,
-                         bool locked = false)
+                         bool locked = false, int[]? now = null)
     {
         _locked = locked;
         var style = ImGui.GetStyle();
         int lines = (Names.Length + toLine - 1) / toLine;
         float gap = style.ItemSpacing.X, each = MathF.Floor((width - gap * (toLine - 1)) / toLine);
-        float line = MathF.Floor((height - style.ItemSpacing.Y * (lines - 1)) / lines) - ImGui.GetTextLineHeightWithSpacing();
+        float strip = ImGui.GetTextLineHeightWithSpacing(), line = MathF.Floor((height - style.ItemSpacing.Y * (lines - 1)) / lines) - strip;
         Vector2 size = new(each, MathF.Max(Em(toLine > 2 ? 2f : 3f), line));
         var dl = ImGui.GetWindowDrawList();
         for (int stat = 0; stat < Names.Length; stat++)
         {
             if (stat % toLine != 0) ImGui.SameLine(0, gap);
             ImGui.BeginGroup();
-            ColoredText(Gray, Names[stat]);
-            Vector2 at = ImGui.GetCursorScreenPos();
+            Vector2 top = ImGui.GetCursorScreenPos(), at = top + new Vector2(0f, strip);
+            ImGui.SetCursorScreenPos(at);
             if (ImGui.InvisibleButton(Id("##curve", Names[stat]), size, ImGuiButtonFlags.EnableNav))
             {
                 (_for, _open, _stat, _levels, _limits, _is2003, _last) = (record, true, stat, levels, limits, is2003, -1);
@@ -69,7 +78,11 @@ internal sealed class CurveEditor
             }
             if (MouseOver()) ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
             var span = values.AsSpan(stat * levels, levels);
-            Graph(dl, span, Scale(span, stat, is2003), at, size, Colors[stat]);
+            if (now != null && _nowValue[stat] != now[stat]) (_nowValue[stat], _nowText[stat]) = (now[stat], "Now:" + now[stat]);
+            Graph(dl, span, Scale(span, stat, is2003), at, size, Colors[stat], now != null ? _nowText[stat] : null);
+            dl.AddOutline(top, at + size, GameArt.Edge);
+            dl.AddText(Snap(top + new Vector2(Whole((size.X - TextWidth(Names[stat])) * 0.5f), Whole((strip - ImGui.GetTextLineHeight()) * 0.5f))),
+                       ImGui.GetColorU32(ImGuiCol.Text), Names[stat]);
             ImGui.EndGroup();
         }
         return DrawDialog(record);

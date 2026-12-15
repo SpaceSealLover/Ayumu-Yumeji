@@ -53,10 +53,12 @@ internal static class MapCanvas
         if (reachMax.X <= viewMin.X || reachMax.Y <= viewMin.Y || reachMin.X >= viewMax.X || reachMin.Y >= viewMax.Y) return;
         if (scene.GameSprite(page, ticks) is not { } sprite) return;
         float x = ev.X * 16f + 8f - sprite.Width * 0.5f, y = ev.Y * 16f + 16f - sprite.Height;
-        Vector2 min = topLeft + new Vector2(x, y) * z;
+        SpriteImage(dl, sprite, page, topLeft + new Vector2(x, y) * z, z, alpha);
+    }
+
+    public static void SpriteImage(ImDrawListPtr dl, Sprite sprite, EventPage page, Vector2 min, float z, int alpha) =>
         dl.AddImage(sprite.Texture.Ref, min, min + new Vector2(sprite.Width, sprite.Height) * z, sprite.Uv0, sprite.Uv1,
                     Faded(page.Translucent ? (uint)EventPage.TranslucentAlpha << 24 | 0xFFFFFFu : 0xFFFFFFFFu, alpha));
-    }
 
     public static float BoxInset(float z) => z >= 0.375f ? MathF.Max(1f, MathF.Round(2f * z)) : 0f;
 

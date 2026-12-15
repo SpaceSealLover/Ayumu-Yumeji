@@ -5,6 +5,8 @@ namespace Ayumu_Yumeji.Lcf;
 public readonly record struct CommandPlace(int Map, int Event, int Page, int Line)
 {
     public bool InCommonEvent => Map == 0;
+    public bool InBattle => Map < 0;
+    public int Part => Math.Max(Map, 0);
 }
 
 public enum UseKind : byte { Read, Write, PageCondition, Pointer }
@@ -42,6 +44,7 @@ public sealed partial class GameIndex
     public Dictionary<int, List<Use>> Variables { get; } = [];
     public Dictionary<int, List<Use>> Strings { get; } = [];
     public Dictionary<int, List<Use>> Items { get; } = [];
+    public Dictionary<int, List<Use>> Actors { get; } = [];
     public Dictionary<int, List<Use>> Skills { get; } = [];
     public Dictionary<int, List<Use>> States { get; } = [];
     public Dictionary<int, List<Use>> CommonEventCalls { get; } = [];
@@ -86,7 +89,7 @@ public sealed partial class GameIndex
 
     private sealed partial class Part(System.Text.Encoding encoding, bool is2003, Shared shared)
     {
-        public readonly Dictionary<int, List<Use>> Switches = [], Variables = [], Strings = [], Items = [], Skills = [], States = [], Calls = [];
+        public readonly Dictionary<int, List<Use>> Switches = [], Variables = [], Strings = [], Items = [], Actors = [], Skills = [], States = [], Calls = [];
         public readonly List<RangeUse> SwitchRanges = [], VariableRanges = [], StringRanges = [];
         public readonly List<MapLink> Links = [];
         public readonly List<CommandPlace> VariableLinks = [];
@@ -106,7 +109,7 @@ public sealed partial class GameIndex
 
         public void Finish()
         {
-            foreach (var table in (Dictionary<int, List<Use>>[])[Switches, Variables, Strings, Items, Skills, States, Calls])
+            foreach (var table in (Dictionary<int, List<Use>>[])[Switches, Variables, Strings, Items, Actors, Skills, States, Calls])
                 foreach (var list in table.Values) InOrder(list, ByPlace);
             InOrder(SwitchRanges, (a, b) => Compare(a.At, b.At));
             InOrder(VariableRanges, (a, b) => Compare(a.At, b.At));
@@ -127,6 +130,19 @@ public sealed partial class GameIndex
             byte[] bytes = encoding.GetBytes(name);
             Texts.Add(new TextEntry(new CommandPlace(map, ev, 0, -1), EventName, (int)Text.Length, bytes.Length));
             Text.Write(bytes);
+        }
+
+        public void Take(Part from)
+        {
+            foreach (var (held, into) in new[] { (from.Switches, Switches), (from.Variables, Variables), (from.Strings, Strings), (from.Items, Items), (from.Actors, Actors) })
+                foreach (var (id, uses) in held)
+                {
+                    if (!into.TryGetValue(id, out var list)) into[id] = list = [];
+                    list.AddRange(uses);
+                }
+            SwitchRanges.AddRange(from.SwitchRanges);
+            VariableRanges.AddRange(from.VariableRanges);
+            StringRanges.AddRange(from.StringRanges);
         }
 
         public void Add(Dictionary<int, List<Use>> to, int id, CommandPlace at, UseKind kind, int op = 0, int value = int.MinValue)
@@ -187,9 +203,13 @@ public sealed partial class GameIndex
                                 if (c.Arg(3) == 0) Add(Items, c.Arg(1), at, UseKind.Read);
                                 else ValueRead(c.Arg(3), c.Arg(1), at);
                                 break;
-                            case 5 when c.Arg(2) == 5: Add(Items, c.Arg(3), at, UseKind.Read); break;
-                            case 5 when c.Arg(2) == 4: Add(Skills, c.Arg(3), at, UseKind.Read); break;
-                            case 5 when c.Arg(2) == 6: Add(States, c.Arg(3), at, UseKind.Read); break;
+                            case 5:
+                                if (c.Arg(4) == 0) Add(Actors, c.Arg(1), at, UseKind.Read);
+                                else ValueRead(c.Arg(4), c.Arg(1), at);
+                                if (c.Arg(2) == 5) Add(Items, c.Arg(3), at, UseKind.Read);
+                                else if (c.Arg(2) == 4) Add(Skills, c.Arg(3), at, UseKind.Read);
+                                else if (c.Arg(2) == 6) Add(States, c.Arg(3), at, UseKind.Read);
+                                break;
                             case 6: ValueRead(c.Arg(3), c.Arg(1), at); break;
                             case 13: Add(Variables, c.Arg(1), at, UseKind.Pointer); break;
                             case 14:
@@ -243,6 +263,7 @@ public sealed partial class GameIndex
                         FormUses(c, at);
                         break;
                 }
+                if (c.Code is not (Cmd.Branch or Cmd.Variable)) ActorUses(c, at);
                 if (c.PartyTarget is { } to) Links.Add(new MapLink(map, ev, page, line, x, y, to.Map, to.X, to.Y, GuardId(to.Map)));
                 else if (c.PartyMapVariable > 0)
                 {
@@ -267,6 +288,8 @@ public sealed partial class GameIndex
             foreach (int id in uses.ReadVariables) Add(Variables, id, at, UseKind.Read);
             foreach (int id in uses.WriteVariables) Add(Variables, id, at, UseKind.Write);
             foreach (int id in uses.ReadSwitches) Add(Switches, id, at, UseKind.Read);
+            foreach (int id in uses.ReadItems) Add(Items, id, at, UseKind.Read);
+            foreach (int id in uses.ReadActors) Add(Actors, id, at, UseKind.Read);
             foreach (int id in uses.WriteSwitches) Add(Switches, id, at, UseKind.Write);
         }
 
@@ -286,7 +309,11 @@ public sealed partial class GameIndex
                     if (A(7) == 0) Add(Items, A(5), at, UseKind.Read);
                     else ValueRead(A(7), A(5), at);
                     break;
-                case 5 or 6 or 8 or 9 or 12: Nibbles(7, 5); break;
+                case 5:
+                    if ((A(7) & 15) == 0) Add(Actors, A(5), at, UseKind.Read);
+                    else Nibbles(7, 5);
+                    break;
+                case 6 or 8 or 9 or 12: Nibbles(7, 5); break;
                 case 10:
                     if (A(6) == 0) Add(Switches, A(5), at, UseKind.Read);
                     else Add(Variables, A(5), at, UseKind.Pointer);
@@ -299,6 +326,19 @@ public sealed partial class GameIndex
                 case 20: Nibbles(10, 6, 7, 8, 9); break;
                 case 22: Nibbles(5, 6, 7, 8, 9); break;
                 case 23 or 24 or 25: Nibbles(5, 6, 7); break;
+            }
+        }
+
+        private void ActorUses(EventCommand c, CommandPlace at)
+        {
+            if (CommandForms.Of(c.Code, is2003) is not { } def) return;
+            var kind = c.Code is Cmd.GetBattleInfo or Cmd.GetGameInfo ? UseKind.Read : UseKind.Write;
+            int op = c.Code == Cmd.Party && kind == UseKind.Write ? c.Arg(0) + 1 : 0, last = -1;
+            foreach (var param in def.Params)
+            {
+                if (param.Kind != ParamKind.Actor || param.Index == last || (param.Only2003 && !is2003) || !param.Used(c.Args)) continue;
+                last = param.Index;
+                Add(Actors, param.Read(c.Args), at, kind, op);
             }
         }
 
@@ -380,7 +420,7 @@ public sealed partial class GameIndex
 
         private PageCondition _condition = PageCondition.None;
         private Need[]? _pageNeeds;
-        private readonly List<(int Indent, Need Need, bool Counts)> _branches = [];
+        private readonly List<(int Indent, Need[] Needs, bool Unless)> _branches = [];
         private int _version;
         private IReadOnlyList<EventPage>? _pages;
         private int _page;
@@ -399,20 +439,19 @@ public sealed partial class GameIndex
         {
             while (_branches.Count > 0)
             {
-                var (indent, need, counts) = _branches[^1];
+                var (indent, needs, _) = _branches[^1];
                 if (c.Indent > indent) break;
                 _version++;
                 if (c.Indent == indent && c.Code == Cmd.Else)
                 {
-                    _branches[^1] = (indent, need.Not(), counts);
+                    _branches[^1] = (indent, needs.Length > 1 ? needs : [.. needs.Select(need => need.Not())], needs.Length > 1);
                     return;
                 }
                 _branches.RemoveAt(_branches.Count - 1);
                 if (c.Indent == indent && c.Code == Cmd.EndBranch) return;
             }
             if (c.Code != Cmd.Branch) return;
-            var asks = Need.Of(c);
-            _branches.Add((c.Indent, asks ?? default, asks != null));
+            _branches.Add((c.Indent, Need.Of(c), false));
             _version++;
         }
 
@@ -424,9 +463,15 @@ public sealed partial class GameIndex
             var needs = new List<Need>(_outer.Needs);
             foreach (var need in _pageNeeds ??= Need.Of(_condition, is2003))
                 if (!needs.Contains(need)) needs.Add(need);
-            foreach (var (_, need, counts) in _branches)
-                if (counts && !needs.Contains(need)) needs.Add(need);
             var unless = new List<Need[]>(_outer.Unless);
+            foreach (var (_, branch, negated) in _branches)
+                if (negated)
+                {
+                    if (!unless.Exists(known => known.AsSpan().SequenceEqual(branch))) unless.Add(branch);
+                }
+                else
+                    foreach (var need in branch)
+                        if (!needs.Contains(need)) needs.Add(need);
             if (later)
             {
                 var pages = _eventPages ??= EventPages(_pages!);
@@ -567,6 +612,7 @@ public sealed partial class GameIndex
                     if ((cond.Flags & PageCondition.UsesSwitchB) != 0) Add(Switches, cond.SwitchB, at, UseKind.PageCondition);
                     if ((cond.Flags & PageCondition.UsesVariable) != 0) Add(Variables, cond.Variable, at, UseKind.PageCondition, 1, cond.Value);
                     if ((cond.Flags & PageCondition.UsesItem) != 0) Add(Items, cond.Item, at, UseKind.PageCondition);
+                    if ((cond.Flags & PageCondition.UsesActor) != 0) Add(Actors, cond.Actor, at, UseKind.PageCondition);
                     _along = page.Trigger != 4;
                     Array.Clear(_on);
                     Page(ev.Pages, i);
@@ -690,10 +736,13 @@ public sealed partial class GameIndex
             if (ce.UsesSwitch) common.Add(common.Switches, ce.SwitchId, new CommandPlace(0, ce.Id, 0, -1), UseKind.PageCondition);
             common.Scan(ce.Commands, 0, ce.Id, 0, 0, 0, root: ce.Trigger is 3 or 4);
         }
+        var battle = new Part(encoding, is2003, shared);
         foreach (var (troop, fields) in LcfIO.ReadItems(troops))
             foreach (var (page, chunks) in LcfIO.ReadItems(fields.Get(0x0B)))
             {
                 var commands = EventCommand.ReadList(chunks.Get(0x0C));
+                foreach (var (table, id, op, value) in TroopUses(common, chunks.Get(2), is2003)) common.Add(table, id, new CommandPlace(-1, troop, page, -1), UseKind.PageCondition, op, value);
+                battle.Scan(commands, -1, troop, page, 0, 0, root: false);
                 common.Begin(commands);
                 for (int line = 0; line < commands.Length; line++)
                 {
@@ -702,8 +751,32 @@ public sealed partial class GameIndex
                     if (commands[line].Code == Cmd.CallEvent && commands[line].Arg(0) == 0) common.BattleCalls.Add(commands[line].Arg(1));
                 }
             }
+        common.Take(battle);
         common.Finish();
         return common;
+    }
+
+    private static readonly (string Field, int Bit, Func<Part, Dictionary<int, List<Use>>> Table, string? Value)[] TroopConditions =
+    [
+        .. new (string Field, string Flag, Func<Part, Dictionary<int, List<Use>>> Table, string? Value)[]
+            {
+                ("switch_a_id", "Switch a", part => part.Switches, null), ("switch_b_id", "Switch b", part => part.Switches, null),
+                ("variable_id", "Variable", part => part.Variables, "variable_value"), ("actor_id", "Actor HP", part => part.Actors, null),
+                ("turn_actor_id", "Turn actor", part => part.Actors, null), ("command_actor_id", "Command actor", part => part.Actors, null),
+            }
+            .Select(c => (c.Field, LcfSchema.Flags("TroopPageCondition_Flags").Select(flag => flag.Label).ToList().IndexOf(c.Flag), c.Table, c.Value)),
+    ];
+
+    private static IEnumerable<(Dictionary<int, List<Use>> Table, int Id, int Op, int Value)> TroopUses(Part part, ReadOnlyMemory<byte>? held, bool is2003)
+    {
+        if (held is not { } data) yield break;
+        var condition = LcfIO.ReadStruct(data);
+        var def = LcfSchema.Struct("TroopPageCondition");
+        int on = LcfValue.Int(condition, def.Field("flags")!, is2003);
+        foreach (var (field, bit, table, value) in TroopConditions)
+            if ((on >> bit & 1) != 0)
+                yield return (table(part), LcfValue.Int(condition, def.Field(field)!, is2003), value == null ? 0 : 1,
+                              value == null ? int.MinValue : LcfValue.Int(condition, def.Field(value)!, is2003));
     }
 
     private sealed record PartInfo(int Map, bool Failed, int Teleports, int Called, int Assignments, int CommandTexts, TextPart? Text,
@@ -787,6 +860,7 @@ public sealed partial class GameIndex
         JoinUses(index.Variables, before?.Variables, Gather(p => p.Variables), gone, null);
         JoinUses(index.Strings, before?.Strings, Gather(p => p.Strings), gone, null);
         JoinUses(index.Items, before?.Items, Gather(p => p.Items), gone, null);
+        JoinUses(index.Actors, before?.Actors, Gather(p => p.Actors), gone, null);
         JoinUses(index.Skills, before?.Skills, Gather(p => p.Skills), gone, null);
         JoinUses(index.States, before?.States, Gather(p => p.States), gone, null);
         JoinUses(index.CommonEventCalls, before?.CommonEventCalls, Gather(p => p.Calls, calls: true), gone, remap);
@@ -799,9 +873,9 @@ public sealed partial class GameIndex
                     foreach (var item in pick(part)) all.Add(fix == null ? item : fix(item, local[i]));
             return all;
         }
-        index.SwitchRanges.AddRange(JoinSorted(before?.SwitchRanges, r => r.At.Map, gone, Cat(p => p.SwitchRanges), (a, b) => Compare(a.At, b.At), null));
-        index.VariableRanges.AddRange(JoinSorted(before?.VariableRanges, r => r.At.Map, gone, Cat(p => p.VariableRanges), (a, b) => Compare(a.At, b.At), null));
-        index.StringRanges.AddRange(JoinSorted(before?.StringRanges, r => r.At.Map, gone, Cat(p => p.StringRanges), (a, b) => Compare(a.At, b.At), null));
+        index.SwitchRanges.AddRange(JoinSorted(before?.SwitchRanges, r => r.At.Part, gone, Cat(p => p.SwitchRanges), (a, b) => Compare(a.At, b.At), null));
+        index.VariableRanges.AddRange(JoinSorted(before?.VariableRanges, r => r.At.Part, gone, Cat(p => p.VariableRanges), (a, b) => Compare(a.At, b.At), null));
+        index.StringRanges.AddRange(JoinSorted(before?.StringRanges, r => r.At.Part, gone, Cat(p => p.StringRanges), (a, b) => Compare(a.At, b.At), null));
         index.Links.AddRange(JoinSorted(before?.Links, l => l.FromMap, gone, Cat(p => p.Links, FixGuard),
                                         (a, b) => (a.FromMap, a.Event, a.Page, a.Line).CompareTo((b.FromMap, b.Event, b.Page, b.Line)),
                                         remap == null ? null : l => FixGuard(l, remap)));
@@ -874,13 +948,13 @@ public sealed partial class GameIndex
             }
             bool changes = add != null;
             for (int i = 0; i < was.Count && !changes; i++)
-                changes = gone[was[i].At.Map] || (remap != null && was[i].Value > 0 && remap[was[i].Value] != was[i].Value);
+                changes = gone[was[i].At.Part] || (remap != null && was[i].Value > 0 && remap[was[i].Value] != was[i].Value);
             if (!changes)
             {
                 into[id] = was;
                 continue;
             }
-            var joined = JoinSorted(was, use => use.At.Map, gone, add ?? [], ByPlace, mend);
+            var joined = JoinSorted(was, use => use.At.Part, gone, add ?? [], ByPlace, mend);
             if (joined.Count > 0) into[id] = joined;
         }
     }

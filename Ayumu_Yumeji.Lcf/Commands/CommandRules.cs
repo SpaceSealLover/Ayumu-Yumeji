@@ -92,42 +92,17 @@ public static class CommandRules
 
     public static string? Note(EventCommand command, RuntimeLimits limits, bool is2003)
     {
-        if (limits.Missing(command.Code) is { } missing) return missing;
-        if (CommandForms.Of(command.Code, is2003) is not { } def) return null;
-        foreach (var param in def.Params)
-        {
-            if ((param.Only2003 && !is2003) || !param.Used(command.Args)) continue;
-            if ((limits.Line(MeasureOf(command.Code, param, command.Args), param.Read(command.Args)) ??
-                 limits.Newer(RunsOnlyInNewer(def, param, command.Args))) is { } line)
-                return line;
-        }
-        return ManiacNote(command, limits, is2003);
-    }
-
-    public static string? ManiacNote(EventCommand command, RuntimeLimits limits, bool is2003)
-    {
-        if (CommandForms.Of(command.Code, is2003) is not { } def) return null;
-        foreach (var param in def.Params)
-            if ((!param.Only2003 || is2003) && param.Used(command.Args) && limits.ManiacOnly(NeedsManiac(param, command.Args)) is { } line)
-                return line;
-        return null;
+        if (CommandForms.Of(command.Code, is2003) is { } def)
+            foreach (var param in def.Params)
+                if ((!param.Only2003 || is2003) && param.Used(command.Args) &&
+                    limits.Line(MeasureOf(command.Code, param, command.Args), param.Read(command.Args)) is { } line)
+                    return line;
+        return limits.Runs(RuntimeSupport.Of(command, is2003));
     }
 
     private static bool Chooses(ParamDef param, IReadOnlyList<int> args, bool is2003) =>
         param.Read(args) - param.First is >= 0 and var at && at < param.Choices.Length &&
         (is2003 || at >= param.ChoiceOnly2003.Length || !param.ChoiceOnly2003[at]);
-
-    private static bool NeedsManiac(ParamDef param, IReadOnlyList<int> args) =>
-        param.ManiacHeld(args) ||
-        param.Read(args) - param.First is var at && at >= 0 && at < param.ChoiceManiac.Length && param.ChoiceManiac[at];
-
-    private static bool RunsOnlyInNewer(CommandDef def, ParamDef param, IReadOnlyList<int> args)
-    {
-        if (param.Index >= args.Count) return false;
-        int value = args[param.Index], at = value - param.First;
-        if (param.Newer) return ((value ^ def.Absent(args, param.Index)) & (param.Mask == 0 ? -1 : param.Mask)) != 0;
-        return at >= 0 && at < param.ChoiceNewer.Length && param.ChoiceNewer[at];
-    }
 
     public static Measure MeasureOf(int code, ParamDef param, IReadOnlyList<int> args)
     {

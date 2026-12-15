@@ -16,7 +16,10 @@ internal sealed partial class ContributionsTab
     private string _modeText = "", _modeProblem = "";
     private Game? _modeFor;
     private readonly Background<DeltaMetadata> _describing = new();
-    private DeltaMetadata? _described;
+    private DeltaMetadata? _described, _ownFor;
+    private readonly List<int> _own = [], _mergeRows = [];
+    private DeltaMerge? _mergeRowsFor;
+    private bool _actionsChanged;
     private Game? _describedFor;
     private (int Count, long Size, DateTime Newest) _stamp;
     private long _polled;
@@ -113,13 +116,21 @@ internal sealed partial class ContributionsTab
         if (_described is not { Changes.Count: > 0 } meta) return;
         ImGui.Spacing();
         if (!ImGui.BeginTable("##own", 3, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, Rows(meta.Changes.Count, ImGui.GetTextLineHeight())))) return;
+        bool fresh = !ReferenceEquals(_ownFor, meta);
+        if (fresh)
+        {
+            _ownFor = meta;
+            _own.Clear();
+            for (int i = 0; i < meta.Changes.Count; i++) _own.Add(i);
+        }
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Type", ImGuiTableColumnFlags.WidthFixed, Em(10f));
         ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthFixed, Em(22f));
         ImGui.TableSetupColumn("Change", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableHeadersRow();
-        foreach (var change in meta.Changes)
+        HeadersRow("delta_changes", _own, fresh, column => DeltaOrder(column, meta.Changes.Count, i => meta.Changes[i]));
+        foreach (int i in _own)
         {
+            var change = meta.Changes[i];
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             TextFitted(change.Type);
@@ -133,6 +144,14 @@ internal sealed partial class ContributionsTab
 
     private string Shown(DeltaChange change) =>
         change.Part is DeltaChange.MapPart or DeltaChange.TreePart && change.Name.Length > 0 ? change.Label.Replace(change.Name, work.MapName(change.Name)) : change.Label;
+
+    private Comparison<int>? DeltaOrder(string column, int count, Func<int, DeltaChange> change) => column switch
+    {
+        "Type" => ByText(count, i => change(i).Type),
+        "Name" => ByText(count, i => Shown(change(i))),
+        "Change" => ByText(count, i => Described(change(i))),
+        _ => null,
+    };
 
     private static string Described(DeltaChange change) => change switch
     {
@@ -271,8 +290,17 @@ internal sealed partial class ContributionsTab
             ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthFixed, Em(22f));
             ImGui.TableSetupColumn("Change", ImGuiTableColumnFlags.WidthFixed, Em(22f));
             ControlColumn("Merge as", combo, stretch: true);
-            HeadersRow();
-            for (int i = 0; i < items.Count; i++)
+            bool fresh = !ReferenceEquals(_mergeRowsFor, merge) || _actionsChanged;
+            if (!ReferenceEquals(_mergeRowsFor, merge))
+            {
+                _mergeRowsFor = merge;
+                _mergeRows.Clear();
+                for (int i = 0; i < items.Count; i++) _mergeRows.Add(i);
+            }
+            _actionsChanged = false;
+            HeadersRow("delta_merge", _mergeRows, fresh,
+                column => column == "Merge as" ? ByText(items.Count, i => Label(items[i], items[i].Action)) : DeltaOrder(column, items.Count, i => items[i].Change));
+            foreach (int i in _mergeRows)
             {
                 var item = items[i];
                 ImGui.PushID(i);
@@ -298,6 +326,7 @@ internal sealed partial class ContributionsTab
                             {
                                 item.Action = option;
                                 merge.Number();
+                                _actionsChanged = true;
                             }
                         ImGui.EndCombo();
                     }
@@ -321,11 +350,12 @@ internal sealed partial class ContributionsTab
         return ImGui.GetTextLineHeight() + pad + Math.Min(rows, 16) * (tall + pad) + 2f;
     }
 
-    private static void Every(DeltaMerge merge, DeltaAction action)
+    private void Every(DeltaMerge merge, DeltaAction action)
     {
         foreach (var item in merge.Items.Where(i => i.Choice))
             item.Action = item.Options.Contains(action) ? action : item.Options[0];
         merge.Number();
+        _actionsChanged = true;
     }
 
     private void Apply(Game game, DeltaMerge shown)

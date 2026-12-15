@@ -151,15 +151,46 @@ internal sealed class SaveTab(Workspace work) : ITab
     private string _place = "", _party = "", _steps = "";
     private static readonly string MostMoney = $"Up to {PlayerLimits.MostInt}.", MostHeld = $"A save holds at most {PlayerLimits.MostByte} of each item.";
     private (int Save, int Translation) _partyFor = (-1, -1);
+    private readonly List<int> _actorRows = [], _itemRows = [];
+    private (SaveFile?, int, int, int, string) _actorsFor;
+    private (SaveFile?, int, int, int, string, bool) _itemsFor;
 
     private string ActorName(Game game, SaveFile save, int id) =>
         work.Term(save.Actors.TryGetValue(id, out var actor) && actor.Name != null ? actor.Name : game.Database.ActorName(id));
+
+    private Comparison<int>? ActorOrder(Game game, SaveFile save, string column) => column switch
+    {
+        "No." => (a, b) => a.CompareTo(b),
+        "Name" => (a, b) => Natural.Compare(ActorName(game, save, a), ActorName(game, save, b)),
+        "Level" => (a, b) => save.Actors[a].Level.CompareTo(save.Actors[b].Level),
+        "Skills" => (a, b) => save.Actors[a].Skills.Count.CompareTo(save.Actors[b].Skills.Count),
+        _ => null,
+    };
+
+    private Comparison<int>? ItemOrder(Game game, SaveFile save, string column) => column switch
+    {
+        "No." => (a, b) => a.CompareTo(b),
+        "Name" => (a, b) => Natural.Compare(work.Term(game.Database.Items[a].Name), work.Term(game.Database.Items[b].Name)),
+        "Held" => (a, b) => save.ItemCount(a).CompareTo(save.ItemCount(b)),
+        "Description" => (a, b) => Natural.Compare(work.Term(game.Database.Items[a].Description), work.Term(game.Database.Items[b].Description)),
+        _ => null,
+    };
 
     private void DrawActors(Game game, SaveFile save, float width, float height)
     {
         BeginCard("##save_actors", width, "Actors", height, set: height > 0f);
         Filter("##actor_filter", ref _actorFilter);
         string filter = _actorFilter.Trim();
+        var listed = (save, work.SaveVersion, work.GameVersion, work.TranslationVersion, filter);
+        bool fresh = listed != _actorsFor;
+        if (fresh)
+        {
+            _actorsFor = listed;
+            _actorRows.Clear();
+            foreach (int id in save.Actors.Keys)
+                if (filter.Length == 0 || ActorName(game, save, id).Contains(filter, StringComparison.OrdinalIgnoreCase) || id.ToString("0000").Contains(filter, StringComparison.Ordinal))
+                    _actorRows.Add(id);
+        }
         int widest = save.Actors.Count == 0 ? 0 : save.Actors.Keys.Max();
         if (ImGui.BeginTable(NumberedTable("##actors", widest), 4, Grid | ImGuiTableFlags.ScrollY,
                              new Vector2(0, height > 0f ? ImGui.GetContentRegionAvail().Y : ImGui.GetFrameHeightWithSpacing() * 6f)))
@@ -169,12 +200,11 @@ internal sealed class SaveTab(Workspace work) : ITab
             ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthFixed, Em(16f));
             ControlColumn("Level", NumberWidth);
             ImGui.TableSetupColumn("Skills", ImGuiTableColumnFlags.WidthStretch);
-            HeadersRow();
-            foreach (var (id, actor) in save.Actors)
+            HeadersRow("save_actors", _actorRows, fresh, column => ActorOrder(game, save, column));
+            foreach (int id in _actorRows)
             {
+                if (!save.Actors.TryGetValue(id, out var actor)) continue;
                 string name = ActorName(game, save, id);
-                if (filter.Length > 0 && !name.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
-                    !id.ToString("0000").Contains(filter, StringComparison.Ordinal)) continue;
                 ImGui.PushID(id);
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
@@ -211,6 +241,20 @@ internal sealed class SaveTab(Workspace work) : ITab
         HelpMarker(MostHeld);
 
         string filter = _itemFilter.Trim();
+        var listed = (save, work.SaveVersion, work.GameVersion, work.TranslationVersion, filter, _onlyHeld);
+        bool fresh = listed != _itemsFor;
+        if (fresh)
+        {
+            _itemsFor = listed;
+            _itemRows.Clear();
+            foreach (var item in game.Database.Items.Values)
+            {
+                if (_onlyHeld && save.ItemCount(item.Id) == 0) continue;
+                if (filter.Length > 0 && !work.Term(item.Name).Contains(filter, StringComparison.OrdinalIgnoreCase) && !item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                    !item.Id.ToString("0000").Contains(filter, StringComparison.Ordinal)) continue;
+                _itemRows.Add(item.Id);
+            }
+        }
         int widest = game.Database.Count(DbSections.Items);
         if (ImGui.BeginTable(NumberedTable("##items", widest), 4, Grid | ImGuiTableFlags.ScrollY,
                              new Vector2(0, height > 0f ? ImGui.GetContentRegionAvail().Y : MathF.Max(160f, ImGui.GetContentRegionAvail().Y - ImGui.GetFrameHeightWithSpacing()))))
@@ -220,15 +264,13 @@ internal sealed class SaveTab(Workspace work) : ITab
             ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthFixed, Em(16f));
             ControlColumn("Held", NumberWidth);
             ImGui.TableSetupColumn("Description", ImGuiTableColumnFlags.WidthStretch);
-            HeadersRow();
-            foreach (var item in game.Database.Items.Values)
+            HeadersRow("save_items", _itemRows, fresh, column => ItemOrder(game, save, column));
+            foreach (int id in _itemRows)
             {
-                int count = save.ItemCount(item.Id);
-                if (_onlyHeld && count == 0) continue;
+                if (!game.Database.Items.TryGetValue(id, out var item)) continue;
+                int count = save.ItemCount(id);
                 string name = work.Term(item.Name);
-                if (filter.Length > 0 && !name.Contains(filter, StringComparison.OrdinalIgnoreCase) && !item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
-                    !item.Id.ToString("0000").Contains(filter, StringComparison.Ordinal)) continue;
-                ImGui.PushID(item.Id);
+                ImGui.PushID(id);
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 ImGui.AlignTextToFramePadding();

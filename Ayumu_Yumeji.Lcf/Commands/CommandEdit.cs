@@ -321,11 +321,7 @@ public static class CommandEdit
 
     public static bool Known(int code) => NameOf.ContainsKey(code);
 
-    public static bool Unreleased(int code) => code is Cmd.CallMovementAction or Cmd.AnimateVariable or Cmd.StringPictureMenu;
-
     public static bool IsManiac(int code) => code is >= Cmd.GetSaveInfo and <= Cmd.Console;
-
-    public static bool OnlyManiacRuns(int code) => code is Cmd.SetMousePosition or (>= Cmd.AddMoveRoute and <= Cmd.Console);
 
     public static bool IsEasyRpg(int code) => code is >= Cmd.TriggerEventAt and <= Cmd.StringPictureMenu;
 

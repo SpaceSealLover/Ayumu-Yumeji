@@ -366,8 +366,8 @@ internal sealed partial class ExplorerTab
         var guard = graph.Guards[teleport.Guard];
         if (!guard.Any && !teleport.Several) return "";
         var lines = new List<string>(3);
-        if (save != null && way.Kind != WayKind.Uncertain)
-            lines.Add(!teleport.Several && guard.Checkable && guard.Holds(save) ? "Open with this save." : "Closed with this save.");
+        if (save != null)
+            lines.AddRange(WayWords.WithSave(guard, teleport.Several, game.Database, work.Translation, save));
         lines.AddRange(WayWords.Conditions(guard, teleport.Several, game.Database, work.Translation));
         return string.Join("\n", lines);
     }

@@ -26,6 +26,17 @@ public static class PageRules
         ((c.Flags & PageCondition.UsesTimer) == 0 || state.TimerSeconds(1) <= c.Timer) &&
         ((c.Flags & PageCondition.UsesTimer2) == 0 || !is2003 || state.TimerSeconds(2) <= c.Timer2);
 
+    public static IEnumerable<(int Bit, NeedKind Kind, int Id)> Reads(PageCondition c, bool is2003)
+    {
+        if ((c.Flags & PageCondition.UsesSwitchA) != 0) yield return (PageCondition.UsesSwitchA, NeedKind.Switch, c.SwitchA);
+        if ((c.Flags & PageCondition.UsesSwitchB) != 0) yield return (PageCondition.UsesSwitchB, NeedKind.Switch, c.SwitchB);
+        if ((c.Flags & PageCondition.UsesVariable) != 0) yield return (PageCondition.UsesVariable, NeedKind.Variable, c.Variable);
+        if ((c.Flags & PageCondition.UsesItem) != 0) yield return (PageCondition.UsesItem, NeedKind.Item, c.Item);
+        if ((c.Flags & PageCondition.UsesActor) != 0) yield return (PageCondition.UsesActor, NeedKind.Actor, c.Actor);
+        if ((c.Flags & PageCondition.UsesTimer) != 0) yield return (PageCondition.UsesTimer, NeedKind.Other, 1);
+        if ((c.Flags & PageCondition.UsesTimer2) != 0 && is2003) yield return (PageCondition.UsesTimer2, NeedKind.Other, 2);
+    }
+
     public static EventPage? Active(MapEvent ev, IPageState state, bool is2003)
     {
         for (int i = ev.Pages.Count - 1; i >= 0; i--)

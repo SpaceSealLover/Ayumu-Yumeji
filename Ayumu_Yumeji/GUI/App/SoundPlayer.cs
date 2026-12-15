@@ -11,7 +11,8 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed class SoundPlayer : IDisposable
 {
-    private const string Alias = "ayumu_yumeji_preview";
+    private static int _made;
+    private readonly string _alias = $"ayumu_yumeji_preview{Interlocked.Increment(ref _made)}";
 
     private MediaPlayer? _media;
     private MidiPlayer? _midi;
@@ -112,7 +113,7 @@ internal sealed class SoundPlayer : IDisposable
         });
     }
 
-    private static Started Make(Start start, string path, Kind kind, string why, (int Volume, int Tempo, int Balance) how, int heard,
+    private Started Make(Start start, string path, Kind kind, string why, (int Volume, int Tempo, int Balance) how, int heard,
                                 double fade, int midiFadeIn, bool loop, Signals signals)
     {
         if (kind == Kind.Normal)
@@ -213,18 +214,18 @@ internal sealed class SoundPlayer : IDisposable
         }
     }
 
-    private static Started Open(Start start, string path, string kind, int heard, string why, Signals signals)
+    private Started Open(Start start, string path, string kind, int heard, string why, Signals signals)
     {
         string type = kind.Length > 0 ? $" type {kind}" : "";
         bool opened = Mci.Run(() =>
         {
             if (start.Cancelled) return false;
-            if (Mci.Send($"open \"{path}\"{type} alias {Alias}") != 0) return false;
-            Mci.Send($"set {Alias} time format milliseconds");
-            Mci.Send($"setaudio {Alias} volume to {heard * 10}");
-            if (Mci.Send($"play {Alias}") != 0)
+            if (Mci.Send($"open \"{path}\"{type} alias {_alias}") != 0) return false;
+            Mci.Send($"set {_alias} time format milliseconds");
+            Mci.Send($"setaudio {_alias} volume to {heard * 10}");
+            if (Mci.Send($"play {_alias}") != 0)
             {
-                Mci.Send($"close {Alias}");
+                Mci.Send($"close {_alias}");
                 return false;
             }
             return start.Opened = true;
@@ -291,7 +292,7 @@ internal sealed class SoundPlayer : IDisposable
                 if (_loop)
                 {
                     answer.Mode = null;
-                    Mci.Post(() => Mci.Send($"play {Alias} from 0"));
+                    Mci.Post(() => Mci.Send($"play {_alias} from 0"));
                 }
                 else Stop();
             }
@@ -300,7 +301,7 @@ internal sealed class SoundPlayer : IDisposable
                 Mci.Post(() =>
                 {
                     var reply = new StringBuilder(32);
-                    mciSendString($"status {Alias} mode", reply, reply.Capacity, 0);
+                    mciSendString($"status {_alias} mode", reply, reply.Capacity, 0);
                     answer.Mode = reply.ToString();
                     answer.At = Status("position");
                     answer.Length = Status("length");
@@ -314,10 +315,10 @@ internal sealed class SoundPlayer : IDisposable
         return null;
     }
 
-    private static int Status(string item)
+    private int Status(string item)
     {
         var reply = new StringBuilder(32);
-        return mciSendString($"status {Alias} {item}", reply, reply.Capacity, 0) == 0 && int.TryParse(reply.ToString(), out int value) ? value : 0;
+        return mciSendString($"status {_alias} {item}", reply, reply.Capacity, 0) == 0 && int.TryParse(reply.ToString(), out int value) ? value : 0;
     }
 
     private (TimeSpan, TimeSpan) Timed(MediaPlayer media)
@@ -350,7 +351,7 @@ internal sealed class SoundPlayer : IDisposable
         if (heard == _given || _starting != null) return;
         _given = heard;
         if (_midi is { } midi) midi.Volume = heard;
-        if (_device) Mci.Post(() => Mci.Send($"setaudio {Alias} volume to {heard * 10}"));
+        if (_device) Mci.Post(() => Mci.Send($"setaudio {_alias} volume to {heard * 10}"));
         if (_media is { } media && _fadeIn <= 0)
             try { media.Volume = heard / 100.0; }
             catch (COMException) { }
@@ -370,7 +371,7 @@ internal sealed class SoundPlayer : IDisposable
             {
                 if (!start.Opened) return;
                 start.Opened = false;
-                Mci.Send($"close {Alias}");
+                Mci.Send($"close {_alias}");
             });
         }
         if (_media is { } media)
@@ -385,7 +386,7 @@ internal sealed class SoundPlayer : IDisposable
         }
         if (_device)
         {
-            Mci.Post(() => Mci.Send($"close {Alias}"));
+            Mci.Post(() => Mci.Send($"close {_alias}"));
             _device = false;
         }
         (_signals, _answer, Path, _fadeIn, _unpackedFrom, Time) = (null, null, "", 0, "", default);

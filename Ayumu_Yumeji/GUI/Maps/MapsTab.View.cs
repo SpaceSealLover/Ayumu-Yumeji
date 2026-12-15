@@ -137,6 +137,7 @@ internal sealed partial class MapsTab
         Vector2 At(float x, float y) => topLeft + new Vector2(x, y) * z;
 
         dl.PushClipRect(origin, origin + size, true);
+        dl.ChannelsSplit(3);
         dl.AddRectFilled(mapMin, mapMax, Rgba(0, 0, 0));
 
         scene.NextFrame();
@@ -157,6 +158,7 @@ internal sealed partial class MapsTab
 
         RefreshShown(game, map);
         bool sprites = settings.ShowEvents && !settings.EditorView;
+        dl.ChannelsSetCurrent(2);
         if (sprites)
             foreach (var (ev, page) in _shown)
                 if (page is { Layer: < 2 }) MapCanvas.Sprite(dl, scene, ev, page, topLeft, z, _eventTicks, EventAlpha, origin, origin + size);
@@ -165,6 +167,7 @@ internal sealed partial class MapsTab
         if (sprites)
             foreach (var (ev, page) in _shown)
                 if (page is { Layer: >= 2 }) MapCanvas.Sprite(dl, scene, ev, page, topLeft, z, _eventTicks, EventAlpha, origin, origin + size);
+        dl.ChannelsSetCurrent(1);
         uint veil = Rgba(12, 13, 17, (byte)Math.Clamp((int)MathF.Round((1f - settings.LoopCopyOpacity) * 255f), 0, 255));
         for (int oy = loopY ? -rings : 0; oy <= (loopY ? rings : 0); oy++)
             for (int ox = loopX ? -rings : 0; ox <= (loopX ? rings : 0); ox++)
@@ -191,6 +194,7 @@ internal sealed partial class MapsTab
                 Sampling.Pixel(dl);
                 dl.AddRectFilled(Vector2.Max(copy, origin), Vector2.Min(copyMax, origin + size), veil);
             }
+        dl.ChannelsMerge();
         Sampling.Smooth(dl);
 
         float tile = 16f * z;

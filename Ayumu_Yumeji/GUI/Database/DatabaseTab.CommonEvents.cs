@@ -9,7 +9,6 @@ internal sealed partial class DatabaseTab
 {
     private static readonly string[] CommonEventTriggers = ["Autorun", "Parallel process", "Call", "Battle start", "Parallel process in battle"];
     private static readonly int[] CommonEventTriggerValues = [3, 4, 5, 6, 7];
-    private const int FirstManiacTrigger = 6;
 
     private void DrawCommonEvent(ChunkList record, long path)
     {
@@ -26,8 +25,8 @@ internal sealed partial class DatabaseTab
         int trigger = commonEvent.Int("trigger"), at = Array.IndexOf(CommonEventTriggerValues, trigger);
         ImGui.SetNextItemWidth(Fill);
         ImGui.BeginDisabled(work.ReadOnly);
-        bool noPatch = !work.Game!.Runtime.Maniac;
-        string? shown = noPatch && trigger >= FirstManiacTrigger ? ManiacNote : null;
+        var runtime = work.Game!.Runtime;
+        string? shown = runtime.Uses(RuntimeSupport.Trigger(trigger));
         BeginNote(shown);
         bool open = ImGui.BeginCombo("##trigger", at >= 0 ? CommonEventTriggers[at] : Id(trigger.ToString(), ""));
         EndNote(shown);
@@ -35,7 +34,7 @@ internal sealed partial class DatabaseTab
         {
             for (int i = 0; i < CommonEventTriggers.Length; i++)
             {
-                string? note = noPatch && CommonEventTriggerValues[i] >= FirstManiacTrigger ? ManiacNote : null;
+                string? note = runtime.Uses(RuntimeSupport.Trigger(CommonEventTriggerValues[i]));
                 BeginNote(note);
                 bool picked = ImGui.Selectable(CommonEventTriggers[i], i == at);
                 EndNote(note);

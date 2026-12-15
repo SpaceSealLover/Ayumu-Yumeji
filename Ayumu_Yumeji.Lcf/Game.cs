@@ -24,6 +24,12 @@ public sealed partial class Game
     public string WriteFolder => Delta ?? Folder;
     public RuntimeLimits Runtime => _runtime ??= RuntimeLimits.Detect(this);
     private RuntimeLimits? _runtime;
+    public Players? Players
+    {
+        get => _players;
+        set => (_players, _runtime) = (value, null);
+    }
+    private Players? _players;
     private bool _readOnly;
 
     private readonly MapPaths _mapFiles = new();

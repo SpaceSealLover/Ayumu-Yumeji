@@ -1,25 +1,29 @@
 namespace Ayumu_Yumeji.Lcf;
 
-public enum NeedKind : byte { Switch, Variable, Item, Actor, Other }
+public enum NeedKind : byte { Switch, Variable, Item, Actor, Other, Expression }
 
-public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value = 0)
+public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value = 0, ManiacExpression.Condition? Part = null)
 {
-    public bool Checkable => Kind != NeedKind.Other;
+    public bool Checkable => Kind switch { NeedKind.Other => false, NeedKind.Expression => Part!.Checkable, _ => true };
 
     public Need Not() => Kind switch
     {
-        NeedKind.Variable => this with { Op = Op switch { 0 => 5, 1 => 4, 2 => 3, 3 => 2, 4 => 1, _ => 0 } },
+        NeedKind.Variable => this with { Op = Opposite(Op) },
+        NeedKind.Expression => this with { Part = Part!.Not() },
         NeedKind.Other => this,
         _ => this with { Value = Value == 0 ? 1 : 0 },
     };
 
-    public bool Holds(SaveFile save) => Kind switch
+    internal static byte Opposite(byte op) => op switch { 0 => 5, 1 => 4, 2 => 3, 3 => 2, 4 => 1, _ => 0 };
+
+    public bool? Status(SaveFile save) => Kind switch
     {
         NeedKind.Switch => save.Switch(Id) == (Value != 0),
         NeedKind.Variable => Compare(save.Variable(Id), Op, Value),
         NeedKind.Item => save.ItemCount(Id) > 0 == (Value != 0),
         NeedKind.Actor => save.Party.Contains(Id) == (Value != 0),
-        _ => false,
+        NeedKind.Expression => Part!.Holds(save),
+        _ => null,
     };
 
     private static bool Compare(int value, byte op, int to) => op switch
@@ -32,53 +36,78 @@ public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value
         _ => value >= to,
     };
 
-    public static Need? Of(EventCommand branch) => branch.Arg(0) switch
+    public static Need[] Of(EventCommand branch) => branch.Arg(0) switch
     {
-        0 => new Need(NeedKind.Switch, branch.Arg(1), 0, branch.Arg(2) == 0 ? 1 : 0),
-        1 when branch.Arg(2) == 0 => new Need(NeedKind.Variable, branch.Arg(1), (byte)Math.Clamp(branch.Arg(4), 0, 5), branch.Arg(3)),
-        4 => new Need(NeedKind.Item, branch.Arg(1), 0, branch.Arg(2) == 0 ? 1 : 0),
-        5 when branch.Arg(2) == 0 => new Need(NeedKind.Actor, branch.Arg(1), 0, 1),
-        5 => new Need(NeedKind.Other, 5, (byte)Math.Clamp(branch.Arg(2), 0, 255), branch.Arg(1)),
-        6 when branch.Arg(1) == 10001 => null,
-        8 => null,
-        int kind => new Need(NeedKind.Other, kind, 0, branch.Arg(1)),
+        0 => [new Need(NeedKind.Switch, branch.Arg(1), 0, branch.Arg(2) == 0 ? 1 : 0)],
+        1 when branch.Arg(2) == 0 => [new Need(NeedKind.Variable, branch.Arg(1), (byte)Math.Clamp(branch.Arg(4), 0, 5), branch.Arg(3))],
+        1 when branch.Arg(2) == 2 => [Expressed(ManiacExpression.Condition.Compare(branch.Arg(1), false, branch.Arg(4), 2, branch.Arg(3)))],
+        4 => [new Need(NeedKind.Item, branch.Arg(1), 0, branch.Arg(2) == 0 ? 1 : 0)],
+        5 when branch.Arg(2) == 0 => [new Need(NeedKind.Actor, branch.Arg(1), 0, 1)],
+        5 => [new Need(NeedKind.Other, 5, (byte)Math.Clamp(branch.Arg(2), 0, 255), branch.Arg(1))],
+        6 when branch.Arg(1) == 10001 => [],
+        8 => [],
+        13 => [Expressed(ManiacExpression.Condition.Switch(branch.Arg(1), branch.Arg(2) == 0))],
+        14 => [Expressed(ManiacExpression.Condition.Compare(branch.Arg(1), true, branch.Arg(4), branch.Arg(2), branch.Arg(3)))],
+        16 when branch.Args.Length >= 6 && ManiacExpression.Condition.Split(branch.Args.AsSpan(6)) is { Length: > 0 } parts => [.. parts.Select(Expressed)],
+        int kind => [new Need(NeedKind.Other, kind, 0, branch.Arg(1))],
     };
 
-    public string Text(Database db, Translation? translation)
+    private static Need Expressed(ManiacExpression.Condition part) => part.Classic ?? new Need(NeedKind.Expression, 0, 0, 0, part);
+
+    internal static string Named(Translation? translation, string kind, int id, string name)
     {
-        string Named(string kind, int id, string name)
-        {
-            string shown = translation?.Term(name) ?? name;
-            return shown.Length > 0 ? $"{kind} {id:0000} {shown}" : $"{kind} {id:0000}";
-        }
-        return Kind switch
-        {
-            NeedKind.Switch => $"{Named("switch", Id, db.SwitchName(Id))} {(Value != 0 ? "on" : "off")}",
-            NeedKind.Variable => $"{Named("variable", Id, db.VariableName(Id))} " + Op switch
-            {
-                0 => $"at {Value}",
-                2 => $"at {Value} or below",
-                3 => $"above {Value}",
-                4 => $"below {Value}",
-                5 => $"other than {Value}",
-                _ => $"at {Value} or above",
-            },
-            NeedKind.Item => $"{Named("item", Id, db.ItemName(Id))} {(Value != 0 ? "held" : "not held")}",
-            NeedKind.Actor => $"{Named("actor", Id, db.ActorName(Id))} {(Value != 0 ? "in the party" : "not in the party")}",
-            _ => Id switch
-            {
-                -1 or 2 => "the timer",
-                -2 or 10 => "timer 2",
-                3 => "money",
-                1 => $"{Named("variable", Value, db.VariableName(Value))} against another variable",
-                5 => $"{Named("actor", Value, db.ActorName(Value))}'s " + Op switch { 1 => "name", 2 => "level", 3 => "HP", 4 => "skills", 5 => "equipment", _ => "states" },
-                6 => $"which way EV{Value:0000} faces",
-                7 => "a vehicle",
-                9 => "the BGM",
-                _ => "another condition",
-            },
-        };
+        string shown = translation?.Term(name) ?? name;
+        return shown.Length > 0 ? $"{kind} {id:0000} {shown}" : $"{kind} {id:0000}";
     }
+
+    internal static string Phrase(byte op, int value) => op switch
+    {
+        0 => $"at {value}",
+        2 => $"at {value} or below",
+        3 => $"above {value}",
+        4 => $"below {value}",
+        5 => $"other than {value}",
+        _ => $"at {value} or above",
+    };
+
+    public string Text(Database db, Translation? translation, SaveFile? save = null)
+    {
+        string said = Said(db, translation);
+        return save != null && Now(save) is { } now ? $"{said} (now {now})" : said;
+    }
+
+    private string? Now(SaveFile save) => Kind switch
+    {
+        NeedKind.Switch => save.Switch(Id) ? "on" : "off",
+        NeedKind.Variable => save.Variable(Id).ToString(),
+        NeedKind.Item => save.ItemCount(Id) is > 0 and var held ? $"{held} held" : "none",
+        NeedKind.Actor => save.Party.Contains(Id) ? "in the party" : "not in the party",
+        NeedKind.Expression => Part!.Current(save)?.ToString(),
+        _ => null,
+    };
+
+    private string Said(Database db, Translation? translation) => Kind switch
+    {
+        NeedKind.Switch => $"{Named(translation, "switch", Id, db.SwitchName(Id))} {(Value != 0 ? "on" : "off")}",
+        NeedKind.Variable => $"{Named(translation, "variable", Id, db.VariableName(Id))} {Phrase(Op, Value)}",
+        NeedKind.Item => $"{Named(translation, "item", Id, db.ItemName(Id))} {(Value != 0 ? "held" : "not held")}",
+        NeedKind.Actor => $"{Named(translation, "actor", Id, db.ActorName(Id))} {(Value != 0 ? "in the party" : "not in the party")}",
+        NeedKind.Expression => Part!.Text(db, translation),
+        _ => Id switch
+        {
+            -1 or 2 => "the timer",
+            -2 or 10 => "timer 2",
+            3 => "money",
+            1 => $"{Named(translation, "variable", Value, db.VariableName(Value))} against another variable",
+            5 => $"{Named(translation, "actor", Value, db.ActorName(Value))}'s " + Op switch { 1 => "name", 2 => "level", 3 => "HP", 4 => "skills", 5 => "equipment", _ => "states" },
+            6 => $"which way EV{Value:0000} faces",
+            7 => "a vehicle",
+            9 => "the BGM",
+            12 => "a system check",
+            15 => "a string",
+            _ => "another condition",
+        },
+    };
 
     public static Need[] Of(PageCondition c, bool is2003)
     {
@@ -105,7 +134,7 @@ public sealed class Guard(Need[] needs, Need[][] unless)
 
     public bool Any => Needs.Length > 0 || Unless.Length > 0;
 
-    public bool Checkable => Array.TrueForAll(Needs, need => need.Checkable);
+    public bool Checkable => Array.TrueForAll(Needs, need => need.Checkable) && Array.TrueForAll(Unless, page => Array.TrueForAll(page, need => need.Checkable));
 
     public int Size
     {
@@ -117,8 +146,21 @@ public sealed class Guard(Need[] needs, Need[][] unless)
         }
     }
 
-    public bool Holds(SaveFile save) =>
-        Array.TrueForAll(Needs, need => need.Holds(save)) && !Array.Exists(Unless, page => Array.TrueForAll(page, need => need.Holds(save)));
+    public bool? Status(SaveFile save) =>
+        Together(Needs.Select(need => need.Status(save)).Concat(Unless.Select(page => !Together(page.Select(need => need.Status(save))))));
+
+    public bool Holds(SaveFile save) => Status(save) == true;
+
+    private static bool? Together(IEnumerable<bool?> parts)
+    {
+        bool? all = true;
+        foreach (var holds in parts)
+        {
+            if (holds == false) return false;
+            if (holds == null) all = null;
+        }
+        return all;
+    }
 
     public static Guard Both(Guard a, Guard b)
     {
@@ -138,11 +180,11 @@ public sealed class Guard(Need[] needs, Need[][] unless)
         var (needs, unless, others) = (new List<string>(), new List<string>(), new List<string>());
         foreach (var need in Needs)
             if (!need.Checkable) others.Add(need.Text(db, translation));
-            else if (save == null || !need.Holds(save)) needs.Add(need.Text(db, translation));
+            else if (save == null || need.Status(save) != true) needs.Add(need.Text(db, translation, save));
         foreach (var page in Unless)
         {
-            if (save != null && !Array.TrueForAll(page, need => need.Holds(save))) continue;
-            if (page.Length == 1) needs.Add(page[0].Not().Text(db, translation));
+            if (save != null && Together(page.Select(need => need.Status(save))) == false) continue;
+            if (page.Length == 1) needs.Add(page[0].Not().Text(db, translation, save));
             else unless.Add(string.Join(" and ", page.Select(need => need.Text(db, translation))));
         }
         var parts = new List<string>(3);
@@ -150,6 +192,28 @@ public sealed class Guard(Need[] needs, Need[][] unless)
         if (unless.Count > 0) parts.Add("unless " + string.Join(", or ", unless.Distinct()));
         if (others.Count > 0) parts.Add("depends on " + string.Join(", ", others.Distinct()));
         return string.Join("; ", parts);
+    }
+
+    public List<string> States(Database db, Translation? translation, SaveFile save)
+    {
+        var (met, unmet, unknown) = (new List<string>(), new List<string>(), new List<string>());
+        void Sort(bool? holds, string text) => (holds switch { true => met, false => unmet, _ => unknown }).Add(text);
+        foreach (var need in Needs)
+        {
+            var holds = need.Status(save);
+            Sort(holds, need.Text(db, translation, holds == false ? save : null));
+        }
+        foreach (var page in Unless)
+        {
+            var holds = !Together(page.Select(need => need.Status(save)));
+            Sort(holds, page.Length == 1
+                ? page[0].Not().Text(db, translation, holds == false ? save : null)
+                : "not all of " + string.Join(" and ", page.Select(need => need.Text(db, translation))));
+        }
+        var lines = new List<string>(3);
+        foreach (var (label, texts) in new[] { ("Met", met), ("Not met", unmet), ("Unknown", unknown) })
+            if (texts.Count > 0) lines.Add($"{label}: {string.Join(", ", texts.Distinct())}.");
+        return lines;
     }
 }
 

@@ -8,7 +8,6 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class DatabaseTab
 {
-    private const string ManiacNote = "Only the Maniac Patch uses this.";
     private const string UsualHint = "Default";
     private const string EasyLabel = "EasyRPG Player...", EasyTitle = "EasyRPG Player";
     private const float EasyWidth = 46f, EasyLeastValue = 7f, EasyGap = 0.5f, EasyList = 5f;
@@ -230,7 +229,7 @@ internal sealed partial class DatabaseTab
 
     private void DrawEasyField(Bound of, EasyField field, RuntimeLimits runtime)
     {
-        string? note = field.Maniac && !runtime.Maniac ? ManiacNote : null;
+        string? note = field.Maniac ? runtime.Uses(RuntimeSupport.ManiacField) : null;
         if (field.Kind == EasyKind.Check)
         {
             BeginNote(note);

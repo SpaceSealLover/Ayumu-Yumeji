@@ -98,7 +98,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("Map", ImGuiTableColumnFlags.WidthFixed, Em(22f));
         ImGui.TableSetupColumn("Differences", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableHeadersRow();
+        HeadersRow("differences", _changes, false, ChangeOrder);
         for (int i = 0; i < _changes.Count; i++)
         {
             var (map, what) = _changes[i];
@@ -116,6 +116,13 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         }
         EndGrid();
     }
+
+    private static Comparison<(int Map, string What)>? ChangeOrder(string column) => column switch
+    {
+        "Map" => (a, b) => a.Map.CompareTo(b.Map),
+        "Differences" => (a, b) => Natural.Compare(a.What, b.What),
+        _ => null,
+    };
 
     private void DrawImport(Game game, Game other)
     {

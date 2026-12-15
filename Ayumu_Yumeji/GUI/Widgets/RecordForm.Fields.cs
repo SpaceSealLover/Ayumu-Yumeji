@@ -277,7 +277,7 @@ internal sealed partial class RecordForm
     {
         bool playing = work.IsPlaying(folder, name);
         if (!PlayButton(id, playing)) return;
-        if (playing) work.Sounds.Stop();
+        if (playing) work.Player(folder).Stop();
         else work.PlaySound(folder, name, Part(sound, parts, "volume", 100), Part(sound, parts, "tempo", 100), Part(sound, parts, "balance", 50));
     }
 

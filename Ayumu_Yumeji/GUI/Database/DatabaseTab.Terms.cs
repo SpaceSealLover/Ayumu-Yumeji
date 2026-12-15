@@ -346,7 +346,7 @@ internal sealed partial class DatabaseTab
     private void DrawTerm(Bound terms, Term term)
     {
         if (term.Key.Length == 0) return;
-        string? note = term.Maniac && !work.Game!.Runtime.Maniac ? ManiacNote : null;
+        string? note = term.Maniac ? work.Game!.Runtime.Uses(RuntimeSupport.ManiacTerms) : null;
         if (term.Name.Length > 0)
         {
             Vector2 at = ImGui.GetCursorScreenPos();

@@ -116,4 +116,11 @@ public static class WayWords
         if (several) lines.Add("Its teleport takes the map from variables that can hold several maps.");
         return lines;
     }
+
+    public static List<string> WithSave(Guard guard, bool several, Database db, Translation? translation, SaveFile save)
+    {
+        var lines = new List<string>(3) { (several ? null : guard.Status(save)) switch { true => "Open with this save.", false => "Closed with this save.", _ => "Can't tell with this save." } };
+        lines.AddRange(guard.States(db, translation, save));
+        return lines;
+    }
 }

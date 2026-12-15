@@ -252,7 +252,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.EmptyLine or Cmd.End: return "";
             case Cmd.Comment: return "Comment: " + s;
             case Cmd.ShowMessage: return "Text: " + s;
-            case Cmd.Script: return Line(s);
+            case Cmd.Script: return Results(c) is { Length: > 0 } results ? Line($"{s}, Results: {results}") : Line(s);
             case Cmd.CommentLine or Cmd.MessageLine or Cmd.ScriptLine: return ": " + s;
             case Cmd.MessageOptions:
                 return Line($"{(A(0) == 0 ? "Normal" : "Transparent")}, {At(["Top", "Middle", "Bottom"], A(1))}");
@@ -460,6 +460,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             }
             string shown = param.Kind switch
             {
+                ParamKind.Results => Results(c),
                 ParamKind.Rest => string.Join(" ", c.Args.Skip(param.Index)),
                 ParamKind.Events => string.Join(" ", Enumerable.Range(param.At(c.Args), param.Length(c.Args)).Select(at => EventName(c.Arg(at)))),
                 ParamKind.Part => cut[pieces.IndexOf(param)].Length > 0 ? $"\"{cut[pieces.IndexOf(param)]}\"" : "",
@@ -470,6 +471,15 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         }
         return parts.Count == 0 ? name : $"{name}: {string.Join(", ", parts)}";
     }
+
+    private string Results(EventCommand c) => string.Join(", ", CommandWrites.ScriptResults(c).Select(result => result.Type switch
+    {
+        0 => "Switch " + Switch(result.Id),
+        2 => "Variable " + Variable(result.Id),
+        4 => "String " + Record(DbSections.StringVariables, result.Id),
+        1 or 3 or 5 => $"{At(CommandForms.ResultNames, result.Type)} {Variable(result.Id)}",
+        _ => $"{result.Type} {result.Id}",
+    }));
 
     private string Segment(ParamDef param, int[] args, string text)
     {

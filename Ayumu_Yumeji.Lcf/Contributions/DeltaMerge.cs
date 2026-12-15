@@ -37,7 +37,7 @@ public sealed class DeltaMerge
     private readonly GameIndex? _index;
     private bool _older;
 
-    private const string Switches = "switches", Variables = "variables", Strings = "strings", ItemsGroup = "items", Commons = "common", Maps = "map";
+    private const string Switches = "switches", Variables = "variables", Strings = "strings", ItemsGroup = "items", ActorsGroup = "actors", Commons = "common", Maps = "map";
 
     private DeltaMerge(Game game, Game over, string delta, string identity, string madeFrom, GameIndex? index, IReadOnlyDictionary<string, Placed>? before)
     {
@@ -105,7 +105,7 @@ public sealed class DeltaMerge
 
     private string? Group(DeltaChange change) => change.Part switch
     {
-        Switches or Variables or Strings or ItemsGroup or Commons => change.Part,
+        Switches or Variables or Strings or ItemsGroup or ActorsGroup or Commons => change.Part,
         DeltaChange.MapPart when _over.Tree.Maps.ContainsKey(change.Id) => Maps,
         DeltaChange.TreePart when _over.Tree.Maps.TryGetValue(change.Id, out var node) && node.IsArea => Maps,
         _ => null,
@@ -224,11 +224,12 @@ public sealed class DeltaMerge
         foreach (var at in uses.Select(use => use.At).Distinct())
         {
             bool known, same;
-            if (at.InCommonEvent)
+            if (at.Map <= 0)
             {
+                var section = at.InCommonEvent ? DbSections.CommonEvents : DbSections.Troops;
                 known = File.Exists(Path.Combine(_delta, Path.GetFileName(_over.Database.Path)));
-                same = DeltaFolder.Record(DbSections.CommonEvents, _game.Database.Table(DbSections.CommonEvents), at.Event) is { } here &&
-                       DeltaFolder.Record(DbSections.CommonEvents, _over.Database.Table(DbSections.CommonEvents), at.Event) is { } there && here.AsSpan().SequenceEqual(there);
+                same = DeltaFolder.Record(section, _game.Database.Table(section), at.Event) is { } here &&
+                       DeltaFolder.Record(section, _over.Database.Table(section), at.Event) is { } there && here.AsSpan().SequenceEqual(there);
             }
             else
             {
@@ -271,6 +272,7 @@ public sealed class DeltaMerge
             [Variables] = Math.Max(_game.Database.VariableCount, _over.Database.VariableCount),
             [Strings] = Math.Max(_game.Database.Count(DbSections.StringVariables), _over.Database.Count(DbSections.StringVariables)),
             [ItemsGroup] = Math.Max(_game.Database.Count(DbSections.Items), _over.Database.Count(DbSections.Items)),
+            [ActorsGroup] = Math.Max(_game.Database.Count(DbSections.Actors), _over.Database.Count(DbSections.Actors)),
             [Commons] = Math.Max(_game.Database.Count(DbSections.CommonEvents), _over.Database.Count(DbSections.CommonEvents)),
             [Maps] = new[] { _game.Tree.Maps.Keys.DefaultIfEmpty().Max(), _over.Tree.Maps.Keys.DefaultIfEmpty().Max(), _game.MapFiles.Keys.DefaultIfEmpty().Max(), _over.MapFiles.Keys.DefaultIfEmpty().Max() }.Max(),
         };
@@ -468,19 +470,36 @@ internal sealed partial class Renumbering(Dictionary<string, Dictionary<int, int
 
     private static string? Group(ParamKind kind) => kind switch
     {
-        ParamKind.Switch => "switches", ParamKind.Variable => "variables", ParamKind.StringVariable => "strings", ParamKind.Item => "items",
+        ParamKind.Switch => "switches", ParamKind.Variable => "variables", ParamKind.StringVariable => "strings", ParamKind.Item => "items", ParamKind.Actor => "actors",
         ParamKind.CommonEvent => "common", ParamKind.Place => "map", _ => null,
     };
 
     private static string Group(ExpressionKind kind) => kind switch
     {
-        ExpressionKind.Variable => "variables", ExpressionKind.Switch => "switches", _ => "items",
+        ExpressionKind.Variable => "variables", ExpressionKind.Switch => "switches", ExpressionKind.Actor => "actors", _ => "items",
     };
 
     private static string? Group(string of) => of switch
     {
-        "Switch" => "switches", "Variable" => "variables", "StringVariable" => "strings", "Item" => "items", "CommonEvent" => "common", _ => null,
+        "Switch" => "switches", "Variable" => "variables", "StringVariable" => "strings", "Item" => "items", "Actor" => "actors", "CommonEvent" => "common", _ => null,
     };
+
+    private static string? Listed(FieldDef field) =>
+        field.Kind == FieldKind.Equipment ? "items" : field.Kind == FieldKind.Numbers && field.Index == "Actor" ? "actors" : null;
+
+    private int[]? Allowed(ReadOnlyMemory<byte> data)
+    {
+        var moves = numbers["actors"].Where(move => move.Key >= 1 && move.Value >= 1 && move.Key != move.Value).ToList();
+        int[] was = [.. data.ToArray().Select(allowed => (int)allowed)];
+        int Held(int actor) => actor <= was.Length ? was[actor - 1] : 1;
+        var now = new List<int>(was);
+        while (now.Count < moves.Select(move => move.Value).DefaultIfEmpty().Max()) now.Add(1);
+        foreach (var move in moves.Where(move => move.Key <= now.Count && !moves.Exists(other => other.Value == move.Key)))
+            now[move.Key - 1] = 1;
+        foreach (var move in moves) now[move.Value - 1] = Held(move.Key);
+        while (now.Count > was.Length && now[^1] == 1) now.RemoveAt(now.Count - 1);
+        return now.SequenceEqual(was) ? null : [.. now];
+    }
 
     private static bool Says(int code) => code is Cmd.ShowMessage or Cmd.MessageLine or Cmd.ShowChoice or Cmd.ChoiceCase;
 
@@ -584,12 +603,17 @@ internal sealed partial class Renumbering(Dictionary<string, Dictionary<int, int
                     int was = Ber.ReadInt(data.Span), now = Get(group, was);
                     if (now != was) (record[i], any) = (new Chunk(id, Ber.Bytes(now)), true);
                     break;
-                case FieldKind.Equipment when numbers.ContainsKey("items"):
-                    short[] worn = LcfIO.Numbers<short>(data);
+                case FieldKind.Equipment or FieldKind.Numbers when Listed(field) is { } listed && numbers.ContainsKey(listed):
+                    short[] held = LcfIO.Numbers<short>(data);
                     bool moved = false;
-                    for (int at = 0; at < worn.Length; at++)
-                        if (Get("items", worn[at]) is var to && to != worn[at]) (worn[at], moved) = ((short)to, true);
-                    if (moved) (record[i], any) = (new Chunk(id, LcfIO.NumberBytes<short>(worn)), true);
+                    for (int at = 0; at < held.Length; at++)
+                        if (Get(listed, held[at]) is var to && to != held[at]) (held[at], moved) = ((short)to, true);
+                    if (moved) (record[i], any) = (new Chunk(id, LcfIO.NumberBytes<short>(held)), true);
+                    break;
+                case FieldKind.Bits when field.Index == "Actor" && numbers.ContainsKey("actors"):
+                    if (Allowed(data) is not { } allowed) break;
+                    LcfValue.SetNumbers(record, field, allowed);
+                    any = true;
                     break;
                 case FieldKind.Commands:
                     var commands = Commands(EventCommand.ReadList(data), out bool changed);
@@ -640,7 +664,7 @@ internal sealed partial class Renumbering(Dictionary<string, Dictionary<int, int
                 var now = was with
                 {
                     SwitchA = Get("switches", was.SwitchA), SwitchB = Get("switches", was.SwitchB),
-                    Variable = Get("variables", was.Variable), Item = Get("items", was.Item),
+                    Variable = Get("variables", was.Variable), Item = Get("items", was.Item), Actor = Get("actors", was.Actor),
                 };
                 if (now != was) (page.Condition, changed) = (now, true);
                 var commands = Commands(page.Commands, out bool moved);
@@ -710,8 +734,12 @@ internal sealed partial class Renumbering(Dictionary<string, Dictionary<int, int
             {
                 if (CommandForms.Of(c.Code, is2003) is { } def)
                     foreach (var param in def.Params)
-                        if ((!param.Only2003 || is2003) && param.Used(c.Args) && Numbers(param.Kind) is { } numbers)
-                            Held(def, param, c, numbers);
+                    {
+                        if ((param.Only2003 && !is2003) || !param.Used(c.Args)) continue;
+                        if (Numbers(param.Kind) is { } numbers) Held(def, param, c, numbers);
+                        if (param.Kind == ParamKind.Variable && Array.Exists(def.Params, other => other.Kind == ParamKind.Actor && Alternative(other, param)))
+                            _all.TryAdd("actors", "The delta picks actors by a number held in a variable");
+                    }
                 foreach (var uses in CommandExpressions.Of(c)) Worked(uses);
                 switch (c.Code)
                 {

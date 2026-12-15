@@ -7,7 +7,8 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed class PlayerSettings
 {
-    private const string Title = "Player settings", RuntimeFile = "RPG_RT.ini", PlayerFile = "EasyRPG.ini";
+    private const string Title = "Player settings", RuntimeFile = "RPG_RT.ini", PlayerFile = RuntimeLimits.PlayerFile, PatchSection = RuntimeLimits.PatchSection,
+                         DestinyFile = "Destiny.dll";
     private const int DefaultWidth = 320, DefaultHeight = 240, MostSize = PlayerLimits.MostShort;
 
     private enum Kind { Tick, Switch, Variable }
@@ -21,12 +22,11 @@ internal sealed class PlayerSettings
         FakeResolution = new(PlayerFile, "Game", "FakeResolution", "Fake resolution", Kind.Tick, "Makes games run on higher resolutions, with some success."),
         ScreenWidth = new(RuntimeFile, "RPG_RT", "WinW", "Screen width", Kind.Tick), ScreenHeight = new(RuntimeFile, "RPG_RT", "WinH", "Screen height", Kind.Tick);
 
-    private static Entry Patch(string key, string label, Kind kind, string note = "") => new(PlayerFile, "Patch", key, label, kind, note);
+    private static Entry Patch(string key, string label, Kind kind, string note = "") => new(PlayerFile, PatchSection, key, label, kind, note);
 
     private static readonly Entry[] Ticks =
     [
         Patch("EasyRPG", "EasyRPG extensions", Kind.Tick, "Turns on the EasyRPG engine extensions."),
-        Patch("Destiny", "Destiny Patch", Kind.Tick),
         Patch("DynRPG", "DynRPG", Kind.Tick),
         Patch("Maniac", "Maniac Patch", Kind.Tick),
         Patch("CommonThisEvent", "This Event in common events", Kind.Tick, "Supports This Event in common events."),
@@ -61,16 +61,14 @@ internal sealed class PlayerSettings
         Patch("GuardRevamp.StrongDefense", "Strong defense", Kind.Variable, "Changes the damage calculation for a strong defense."),
     ];
 
-    private static readonly (string Value, string Name)[] Engines =
-    [
-        ("", "Automatic"), ("rpg2k", "RPG Maker 2000"), ("rpg2kv150", "RPG Maker 2000 1.50"), ("rpg2ke", "RPG Maker 2000 English"),
-        ("rpg2k3", "RPG Maker 2003"), ("rpg2k3v105", "RPG Maker 2003 1.05"), ("rpg2k3e", "RPG Maker 2003 English"),
-    ];
+    private static readonly (string Value, string Name)[] Engines = [("", "Automatic"), .. RuntimeLimits.Engines];
 
     private bool _open;
     private string _failed = "";
     private readonly Dictionary<string, int> _values = [], _was = [];
     private string _engine = "", _enginePath = "", _wasEngine = "", _wasEnginePath = "";
+    private Players _players, _wasPlayers;
+    private bool _overridden;
 
     public void Ask() => _open = true;
 
@@ -89,19 +87,52 @@ internal sealed class PlayerSettings
         _was[ScreenHeight.Id] = _values[ScreenHeight.Id] = Read(ScreenHeight) is { } height ? Parse(height) : DefaultHeight;
         _engine = _wasEngine = player.Get("Game", "Engine", encoding) ?? "";
         _enginePath = _wasEnginePath = player.Get("Game", "EnginePath", encoding) ?? "";
+        _overridden = Array.Exists(RuntimeLimits.PatchKeys, key => player.Get(PatchSection, key, encoding) != null);
+        if (!_overridden)
+            foreach (var (key, _) in game.Runtime.Detected)
+                if (Array.Find(Ticks, entry => entry.Key == key) is { } found) _was[found.Id] = _values[found.Id] = 1;
+        _players = _wasPlayers = game.Runtime.Targets;
         _failed = "";
     }
 
+    private bool Changed(Entry entry) => _values[entry.Id] != _was[entry.Id];
+
+    private bool PatchEdited => Array.Exists(Ticks, Changed) || Array.Exists(Pickers, Changed);
+
+    private bool EngineAdded => _engine.Length > 0 && _wasEngine.Length == 0;
+
+    private bool DestinyKept(Game game) =>
+        !_overridden && !PatchEdited && !(EngineAdded && game.Runtime.Detected.Keys.Any(key => _values.GetValueOrDefault($"{PatchSection}.{key}") != 0));
+
+    private static Players Toggle(Players players, Players one, bool on) =>
+        (on ? players | one : players & ~one) is var next && next != Players.None ? next : players;
+
     private string? Apply(Workspace work, Game game)
     {
+        if (_players != _wasPlayers)
+        {
+            try { work.Data.WritePlayers(_players); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                work.Log.LogError($"Could not save which players the game runs on: {ex.Message}");
+                return ex.Message;
+            }
+            game.Players = _wasPlayers = _players;
+            work.GameChanged();
+            work.Log.Log("Changed which players the game runs on.");
+        }
         var edits = new List<(string File, string Section, string Key, string Value)>();
         foreach (var entry in (Entry[])[NewGame, FakeResolution, .. Ticks, .. Pickers])
-            if (_values[entry.Id] != _was[entry.Id]) edits.Add((entry.File, entry.Section, entry.Key, entry.Kind == Kind.Tick ? (_values[entry.Id] != 0 ? "1" : "0") : _values[entry.Id].ToString()));
+            if (Changed(entry)) edits.Add((entry.File, entry.Section, entry.Key, entry.Kind == Kind.Tick ? (_values[entry.Id] != 0 ? "1" : "0") : _values[entry.Id].ToString()));
         if (_engine != _wasEngine) edits.Add((PlayerFile, "Game", "Engine", _engine));
         if (_enginePath != _wasEnginePath) edits.Add((PlayerFile, "Game", "EnginePath", _enginePath));
         if (_values[ScreenWidth.Id] != _was[ScreenWidth.Id] || _values[ScreenHeight.Id] != _was[ScreenHeight.Id])
             foreach (var entry in (Entry[])[ScreenWidth, ScreenHeight]) edits.Add((entry.File, entry.Section, entry.Key, _values[entry.Id].ToString()));
-        if (edits.Count == 0) return null;
+        if (!_overridden && (PatchEdited || EngineAdded))
+            foreach (var (key, value) in game.Runtime.Detected)
+                if (!edits.Exists(edit => edit.Section == PatchSection && edit.Key == key) && _values.GetValueOrDefault($"{PatchSection}.{key}") != 0)
+                    edits.Add((PlayerFile, PatchSection, key, value.ToString()));
+        if (edits.Count == 0 || work.ReadOnly) return null;
         try
         {
             foreach (var file in edits.Select(edit => edit.File).Distinct())
@@ -131,8 +162,24 @@ internal sealed class PlayerSettings
         }
         if (!BeginDialog(Title)) return;
         var db = game.Database;
+        var runtime = game.Runtime;
+        bool destiny = game.FileOf(DestinyFile) != null;
         float inner = ImGui.GetStyle().ItemInnerSpacing.X, gap = ImGui.GetStyle().ItemSpacing.X * 2f;
 
+        Label("Runs on");
+        if (HelpHovered()) WrappedTooltip("The players the game is meant to run on. Lavender notes in the editor name the ones that won't run something.");
+        ImGui.BeginDisabled(!runtime.HasRpgRt);
+        bool own = (_players & Players.RpgRt) != 0;
+        if (ImGui.Checkbox("This game's RPG_RT", ref own)) _players = Toggle(_players, Players.RpgRt, own);
+        ImGui.EndDisabled();
+        ImGui.SameLine(0, inner);
+        ColoredText(Gray, runtime.HasRpgRt ? runtime.RpgRtName : game.FileOf("RPG_RT.exe") != null ? "Its RPG_RT.exe is EasyRPG Player" : "No RPG_RT.exe in the game folder");
+        ImGui.SameLine(0, gap);
+        bool easy = (_players & Players.EasyRpg) != 0;
+        if (ImGui.Checkbox("EasyRPG Player", ref easy)) _players = Toggle(_players, Players.EasyRpg, easy);
+        if (HelpHovered()) WrappedTooltip("With the engine and patches below. Without a patch setting in EasyRPG.ini, EasyRPG Player finds the patches itself, as ticked.");
+
+        ImGui.BeginDisabled(work.ReadOnly);
         Label("Screen size");
         DrawSize(ScreenWidth);
         ImGui.SameLine(0, inner);
@@ -169,6 +216,15 @@ internal sealed class PlayerSettings
                 ImGui.TableNextColumn();
                 DrawTick(entry);
             }
+            if (destiny)
+            {
+                ImGui.TableNextColumn();
+                bool kept = DestinyKept(game);
+                ImGui.BeginDisabled();
+                ImGui.Checkbox("Destiny Patch", ref kept);
+                ImGui.EndDisabled();
+                if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("EasyRPG Player uses the game's Destiny.dll only while EasyRPG.ini sets no patch.");
+            }
             ImGui.EndTable();
         }
 
@@ -191,11 +247,12 @@ internal sealed class PlayerSettings
             ImGui.EndTable();
         }
 
+        ImGui.EndDisabled();
+
+        if (destiny && !_overridden && !DestinyKept(game)) ColoredText(Yellow, "EasyRPG Player stops using Destiny.dll once EasyRPG.ini sets a patch.");
         if (_failed.Length > 0) ColoredText(Red, _failed);
         ImGui.Spacing();
-        ImGui.BeginDisabled(work.ReadOnly);
         bool ok = Theme.PrimaryButton("OK", DialogButton);
-        ImGui.EndDisabled();
         if (ok)
         {
             _failed = Apply(work, game) ?? "";

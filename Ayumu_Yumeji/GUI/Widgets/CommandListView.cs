@@ -56,17 +56,19 @@ internal sealed partial class CommandListView
     }
 
     private int _translationVersion = -1;
+    private RuntimeLimits? _runtime;
 
     public void Set(EventCommand[] commands, CommandText text, Workspace work, int mapId)
     {
-        if (ReferenceEquals(commands, _commands) && ReferenceEquals(text, _text) && _translationVersion == work.TranslationVersion) return;
+        var runtime = work.Game?.Runtime;
+        if (ReferenceEquals(commands, _commands) && ReferenceEquals(text, _text) && _translationVersion == work.TranslationVersion && ReferenceEquals(runtime, _runtime)) return;
         bool same = ReferenceEquals(commands, _commands);
-        (_commands, _text, _translationVersion) = (commands, text, work.TranslationVersion);
+        (_commands, _text, _translationVersion, _runtime) = (commands, text, work.TranslationVersion, runtime);
         _lines = text.Describe(commands, mapId, Battle);
         _kinds = new CommandKind[commands.Length];
         if (_numbers.Length != commands.Length) _numbers = [.. Enumerable.Range(1, commands.Length).Select(n => n.ToString())];
         _unrun = new string?[commands.Length];
-        for (int i = 0; i < commands.Length; i++) (_kinds[i], _unrun[i]) = (CommandText.Kind(commands[i].Code), work.Game?.Runtime is { } runtime ? runtime.Missing(commands[i].Code) ?? CommandRules.ManiacNote(commands[i], runtime, runtime.Commands2003) : null);
+        for (int i = 0; i < commands.Length; i++) (_kinds[i], _unrun[i]) = (CommandText.Kind(commands[i].Code), runtime?.Runs(RuntimeSupport.Of(commands[i], runtime.Commands2003)));
         if (!same)
         {
             _mark = -1;

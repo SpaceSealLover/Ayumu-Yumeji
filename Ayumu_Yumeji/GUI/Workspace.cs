@@ -37,7 +37,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     public string MapLabel(int id) => $"{id:0000} {MapName(Game!.Tree.Name(id))}";
 
-    public string Label(int id, string name) => $"{id:0000} {Term(name)}";
+    public string Label(int id, string name) => Term(name) is { Length: > 0 } shown ? $"{id:0000} {shown}" : $"{id:0000}";
 
     private void MakeText(Game game) => Text = new CommandText(game.Database, game.Tree, game.Encoding, Translation);
 
@@ -63,6 +63,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
     public void Open(CommandPlace at)
     {
         if (at.InCommonEvent) OpenRecord(DbSections.CommonEvents, at.Event);
+        else if (at.InBattle) OpenRecord(DbSections.Troops, at.Event);
         else OpenMap(new MapTarget(at.Map, -1, -1, at.Event, at.Page, at.Line));
     }
 
@@ -71,6 +72,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         string line = at.Line >= 0 ? $", line {at.Line + 1}" : "";
         return at.InCommonEvent
             ? $"Common event {Label(at.Event, Game!.Database.CommonEventName(at.Event))}{line}"
+            : at.InBattle ? $"Troop {Label(at.Event, Game!.Database.Name(DbSections.Troops, at.Event))}, page {at.Page}{line}"
             : $"{Text!.MapName(at.Map)}  EV{at.Event:0000} page {at.Page}{line}";
     }
 
@@ -85,18 +87,31 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     public SoundPlayer Sounds { get; } = new();
 
-    public void PlaySound(string folder, string name, int volume = 100, int tempo = 100, int balance = 50, int fadeIn = 0)
+    public SoundPlayer Effects { get; } = new();
+
+    public SoundPlayer Player(string folder) => folder == "Sound" ? Effects : Sounds;
+
+    public bool AnySoundPlaying => Sounds.Playing || Effects.Playing;
+
+    public void StopSounds()
     {
         Sounds.Stop();
+        Effects.Stop();
+    }
+
+    public void PlaySound(string folder, string name, int volume = 100, int tempo = 100, int balance = 50, int fadeIn = 0)
+    {
+        var player = Player(folder);
+        player.Stop();
         if (Game is not { } game || name.Length == 0 || name == "(OFF)") return;
         if (game.FilePath(folder, name) is not { } path) Log.LogError($"{folder}\\{name} is not in the game folder.");
-        else if (Sounds.Play(path, volume, tempo, balance, fadeIn, Loops(folder)) is { } why) Log.LogError($"Could not play {folder}\\{name}: {why}");
+        else if (player.Play(path, volume, tempo, balance, fadeIn, Loops(folder)) is { } why) Log.LogError($"Could not play {folder}\\{name}: {why}");
     }
 
     public bool Loops(string folder) => folder == "Music" && Settings.LoopMusic;
 
     public bool IsPlaying(string folder, string name) =>
-        Sounds.Playing && Game?.FilePath(folder, name) is { } path && string.Equals(path, Sounds.Path, StringComparison.OrdinalIgnoreCase);
+        Player(folder) is { Playing: true } player && Game?.FilePath(folder, name) is { } path && string.Equals(path, player.Path, StringComparison.OrdinalIgnoreCase);
 
     public string GameKey { get; private set; } = "";
 
@@ -199,7 +214,12 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
                 (_pages, _pagesSave) = (_pages?.On(under) ?? new PageOverlay(under), SaveVersion);
             return _pages;
         }
-        set => _pages = value;
+        set
+        {
+            _pages = value;
+            try { Data.WriteConditions(value.Facts); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log.LogError($"Could not save the conditions: {ex.Message}"); }
+        }
     }
 
     public bool OpenGame(string folder, bool readOnly = false)
@@ -220,6 +240,8 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
             Game = game;
             GameKey = key;
             Data = data;
+            game.Players = data.ReadPlayers();
+            _pages = PageOverlay.From(game.Database.NewGame, data.ReadConditions());
             Numbers = new NumberAllocator();
             if (game.Delta != null)
                 try { PlayFolder.Seed(game, data.Play(game.Folder)); }
@@ -273,7 +295,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         Translation = null;
         Profile = GameProfile.Unknown;
         Previews.Clear();
-        Sounds.Stop();
+        StopSounds();
         GameVersion++;
         SaveVersion++;
     }

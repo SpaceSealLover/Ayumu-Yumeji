@@ -4,12 +4,15 @@ public static class ActorStats
 {
     public const int Slots = 5;
 
-    public static int[] Of(Game game, int actor, int level, ReadOnlySpan<int> worn)
+    public static int[] Of(Game game, int actor, int level, ReadOnlySpan<int> worn) =>
+        game.Database.Table(DbSections.Actors).TryGetValue(actor, out var record)
+            ? Of(game, LcfIO.Numbers<short>(record.Get(LcfSchema.Struct("Actor").Field("parameters")!.Id)), level, worn)
+            : new int[RuntimeLimits.Curves.Length];
+
+    public static int[] Of(Game game, ReadOnlySpan<short> curves, int level, ReadOnlySpan<int> worn)
     {
         var db = game.Database;
         var stats = new int[RuntimeLimits.Curves.Length];
-        if (!db.Table(DbSections.Actors).TryGetValue(actor, out var record)) return stats;
-        var curves = LcfIO.Numbers<short>(record.Get(LcfSchema.Struct("Actor").Field("parameters")!.Id));
         int levels = curves.Length / stats.Length;
         if (levels == 0) return stats;
         for (int stat = 0; stat < stats.Length; stat++) stats[stat] = (ushort)curves[stat * levels + Math.Clamp(level, 1, levels) - 1];

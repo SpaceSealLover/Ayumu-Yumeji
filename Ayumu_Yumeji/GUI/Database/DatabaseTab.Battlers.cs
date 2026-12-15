@@ -14,6 +14,7 @@ internal sealed partial class DatabaseTab
     private static readonly string[] BattlerNumbers = [.. Enumerable.Range(0, 100).Select(n => n.ToString("00"))];
 
     private (long Path, int Number) _battlerPose, _battlerWeapon;
+    private readonly Dictionary<string, List<int>> _battlerRows = [];
 
     private void DrawBattler(Game game, Database db, ChunkList record, long path)
     {
@@ -38,10 +39,10 @@ internal sealed partial class DatabaseTab
         var poses = battler.Records("poses");
         var weapons = battler.Records("weapons");
         Box("Poses", 0, 1, 1, 2);
-        int pose = DrawBattlerList("##poses", poses, Game.BattlerPoses, ref _battlerPose, path);
+        int pose = DrawBattlerList("poses", poses, Game.BattlerPoses, ref _battlerPose, path);
         EndBox();
         Box("Weapons", 1, 1, 1, 2);
-        int weapon = DrawBattlerList("##weapons", weapons, Game.BattlerWeapons, ref _battlerWeapon, path);
+        int weapon = DrawBattlerList("weapons", weapons, Game.BattlerWeapons, ref _battlerWeapon, path);
         EndBox();
 
         bool was = _form.Touched;
@@ -95,23 +96,34 @@ internal sealed partial class DatabaseTab
         return entries[number];
     }
 
-    private int DrawBattlerList(string id, SortedDictionary<int, ChunkList> entries, int count, ref (long Path, int Number) picked, long path)
+    private string PoseName(SortedDictionary<int, ChunkList> entries, int entry) =>
+        entries.TryGetValue(entry, out var record) ? work.Term(_form.Str(LcfSchema.Struct("BattlerAnimationPose"), record, "name")) : "";
+
+    private int DrawBattlerList(string name, SortedDictionary<int, ChunkList> entries, int count, ref (long Path, int Number) picked, long path)
     {
         int number = picked.Path == path ? Math.Clamp(picked.Number, 1, count) : 1;
-        if (ImGui.BeginTable(id, 2, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, Rest(Em(4f)))))
+        if (ImGui.BeginTable(Id("##", name), 2, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, Rest(Em(4f)))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("No.");
             ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableHeadersRow();
-            for (int entry = 1; entry <= count; entry++)
+            if (!_battlerRows.TryGetValue(name, out var rows)) _battlerRows[name] = rows = [];
+            rows.Clear();
+            for (int entry = 1; entry <= count; entry++) rows.Add(entry);
+            HeadersRow(Id("battler_", name), rows, true, column => column switch
+            {
+                "No." => (a, b) => a.CompareTo(b),
+                "Name" => (a, b) => Natural.Compare(PoseName(entries, a), PoseName(entries, b)),
+                _ => null,
+            });
+            foreach (int entry in rows)
             {
                 ImGui.PushID(entry);
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
                 if (RowSelectable(BattlerNumbers[entry], entry == number)) number = entry;
                 ImGui.TableNextColumn();
-                if (entries.TryGetValue(entry, out var record)) TextFitted(work.Term(_form.Str(LcfSchema.Struct("BattlerAnimationPose"), record, "name")));
+                TextFitted(PoseName(entries, entry));
                 ImGui.PopID();
             }
             EndGrid();

@@ -190,7 +190,7 @@ internal sealed class RouteEditor
             bool playing = sources.Work.IsPlaying("Sound", step.Text);
             if (PlayButton("##play", playing))
             {
-                if (playing) sources.Work.Sounds.Stop();
+                if (playing) sources.Work.Effects.Stop();
                 else sources.Work.PlaySound("Sound", step.Text, step.A, step.B, step.C);
             }
             float label = LabelWidth("Volume", "Tempo", "Balance");

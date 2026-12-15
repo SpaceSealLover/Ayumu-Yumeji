@@ -364,6 +364,7 @@ internal sealed partial class MapsTab
         if (!ReferenceEquals(map, Map)) return;
         _shownFor = default;
         _eventRows = null;
+        _conditionsOf = null;
         _headEvent = _pagesOf = null;
         _factsOf = null;
         _facts = Facts(map);
