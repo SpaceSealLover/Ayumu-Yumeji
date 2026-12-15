@@ -51,13 +51,14 @@ public sealed class SaveFile : IPageState
     private SortedDictionary<int, int> _fileItems = [];
     private Dictionary<int, byte> _fileUses = [];
     private int _fileGold;
+    private int[] _fileParty = [];
     private (int Map, int X, int Y) _filePlace;
     private readonly Dictionary<int, (string? Name, int Level, int HpBonus, int Hp, short[] Skills)> _fileActors = [];
 
     private void Keep()
     {
         (_fileSwitches, _fileVariables) = ([.. Switches], [.. Variables]);
-        (_fileItems, _fileUses, _fileGold) = (new(Items), new(_itemUses), Gold);
+        (_fileItems, _fileUses, _fileGold, _fileParty) = (new(Items), new(_itemUses), Gold, [.. Party]);
         _filePlace = (MapId, X, Y);
         _fileActors.Clear();
         foreach (var (id, actor) in Actors) _fileActors[id] = (actor.Name, actor.Level, actor.HpBonus, actor.Hp, [.. actor.Skills]);
@@ -83,7 +84,7 @@ public sealed class SaveFile : IPageState
     }
 
     private void InventoryChanged() =>
-        _inventoryDirty = Gold != _fileGold || !Items.SequenceEqual(_fileItems) ||
+        _inventoryDirty = Gold != _fileGold || !Items.SequenceEqual(_fileItems) || !Party.SequenceEqual(_fileParty) ||
                           Items.Keys.Any(id => _itemUses.GetValueOrDefault(id) != _fileUses.GetValueOrDefault(id));
 
     private void ActorsChanged() =>
@@ -203,6 +204,18 @@ public sealed class SaveFile : IPageState
         ItemCount(item) > 0 || (item > 0 && Party.Exists(id => Actors.TryGetValue(id, out var actor) && Array.Exists(actor.Equipment, worn => worn == item)));
 
     public bool InParty(int actor) => Party.Contains(actor);
+
+    public const int MostParty = 4;
+
+    public bool SetInParty(int actor, bool on)
+    {
+        if (actor <= 0 || InParty(actor) == on) return true;
+        if (on && Party.Count >= MostParty) return false;
+        if (on) Party.Add(actor);
+        else Party.Remove(actor);
+        InventoryChanged();
+        return true;
+    }
 
     public int TimerSeconds(int timer) => _inventory.Int(timer == 2 ? 0x1B : 0x17) / 60;
 
@@ -325,6 +338,8 @@ public sealed class SaveFile : IPageState
                 uses[i] = _itemUses.GetValueOrDefault(id);
                 i++;
             }
+            _inventory.SetInt(0x01, Party.Count);
+            _inventory.Set(0x02, LcfIO.NumberBytes<short>(Party.Select(id => (short)id).ToArray()));
             _inventory.SetInt(0x0B, ids.Length);
             _inventory.Set(0x0C, LcfIO.NumberBytes<short>(ids));
             _inventory.Set(0x0D, counts);

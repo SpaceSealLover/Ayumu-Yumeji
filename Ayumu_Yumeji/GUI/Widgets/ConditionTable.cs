@@ -38,7 +38,7 @@ internal sealed class ConditionTable(string id)
         float right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
         var save = work.Save;
         bool fromSave = settings.PagesFromSave && save != null;
-        float inner = style.ItemInnerSpacing.X, resets = ButtonWidth("Reset") + inner + ButtonWidth("Reset all");
+        float inner = style.ItemInnerSpacing.X, resets = ButtonWidth("Reset") + inner + ButtonWidth("Reset all") + inner + ButtonWidth("Write");
         bool oneLine = OptionRow.ControlWidth("From the open save", null) + style.ItemSpacing.X + resets <= right - ImGui.GetCursorPosX();
         ImGui.BeginDisabled(save == null);
         if (ImGui.Checkbox("From the open save", ref fromSave)) settings.PagesFromSave = fromSave;
@@ -57,6 +57,34 @@ internal sealed class ConditionTable(string id)
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             WrappedTooltip("Undoes every change on every map of this game, right-clicks on event pages included.");
         ImGui.EndDisabled();
+        ImGui.SameLine(0, inner);
+        ImGui.BeginDisabled(save == null || work.ReadOnly || !pages.Changed);
+        if (ImGui.Button("Write") && save != null) Write(work, save);
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            WrappedTooltip(save == null ? "Writes your changes into the open save. Open a save on the Save tab first."
+                : work.ReadOnly ? "The game is open read-only."
+                : "Writes your changes into the open save, so they stop being changes here. Save it on the Save tab to keep them.");
+        ImGui.EndDisabled();
+    }
+
+    private static void Write(Workspace work, SaveFile save)
+    {
+        var pages = work.Pages;
+        int written = 0, left = 0;
+        foreach (var (kind, id, value) in pages.Facts.Where(fact => fact.Value != pages.Beneath(fact.Kind, fact.Id)).ToList())
+            switch (kind)
+            {
+                case NeedKind.Switch: save.SetSwitch(id, value != 0); written++; break;
+                case NeedKind.Variable: save.SetVariable(id, value); written++; break;
+                case NeedKind.Item: save.SetItem(id, value == 0 ? 0 : Math.Max(1, save.ItemCount(id))); written++; break;
+                case NeedKind.Actor when save.SetInParty(id, value != 0): written++; break;
+                default: left++; break;
+            }
+        work.SaveChanged();
+        var now = work.Pages;
+        work.Pages = PageOverlay.From(now.Under, now.Facts.Where(fact => fact.Value != now.Beneath(fact.Kind, fact.Id)));
+        work.Log.Log($"Wrote {Words.Counted(written, "change")} into {Path.GetFileName(save.Path)}; save it on the Save tab to keep them." +
+                     (left > 0 ? $" {Words.Counted(left, "change")} couldn't be written (timers, or a party that's already full), so they stay here." : ""));
     }
 
     public void FilterRow(ref bool all, string allHelp)
