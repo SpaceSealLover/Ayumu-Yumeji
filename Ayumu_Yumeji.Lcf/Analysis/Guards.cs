@@ -16,14 +16,21 @@ public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value
 
     internal static byte Opposite(byte op) => op switch { 0 => 5, 1 => 4, 2 => 3, 3 => 2, 4 => 1, _ => 0 };
 
-    public bool? Status(SaveFile save) => Kind switch
+    public bool? Status(IPageState state) => Kind switch
     {
-        NeedKind.Switch => save.Switch(Id) == (Value != 0),
-        NeedKind.Variable => Compare(save.Variable(Id), Op, Value),
-        NeedKind.Item => save.ItemCount(Id) > 0 == (Value != 0),
-        NeedKind.Actor => save.Party.Contains(Id) == (Value != 0),
-        NeedKind.Expression => Part!.Holds(save),
+        NeedKind.Switch => state.Switch(Id) == (Value != 0),
+        NeedKind.Variable => Compare(state.Variable(Id), Op, Value),
+        NeedKind.Item => PageRules.InBag(state, Id) == (Value != 0),
+        NeedKind.Actor => state.InParty(Id) == (Value != 0),
+        NeedKind.Expression => Part!.Holds(state),
         _ => null,
+    };
+
+    public IEnumerable<(NeedKind Kind, int Id)> Reads() => Kind switch
+    {
+        NeedKind.Expression => Part!.Reads(),
+        NeedKind.Other => [],
+        _ => [(Kind, Id)],
     };
 
     private static bool Compare(int value, byte op, int to) => op switch
@@ -70,23 +77,17 @@ public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value
         _ => $"at {value} or above",
     };
 
-    public string Text(Database db, Translation? translation, SaveFile? save = null)
+    public string Is(Database db, Translation? translation, IPageState state) => Kind switch
     {
-        string said = Said(db, translation);
-        return save != null && Now(save) is { } now ? $"{said} (now {now})" : said;
-    }
-
-    private string? Now(SaveFile save) => Kind switch
-    {
-        NeedKind.Switch => save.Switch(Id) ? "on" : "off",
-        NeedKind.Variable => save.Variable(Id).ToString(),
-        NeedKind.Item => save.ItemCount(Id) is > 0 and var held ? $"{held} held" : "none",
-        NeedKind.Actor => save.Party.Contains(Id) ? "in the party" : "not in the party",
-        NeedKind.Expression => Part!.Current(save)?.ToString(),
-        _ => null,
+        NeedKind.Switch => $"{Named(translation, "switch", Id, db.SwitchName(Id))} is {(state.Switch(Id) ? "on" : "off")}",
+        NeedKind.Variable => $"{Named(translation, "variable", Id, db.VariableName(Id))} is {state.Variable(Id)}",
+        NeedKind.Item => $"{Named(translation, "item", Id, db.ItemName(Id))} {(PageRules.InBag(state, Id) ? "is held" : "isn't held")}",
+        NeedKind.Actor => $"{Named(translation, "actor", Id, db.ActorName(Id))} {(state.InParty(Id) ? "is in the party" : "isn't in the party")}",
+        NeedKind.Expression => Part!.Now(db, translation, state) ?? $"{Part.Text(db, translation)} is {(Part.Holds(state) == true ? "true" : "false")}",
+        _ => Text(db, translation),
     };
 
-    private string Said(Database db, Translation? translation) => Kind switch
+    public string Text(Database db, Translation? translation) => Kind switch
     {
         NeedKind.Switch => $"{Named(translation, "switch", Id, db.SwitchName(Id))} {(Value != 0 ? "on" : "off")}",
         NeedKind.Variable => $"{Named(translation, "variable", Id, db.VariableName(Id))} {Phrase(Op, Value)}",
@@ -146,10 +147,12 @@ public sealed class Guard(Need[] needs, Need[][] unless)
         }
     }
 
-    public bool? Status(SaveFile save) =>
-        Together(Needs.Select(need => need.Status(save)).Concat(Unless.Select(page => !Together(page.Select(need => need.Status(save))))));
+    public bool? Status(IPageState state) =>
+        Together(Needs.Select(need => need.Status(state)).Concat(Unless.Select(page => !Together(page.Select(need => need.Status(state))))));
 
-    public bool Holds(SaveFile save) => Status(save) == true;
+    public bool Holds(IPageState state) => Status(state) == true;
+
+    public IEnumerable<(NeedKind Kind, int Id)> Reads() => Needs.Concat(Unless.SelectMany(page => page)).SelectMany(need => need.Reads());
 
     private static bool? Together(IEnumerable<bool?> parts)
     {
@@ -175,16 +178,13 @@ public sealed class Guard(Need[] needs, Need[][] unless)
         return new Guard([.. needs], [.. unless]);
     }
 
-    public string Text(Database db, Translation? translation, SaveFile? save = null)
+    public string Text(Database db, Translation? translation)
     {
         var (needs, unless, others) = (new List<string>(), new List<string>(), new List<string>());
-        foreach (var need in Needs)
-            if (!need.Checkable) others.Add(need.Text(db, translation));
-            else if (save == null || need.Status(save) != true) needs.Add(need.Text(db, translation, save));
+        foreach (var need in Needs) (need.Checkable ? needs : others).Add(need.Text(db, translation));
         foreach (var page in Unless)
         {
-            if (save != null && Together(page.Select(need => need.Status(save))) == false) continue;
-            if (page.Length == 1) needs.Add(page[0].Not().Text(db, translation, save));
+            if (page.Length == 1) needs.Add(page[0].Not().Text(db, translation));
             else unless.Add(string.Join(" and ", page.Select(need => need.Text(db, translation))));
         }
         var parts = new List<string>(3);
@@ -194,26 +194,24 @@ public sealed class Guard(Need[] needs, Need[][] unless)
         return string.Join("; ", parts);
     }
 
-    public List<string> States(Database db, Translation? translation, SaveFile save)
+    public string Why(Database db, Translation? translation, IPageState state)
     {
-        var (met, unmet, unknown) = (new List<string>(), new List<string>(), new List<string>());
-        void Sort(bool? holds, string text) => (holds switch { true => met, false => unmet, _ => unknown }).Add(text);
+        var parts = new List<string>();
         foreach (var need in Needs)
-        {
-            var holds = need.Status(save);
-            Sort(holds, need.Text(db, translation, holds == false ? save : null));
-        }
+            if (need.Status(state) == false) parts.Add(need.Is(db, translation, state));
         foreach (var page in Unless)
-        {
-            var holds = !Together(page.Select(need => need.Status(save)));
-            Sort(holds, page.Length == 1
-                ? page[0].Not().Text(db, translation, holds == false ? save : null)
-                : "not all of " + string.Join(" and ", page.Select(need => need.Text(db, translation))));
-        }
-        var lines = new List<string>(3);
-        foreach (var (label, texts) in new[] { ("Met", met), ("Not met", unmet), ("Unknown", unknown) })
-            if (texts.Count > 0) lines.Add($"{label}: {string.Join(", ", texts.Distinct())}.");
-        return lines;
+            if (Together(page.Select(need => need.Status(state))) == true) parts.AddRange(page.Select(need => need.Is(db, translation, state)));
+        return string.Join(", ", parts.Distinct());
+    }
+
+    public string Unsure(Database db, Translation? translation, IPageState state)
+    {
+        var parts = new List<string>();
+        foreach (var need in Needs)
+            if (need.Status(state) == null) parts.Add(need.Text(db, translation));
+        foreach (var page in Unless)
+            if (Together(page.Select(need => need.Status(state))) == null) parts.Add(string.Join(" and ", page.Select(need => need.Text(db, translation))));
+        return string.Join(", ", parts.Distinct());
     }
 }
 

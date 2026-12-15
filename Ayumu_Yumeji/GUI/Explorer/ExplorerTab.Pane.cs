@@ -27,21 +27,21 @@ internal sealed partial class ExplorerTab
     }
 
     private RouteSearch? _search;
-    private (MapGraph? Graph, int From, int To, bool[]? Open, int Hidden) _routesOf;
+    private (MapGraph? Graph, int From, int To, bool[]? Open, int Hidden, bool Skip) _routesOf;
     private bool _closed;
 
     private bool[]? _open;
-    private (MapGraph? Graph, SaveFile? Save, int Version) _openOf;
+    private (MapGraph? Graph, IPageState? State) _openOf;
     private int _openVersion;
 
-    private SaveFile? UsedSave => work.Settings.ExplorerUseSave ? work.Save : null;
+    private IPageState? UsedState => work.Settings.ExplorerUseConditions ? work.Pages : null;
 
     private bool[]? OpenWays(MapGraph graph)
     {
-        var save = UsedSave;
-        var now = (graph, save, save == null ? 0 : work.SaveVersion);
+        var state = UsedState;
+        var now = (graph, state);
         if (_openOf == now) return _open;
-        (_openOf, _open) = (now, save == null ? null : graph.Open(save));
+        (_openOf, _open) = (now, state == null ? null : graph.Open(state));
         _openVersion++;
         return _open;
     }
@@ -60,7 +60,7 @@ internal sealed partial class ExplorerTab
     private List<FoundRoute> ShownRoutes(MapGraph graph)
     {
         if (_routeFrom != 0 && graph.NodeOf(_routeFrom) < 0) _routeFrom = 0;
-        var wanted = (graph, _routeFrom, _selected, OpenWays(graph), _hiddenVersion);
+        var wanted = (graph, _routeFrom, _selected, OpenWays(graph), _hiddenVersion, work.Settings.ExplorerSkipClosed);
         if (_routesOf != wanted)
         {
             _routesOf = wanted;
@@ -68,7 +68,7 @@ internal sealed partial class ExplorerTab
             var open = wanted.Item4;
             _closed = open != null && from >= 0 && to >= 0 && from != to && graph.Route(from, to, open) == null && graph.Route(from, to) != null;
             if (_closed) open = null;
-            _search = to < 0 || from < 0 || from == to || IsHidden(to) || IsHidden(from) ? null : new RouteSearch(graph, from, to, WantedRoutes, open);
+            _search = to < 0 || from < 0 || from == to || IsHidden(to) || IsHidden(from) || (_closed && wanted.Item6) ? null : new RouteSearch(graph, from, to, WantedRoutes, open);
             _allRoutes.Clear();
             _routes.Clear();
             ListRoutes();
@@ -148,6 +148,22 @@ internal sealed partial class ExplorerTab
         Reveal(node);
     }
 
+    private void DrawTabs(Game game, MapGraph graph)
+    {
+        if (!ImGui.BeginTabBar("##explorer_tabs")) return;
+        if (Tab("Details", "Details", null))
+        {
+            DrawPane(game, graph);
+            ImGui.EndTabItem();
+        }
+        if (Tab("Conditions", "Conditions", null))
+        {
+            DrawConditions(game, graph);
+            ImGui.EndTabItem();
+        }
+        ImGui.EndTabBar();
+    }
+
     private void DrawPane(Game game, MapGraph graph)
     {
         var style = ImGui.GetStyle();
@@ -225,7 +241,7 @@ internal sealed partial class ExplorerTab
         return names.Count == 0 ? tree.Maps.ContainsKey(map) ? "At the top" : "Not in the tree" : string.Join(" > ", names);
     }
 
-    private (MapGraph? Graph, int Node, int From, int Center, bool Closed, int Open, int Hidden) _paneOf;
+    private (MapGraph? Graph, int Node, int From, int Center, bool Closed, int Open, int Hidden, bool Skip) _paneOf;
     private string _paneTitle = "", _paneAbove = "", _paneSize = "", _paneEvents = "", _paneTileset = "", _paneDistance = "", _leadsTo = "", _reachedFrom = "",
                    _routeLine = "", _whyNoWayIn = "";
     private readonly List<(int Node, string Label)> _paneTo = [], _paneFrom = [];
@@ -237,9 +253,9 @@ internal sealed partial class ExplorerTab
     {
         ShownRoutes(graph);
         int from = RouteStart(graph);
-        if (_paneOf != (graph, node, from, graph.Center, _closed, _openVersion, _namesVersion))
+        if (_paneOf != (graph, node, from, graph.Center, _closed, _openVersion, _namesVersion, work.Settings.ExplorerSkipClosed))
         {
-            _paneOf = (graph, node, from, graph.Center, _closed, _openVersion, _namesVersion);
+            _paneOf = (graph, node, from, graph.Center, _closed, _openVersion, _namesVersion, work.Settings.ExplorerSkipClosed);
             WhyNoWayIn(game, graph, node);
             _paneTitle = Name(graph, node);
             _paneAbove = Above(game, graph.Ids[node]);
@@ -261,7 +277,7 @@ internal sealed partial class ExplorerTab
             _reachedFrom = $"Reached from ({Words.Counted(_paneFrom.Count, "map")})";
             _routeLine = from < 0 ? "The start map doesn't exist."
                 : from == node ? "The routes start on this map."
-                : _routes.Count == 0 ? "No way found."
+                : _routes.Count == 0 ? (_closed ? "No route is open now." : "No way found.")
                 : "";
         }
 
@@ -343,7 +359,7 @@ internal sealed partial class ExplorerTab
             if (_closed)
             {
                 ImGui.PushTextWrapPos(0f);
-                ColoredText(Gray, "No route is open with this save. The routes below need something it doesn't have.");
+                ColoredText(Gray, "No route is open now. Each route below says what stops it.");
                 ImGui.PopTextWrapPos();
             }
             if (_search is { Done: false } search) ColoredText(Gray, $"Finding routes: {search.Found.Count} so far");
@@ -359,15 +375,28 @@ internal sealed partial class ExplorerTab
     private string WayTip(Game game, MapGraph graph, MapWay way)
     {
         if (!way.Any) return "";
-        var save = UsedSave;
-        var teleport = graph.Easiest(way, save);
-        var guard = graph.Guards[teleport.Guard];
-        if (!guard.Any && !teleport.Several) return "";
-        var lines = new List<string>(3);
-        if (save != null)
-            lines.AddRange(WayWords.WithSave(guard, teleport.Several, game.Database, work.Translation, save));
-        lines.AddRange(WayWords.Conditions(guard, teleport.Several, game.Database, work.Translation));
-        return string.Join("\n", lines);
+        var teleport = graph.Easiest(way, UsedState);
+        return graph.Guards[teleport.Guard].Any || teleport.Several ? string.Join("\n", WayLines(game, graph, way)) : "";
+    }
+
+    private const int MostWays = 6;
+
+    private List<string> WayLines(Game game, MapGraph graph, MapWay way)
+    {
+        var state = UsedState;
+        var ways = graph.Ranked(way, state).DistinctBy(teleport => (teleport.Guard, teleport.Several, teleport.At.Event, teleport.Through)).ToList();
+        var first = graph.Guards[ways[0].Guard];
+        if (!ways[0].Several && (state == null ? !first.Any : first.Status(state) == true)) ways.RemoveRange(1, ways.Count - 1);
+        var lines = new List<string>(ways.Count * 2);
+        foreach (var teleport in ways.Take(MostWays))
+        {
+            var guard = graph.Guards[teleport.Guard];
+            string needs = guard.Text(game.Database, work.Translation);
+            lines.Add($"{(lines.Count == 0 ? "" : "Or ")}{EventLabel(game, teleport)}{Elsewhere(teleport)}; {(needs.Length > 0 ? needs : "no conditions")}");
+            if (state != null) lines.Add(WayWords.Status(guard, teleport.Several, game.Database, work.Translation, state));
+        }
+        if (ways.Count > MostWays) lines.Add($"Or {Words.Counted(ways.Count - MostWays, "other way")}");
+        return lines;
     }
 
     private void WhyNoWayIn(Game game, MapGraph graph, int node)
@@ -518,7 +547,7 @@ internal sealed partial class ExplorerTab
     private List<(MapTarget Target, string Label, string Detail)> RouteSteps(Game game, MapGraph graph, FoundRoute route)
     {
         var nodes = route.Nodes;
-        var save = UsedSave;
+        var state = UsedState;
         var steps = new List<(MapTarget, string, string)>(nodes.Length - 1);
         var all = Guard.None;
         for (int step = 0; step + 1 < nodes.Length; step++)
@@ -531,16 +560,23 @@ internal sealed partial class ExplorerTab
                        $"{step + 1}  {Name(graph, nodes[step])}", $"{ev}, to {Name(graph, nodes[step + 1])}{several}{needs}"));
         }
         route.Needs = WayWords.Sentence(all.Text(game.Database, work.Translation));
-        route.Lacks = _closed && save != null && all.Text(game.Database, work.Translation, save) is { Length: > 0 } lacks ? WayWords.Sentence("with this save: " + lacks) : "";
+        route.Lacks = _closed && state != null && all.Status(state) != true ? WayWords.Status(all, false, game.Database, work.Translation, state) : "";
         return steps;
     }
 
     private (WayTeleport Teleport, Guard Guard, string Event, string Several) StepTeleport(Game game, MapGraph graph, int from, int to)
     {
-        var teleport = graph.Easiest(graph.Way(from, to), UsedSave);
-        string through = teleport.Through > 0 ? $", calling common event {work.Label(teleport.Through, game.Database.CommonEventName(teleport.Through))}".TrimEnd() : "";
-        return (teleport, graph.Guards[teleport.Guard], $"EV{teleport.At.Event:0000}{through}", teleport.Several ? ", which may lead elsewhere" : "");
+        var teleport = graph.Easiest(graph.Way(from, to), UsedState);
+        return (teleport, graph.Guards[teleport.Guard], EventLabel(game, teleport), Elsewhere(teleport));
     }
+
+    private string EventLabel(Game game, WayTeleport teleport)
+    {
+        string through = teleport.Through > 0 ? $", calling common event {work.Label(teleport.Through, game.Database.CommonEventName(teleport.Through))}".TrimEnd() : "";
+        return $"EV{teleport.At.Event:0000}{through}";
+    }
+
+    private static string Elsewhere(WayTeleport teleport) => teleport.Several ? ", which may lead elsewhere" : "";
 
     private static void DrawNeeds(FoundRoute route, float indent)
     {
@@ -664,7 +700,7 @@ internal sealed partial class ExplorerTab
             _linkKeyOf = (graph, _openVersion);
             var drawn = new int[3];
             for (int p = 0; p < graph.Pairs.Length; p++) drawn[(int)Look(graph, p, open).Dash]++;
-            string[] names = open == null ? ["No conditions", "Conditional", "Uncertain"] : ["Open with this save", "Closed with this save", "Uncertain"];
+            string[] names = open == null ? ["No conditions", "Conditional", "Uncertain"] : ["Open", "Closed", "Uncertain"];
             for (int i = 0; i < 3; i++) _linkKey[i] = $"{names[i]} ({drawn[i]})";
         }
         var dl = ImGui.GetWindowDrawList();
@@ -675,7 +711,7 @@ internal sealed partial class ExplorerTab
             Vector2 at = ImGui.GetCursorScreenPos();
             ImGui.Dummy(new Vector2(wide, side));
             float middle = Whole(at.Y + side * 0.5f);
-            Link(dl, new Vector2(at.X, middle), new Vector2(at.X + wide, middle), 1f, Faded(Line, open != null && dash == ExportDash.Dashed ? 0.9f * Dim : 0.9f), 0f, dash);
+            Link(dl, new Vector2(at.X, middle), new Vector2(at.X + wide, middle), 1f, open != null && dash == ExportDash.Dashed ? Faded(ClosedRed, 0.9f * ClosedAlpha) : Faded(Line, 0.9f), 0f, dash);
             ImGui.SameLine(0, gap);
             TextFitted(_linkKey[(int)dash]);
             if (dash == ExportDash.Wavy && ImGui.IsItemHovered())

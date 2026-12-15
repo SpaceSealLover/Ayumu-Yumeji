@@ -17,6 +17,20 @@ public static class PageRules
         return new Fresh(members, [.. members.SelectMany(id => actors[id].Equipment).Select(id => (int)id).Where(items.ContainsKey)]);
     }
 
+    public static SaveFile? SaveBeneath(IPageState state) => state switch
+    {
+        SaveFile save => save,
+        PageOverlay overlay => SaveBeneath(overlay.Under),
+        _ => null,
+    };
+
+    public static bool InBag(IPageState state, int item) => state switch
+    {
+        SaveFile save => save.ItemCount(item) > 0,
+        PageOverlay overlay when overlay.Value(NeedKind.Item, item) == overlay.Beneath(NeedKind.Item, item) => InBag(overlay.Under, item),
+        _ => state.Held(item),
+    };
+
     public static bool Holds(PageCondition c, IPageState state, bool is2003) =>
         ((c.Flags & PageCondition.UsesSwitchA) == 0 || state.Switch(c.SwitchA)) &&
         ((c.Flags & PageCondition.UsesSwitchB) == 0 || state.Switch(c.SwitchB)) &&

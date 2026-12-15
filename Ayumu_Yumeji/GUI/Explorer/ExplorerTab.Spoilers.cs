@@ -6,7 +6,7 @@ internal sealed partial class ExplorerTab
 {
     private bool[]? _hidden;
     private string?[] _hiddenText = [];
-    private (MapGraph? Graph, bool On, SaveFile? Save, int SaveVersion, int Center, int Depth) _hiddenOf;
+    private (MapGraph? Graph, bool On, IPageState? State, int SaveVersion, int Center, int Depth) _hiddenOf;
     private int _hiddenVersion, _namesVersion;
     private string[] _labels = [], _captions = [];
     private (MapGraph? Graph, int Translation) _labelsOf;
@@ -14,9 +14,9 @@ internal sealed partial class ExplorerTab
     private void MakeHidden(MapGraph graph)
     {
         var settings = work.Settings;
-        var save = settings.ExplorerHideSpoilers ? work.Save : null;
+        var state = settings.ExplorerHideSpoilers ? UsedState ?? work.Save : null;
         int depth = settings.ExplorerDepthLimit ? settings.ExplorerDepth : -1;
-        var now = (graph, settings.ExplorerHideSpoilers, save, save == null ? 0 : work.SaveVersion, graph.Center, depth);
+        var now = (graph, settings.ExplorerHideSpoilers, state, state == null ? 0 : work.SaveVersion, graph.Center, depth);
         if (_hiddenOf == now) return;
         (_hiddenOf, _hiddenVersion, _namesVersion) = (now, _hiddenVersion + 1, _namesVersion + 1);
         if (!settings.ExplorerHideSpoilers)
@@ -24,8 +24,8 @@ internal sealed partial class ExplorerTab
             (_hidden, _hiddenText) = (null, []);
             return;
         }
-        bool[]? open = save == null ? null : ReferenceEquals(save, UsedSave) ? OpenWays(graph) : graph.Open(save);
-        int from = save == null ? -1 : graph.NodeOf(save.MapId) is >= 0 and int at ? at : graph.Center;
+        bool[]? open = state == null ? null : ReferenceEquals(state, UsedState) ? OpenWays(graph) : graph.Open(state);
+        int from = state == null ? -1 : work.Save is { } save && graph.NodeOf(save.MapId) is >= 0 and int at ? at : graph.Center;
         _hidden = Spoilers.Hidden(graph, from, open, depth);
         _hiddenText = new string?[graph.Count];
         for (int node = 0; node < graph.Count; node++)

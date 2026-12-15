@@ -537,7 +537,7 @@ public sealed partial class MapGraph
         return default;
     }
 
-    public bool[] Open(SaveFile save)
+    public bool[] Open(IPageState state)
     {
         var open = new bool[Pairs.Length * 2];
         var holds = new Dictionary<int, bool>();
@@ -546,7 +546,7 @@ public sealed partial class MapGraph
             if (teleport.Several) return false;
             if (teleport.Guard == 0) return true;
             if (!holds.TryGetValue(teleport.Guard, out bool known))
-                holds[teleport.Guard] = known = Guards[teleport.Guard].Checkable && Guards[teleport.Guard].Holds(save);
+                holds[teleport.Guard] = known = Guards[teleport.Guard].Checkable && Guards[teleport.Guard].Holds(state);
             return known;
         }
         for (int p = 0; p < Pairs.Length; p++)
@@ -557,23 +557,15 @@ public sealed partial class MapGraph
         return open;
     }
 
-    public WayTeleport Easiest(MapWay way, SaveFile? save)
-    {
-        var best = way.First;
-        long least = long.MaxValue;
-        foreach (var teleport in way.Teleports)
-        {
-            long cost = Cost(Guards, teleport.Guard, teleport.Several, save);
-            if (cost < least) (best, least) = (teleport, cost);
-        }
-        return best;
-    }
+    public WayTeleport Easiest(MapWay way, IPageState? state) => Ranked(way, state).First();
 
-    internal static long Cost(Guard[] guards, int guardNumber, bool several, SaveFile? save)
+    public IEnumerable<WayTeleport> Ranked(MapWay way, IPageState? state) => way.Teleports.OrderBy(teleport => Cost(Guards, teleport.Guard, teleport.Several, state));
+
+    internal static long Cost(Guard[] guards, int guardNumber, bool several, IPageState? state)
     {
         var guard = guards[guardNumber];
         return guard.Size + (guard.Checkable ? 0 : 1L << 20) + (several ? 1L << 30 : 0)
-             + (save != null && (several || !guard.Checkable || !guard.Holds(save)) ? 1L << 40 : 0);
+             + (state != null && (several || !guard.Checkable || !guard.Holds(state)) ? 1L << 40 : 0);
     }
 
     private void Group()

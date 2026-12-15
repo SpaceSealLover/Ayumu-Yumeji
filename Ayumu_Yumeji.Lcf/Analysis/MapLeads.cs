@@ -117,10 +117,11 @@ public static class WayWords
         return lines;
     }
 
-    public static List<string> WithSave(Guard guard, bool several, Database db, Translation? translation, SaveFile save)
-    {
-        var lines = new List<string>(3) { (several ? null : guard.Status(save)) switch { true => "Open with this save.", false => "Closed with this save.", _ => "Can't tell with this save." } };
-        lines.AddRange(guard.States(db, translation, save));
-        return lines;
-    }
+    public static string Status(Guard guard, bool several, Database db, Translation? translation, IPageState state) =>
+        guard.Status(state) switch
+        {
+            false => "Closed: " + guard.Why(db, translation, state),
+            true when !several => "Open",
+            _ => guard.Unsure(db, translation, state) is { Length: > 0 } unsure ? "Can't tell: depends on " + unsure : "Can't tell",
+        };
 }

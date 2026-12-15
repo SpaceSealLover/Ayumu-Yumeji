@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
@@ -83,9 +82,6 @@ internal sealed partial class MapsTab
         _chipsetPicture = id => db.Chipsets.TryGetValue(id, out var chipset) ? previews.Get(game, "ChipSet", chipset.File) : null;
         _routeSources = new RouteSources(() => game.Database.SwitchCount, _switchName, _charSets, _charSetPicture, game.FileNames("Sound"), work);
     }
-
-    private static bool Tab(string label, string name, string? asked) =>
-        ImGui.BeginTabItem(label, ref Unsafe.NullRef<bool>(), asked == name ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None);
 
     private void DrawInspector(Game game)
     {

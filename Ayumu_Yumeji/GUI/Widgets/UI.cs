@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Hexa.NET.ImGui;
 
 namespace Ayumu_Yumeji.GUI;
@@ -79,6 +80,9 @@ internal static class UI
         ImGui.PopStyleColor();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip(note);
     }
+
+    public static bool Tab(string label, string name, string? asked) =>
+        ImGui.BeginTabItem(label, ref Unsafe.NullRef<bool>(), asked == name ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None);
 
     public static void NumberColumn(string label, int most) => TextColumn(label, TextWidth(most.ToString("0000")));
 

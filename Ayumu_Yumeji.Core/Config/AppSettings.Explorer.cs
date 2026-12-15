@@ -19,7 +19,9 @@ internal sealed partial class AppSettings
     public int ExplorerDepth = 3;
     public float ExplorerPaneWidth;
     public PanePlace ExplorerPaneFloat;
-    public bool ExplorerUseSave;
+    public bool ExplorerUseConditions;
+    public bool ExplorerSkipClosed;
+    public bool ExplorerConditionsAll;
     public bool ExplorerShowMarks = true;
     public bool ExplorerChanges = true;
     public bool ExplorerHideSpoilers;
@@ -49,7 +51,9 @@ internal sealed partial class AppSettings
         Whole("depth", s => ref s.ExplorerDepth, 0, MostDepth),
         Real("pane_width", s => ref s.ExplorerPaneWidth),
         Place("pane_float", s => ref s.ExplorerPaneFloat),
-        Flag("use_save", s => ref s.ExplorerUseSave),
+        Flag("use_conditions", s => ref s.ExplorerUseConditions),
+        Flag("skip_closed", s => ref s.ExplorerSkipClosed),
+        Flag("conditions_all", s => ref s.ExplorerConditionsAll),
         Flag("marks", s => ref s.ExplorerShowMarks),
         Flag("changes", s => ref s.ExplorerChanges),
         Flag("hide_spoilers", s => ref s.ExplorerHideSpoilers),

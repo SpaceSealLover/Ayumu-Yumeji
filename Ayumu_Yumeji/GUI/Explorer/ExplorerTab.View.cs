@@ -87,7 +87,7 @@ internal sealed partial class ExplorerTab
     private bool[] _connected = [];
     private int[] _outLook = [], _inLook = [];
     private readonly List<int> _into = [], _both = [], _away = [];
-    private (MapGraph? Graph, int Node, bool Out, bool In, int Debug, int Open) _connectedOf;
+    private (MapGraph? Graph, int Node, bool Out, bool In, int Debug, int Open, bool Skip) _connectedOf;
     private int _connectedVersion;
     private (int Version, float[]? Base) _nearFor;
     private bool _crowded;
@@ -102,7 +102,8 @@ internal sealed partial class ExplorerTab
     private void Connect(MapGraph graph, int node)
     {
         var open = OpenWays(graph);
-        var now = (graph, node, _connectionsOut, _connectionsIn, _marks.DebugRoomsVersion, _openVersion);
+        bool skip = open != null && work.Settings.ExplorerSkipClosed;
+        var now = (graph, node, _connectionsOut, _connectionsIn, _marks.DebugRoomsVersion, _openVersion, skip);
         if (_connectedOf == now) return;
         _connectedOf = now;
         _connectedVersion++;
@@ -117,10 +118,13 @@ internal sealed partial class ExplorerTab
         {
             var pair = graph.Pairs[p];
             int other = pair.Other(node);
-            bool forth = _connectionsOut && pair.From(node).Any, back = _connectionsIn && pair.To(node).Any;
-            if ((!forth && !back) || _marks.IsDebugRoom(graph.Ids[other])) continue;
-            (_outLook[other], _inLook[other]) = (forth ? LookOf(graph, node, other, open) : -1, back ? LookOf(graph, other, node, open) : -1);
-            (forth && back ? _both : forth ? _away : _into).Add(other);
+            if (_marks.IsDebugRoom(graph.Ids[other])) continue;
+            int outLook = _connectionsOut && pair.From(node).Any ? LookOf(graph, node, other, open) : -1;
+            int inLook = _connectionsIn && pair.To(node).Any ? LookOf(graph, other, node, open) : -1;
+            if (skip) (outLook, inLook) = (outLook % 2 == 1 ? -1 : outLook, inLook % 2 == 1 ? -1 : inLook);
+            if (outLook < 0 && inLook < 0) continue;
+            (_outLook[other], _inLook[other]) = (outLook, inLook);
+            (outLook >= 0 && inLook >= 0 ? _both : outLook >= 0 ? _away : _into).Add(other);
             _connected[other] = true;
         }
         Comparison<int> order = (a, b) => (_outLook[a], _inLook[a], a).CompareTo((_outLook[b], _inLook[b], b));
@@ -222,13 +226,15 @@ internal sealed partial class ExplorerTab
                     continue;
                 }
                 Vector2 side = outLook >= 0 && inLook >= 0 ? Vector2.Normalize(new Vector2(near.Y - far.Y, far.X - near.X)) * LaneStep : Vector2.Zero;
-                if (outLook >= 0) _routeLines.Add((near + side, far + side, Shaded(OutRoute, outLook), (ExportDash)(outLook / 2), node, other, RouteColour(OutRoute), wide));
-                if (inLook >= 0) _routeLines.Add((far - side, near - side, Shaded(InRoute, inLook), (ExportDash)(inLook / 2), other, node, RouteColour(InRoute), wide));
+                if (outLook >= 0) _routeLines.Add((near + side, far + side, Shaded(OutRoute, outLook), (ExportDash)(outLook / 2), node, other, Rail(OutRoute, outLook), wide));
+                if (inLook >= 0) _routeLines.Add((far - side, near - side, Shaded(InRoute, inLook), (ExportDash)(inLook / 2), other, node, Rail(InRoute, inLook), wide));
             }
         }
     }
 
-    private uint Shaded(int route, int look) => look % 2 == 1 ? Faded(RouteColour(route), Dim) : RouteColour(route);
+    private uint Shaded(int route, int look) => look % 2 == 1 ? Closed(RouteColour(route)) : RouteColour(route);
+
+    private uint Rail(int route, int look) => look % 2 == 1 ? ClosedRed : RouteColour(route);
 
     private (MapGraph? Graph, string Kind, float[] X, float[] Y) _blocks;
 
@@ -766,7 +772,7 @@ internal sealed partial class ExplorerTab
             Vector2 from = At(a), to = At(b);
             if ((to - from).LengthSquared() < 9f) continue;
             var (dash, dim, forth, back) = Look(graph, p, open);
-            uint color = Faded(Line, strength * _linkStrength[p] * (_faint[a] || _faint[b] ? 0.3f : 1f) * (dim ? Dim : 1f));
+            uint color = Faded(dim ? ClosedRed : Line, strength * _linkStrength[p] * (_faint[a] || _faint[b] ? 0.3f : 1f) * (dim ? ClosedAlpha : 1f));
             Vector2 tail = Leave(a, from, to), head = Leave(b, to, from);
             if (Vector2.Dot(head - tail, to - from) <= 0f) continue;
             Link(dl, forth ? tail : head, forth ? head : tail, 1f, color, arrows && forth != back ? arrow : 0f, dash);
@@ -798,7 +804,7 @@ internal sealed partial class ExplorerTab
                 Vector2 tail = Leave(a, from + side, to + side), head = Leave(b, to + side, from + side);
                 if (Vector2.Dot(head - tail, to - from) <= 0f) continue;
                 var (dash, dim) = StepLook(graph, a, b, open);
-                _routeLines.Add((tail, head, dim ? Faded(color, Dim) : color, dash, a, b, color, RouteWide));
+                _routeLines.Add((tail, head, dim ? Closed(color) : color, dash, a, b, dim ? ClosedRed : color, RouteWide));
             }
         }
         if (_previewRoute is { Ticked: false } preview && !alone)
@@ -810,7 +816,7 @@ internal sealed partial class ExplorerTab
                 Vector2 from = At(a), to = At(b), tail = Leave(a, from, to), head = Leave(b, to, from);
                 if (Vector2.Dot(head - tail, to - from) <= 0f) continue;
                 var (dash, dim) = StepLook(graph, a, b, open);
-                _routeLines.Add((tail, head, dim ? Faded(color, Dim) : color, dash, a, b, rail, RouteWide));
+                _routeLines.Add((tail, head, dim ? Closed(color) : color, dash, a, b, dim ? ClosedRed : rail, RouteWide));
             }
         }
 
@@ -981,7 +987,6 @@ internal sealed partial class ExplorerTab
     private void StepsTip(MapGraph graph)
     {
         if (work.Game is not { } game || _stepsUnder.Count == 0) return;
-        var save = UsedSave;
         float font = ImGui.GetFontSize(), rail = MathF.Max(3f, MathF.Round(font * 0.22f)), indent = rail + MathF.Round(font * 0.6f);
         ImGui.BeginTooltip();
         ImGui.PushTextWrapPos(font * 32f);
@@ -997,11 +1002,7 @@ internal sealed partial class ExplorerTab
             Vector2 top = ImGui.GetCursorScreenPos();
             ImGui.Indent(indent);
             ImGui.TextUnformatted($"{Name(graph, from)} to {Name(graph, to)}");
-            var (teleport, guard, ev, several) = StepTeleport(game, graph, from, to);
-            string needs = guard.Text(game.Database, work.Translation);
-            ColoredText(Gray, $"{ev}{several}; {(needs.Length > 0 ? needs : "no conditions")}");
-            if (save != null)
-                foreach (string line in WayWords.WithSave(guard, teleport.Several, game.Database, work.Translation, save)) ColoredText(Gray, line);
+            foreach (string line in WayLines(game, graph, graph.Way(from, to))) ColoredText(Gray, line);
             ImGui.Unindent(indent);
             Rail(top.X, top.Y, ImGui.GetItemRectMax().Y, rail, colours);
         }
@@ -1142,11 +1143,14 @@ internal sealed partial class ExplorerTab
             if (Vector2.Dot(far - near, there - here) <= 0f) continue;
             var (dash, dim, forth, back) = Look(graph, p, open);
             bool leaves = node == pair.A ? forth : back;
-            Link(dl, leaves ? near : far, leaves ? far : near, 1.5f, dim ? Faded(color, Dim) : color, forth == back ? 0f : MathF.Max(arrow, 7f), dash);
+            Link(dl, leaves ? near : far, leaves ? far : near, 1.5f, dim ? Closed(color) : color, forth == back ? 0f : MathF.Max(arrow, 7f), dash);
         }
     }
 
-    private const float Dim = 0.45f;
+    private const float ClosedAlpha = 0.8f;
+    private static readonly uint ClosedRed = Hex(0xE5484D);
+
+    private static uint Closed(uint color) => Faded(ClosedRed, (color >> 24) / 255f * ClosedAlpha);
 
     private static (ExportDash Dash, bool Dim, bool Forth, bool Back) Look(MapGraph graph, int p, bool[]? open)
     {

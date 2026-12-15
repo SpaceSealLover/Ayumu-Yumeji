@@ -81,9 +81,12 @@ public static partial class ManiacExpression
             _ => Compared() is var (left, op, value) ? Against(left, op, value) : null,
         };
 
-        public bool? Holds(SaveFile save) => Value(_node, save) is int value ? value != 0 : null;
+        public bool? Holds(IPageState state) => Value(_node, state) is int value ? value != 0 : null;
 
-        public int? Current(SaveFile save) => Compared() is var (left, _, _) && Readable(left) ? Value(left, save) : null;
+        public string? Now(Database db, Translation? translation, IPageState state) =>
+            Compared() is var (left, _, _) && Readable(left) && Value(left, state) is { } value ? $"{Subject(left, db, translation)} is {value}" : null;
+
+        public IEnumerable<(NeedKind Kind, int Id)> Reads() => Reads(_node);
 
         public Condition Not() => new(_node.Op switch
         {
@@ -190,7 +193,7 @@ public static partial class ManiacExpression
             _ => false,
         };
 
-        private static int? Value(Node node, SaveFile save)
+        private static int? Value(Node node, IPageState state)
         {
             var kids = node.Kids;
             switch (node.Op)
@@ -198,45 +201,45 @@ public static partial class ManiacExpression
                 case var literal when IsLiteral(literal):
                     return node.Value;
                 case Op.Var:
-                    return Value(kids[0], save) is int id ? save.Variable(id) : null;
+                    return Value(kids[0], state) is int id ? state.Variable(id) : null;
                 case Op.Switch:
-                    return Value(kids[0], save) is int number ? save.Switch(number) ? 1 : 0 : null;
+                    return Value(kids[0], state) is int number ? state.Switch(number) ? 1 : 0 : null;
                 case Op.VarIndirect:
-                    return Value(kids[0], save) is int pointer ? save.Variable(save.Variable(pointer)) : null;
+                    return Value(kids[0], state) is int pointer ? state.Variable(state.Variable(pointer)) : null;
                 case Op.SwitchIndirect:
-                    return Value(kids[0], save) is int held ? save.Switch(save.Variable(held)) ? 1 : 0 : null;
+                    return Value(kids[0], state) is int held ? state.Switch(state.Variable(held)) ? 1 : 0 : null;
                 case Op.Negate:
-                    return -Value(kids[0], save);
+                    return -Value(kids[0], state);
                 case Op.Not:
-                    return Value(kids[0], save) is int operand ? operand == 0 ? 1 : 0 : null;
+                    return Value(kids[0], state) is int operand ? operand == 0 ? 1 : 0 : null;
                 case Op.Flip:
-                    return ~Value(kids[0], save);
+                    return ~Value(kids[0], state);
                 case Op.Ternary:
-                    return Value(kids[0], save) is int chosen ? Value(kids[chosen != 0 ? 1 : 2], save) : null;
+                    return Value(kids[0], state) is int chosen ? Value(kids[chosen != 0 ? 1 : 2], state) : null;
                 case Op.And:
-                    return Logical(kids, save, 0);
+                    return Logical(kids, state, 0);
                 case Op.Or:
-                    return Logical(kids, save, 1);
+                    return Logical(kids, state, 1);
                 case Op.Function:
-                    return Called(node, save);
+                    return Called(node, state);
                 case var binary when binary != Op.Range && BinaryByOp.ContainsKey(binary):
-                    return Both(kids[0], kids[1], save, (x, y) => Arithmetic(binary, x, y));
+                    return Both(kids[0], kids[1], state, (x, y) => Arithmetic(binary, x, y));
                 default:
                     return null;
             }
         }
 
-        private static int? Logical(Node[] kids, SaveFile save, int decisive)
+        private static int? Logical(Node[] kids, IPageState state, int decisive)
         {
-            var first = Value(kids[0], save);
+            var first = Value(kids[0], state);
             if (first is int left && (left != 0) == (decisive == 1)) return decisive;
-            var second = Value(kids[1], save);
+            var second = Value(kids[1], state);
             if (second is int right && (right != 0) == (decisive == 1)) return decisive;
             return first is null || second is null ? null : 1 - decisive;
         }
 
-        private static int? Both(Node a, Node b, SaveFile save, Func<int, int, int?> combine) =>
-            Value(a, save) is int x && Value(b, save) is int y ? combine(x, y) : null;
+        private static int? Both(Node a, Node b, IPageState state, Func<int, int, int?> combine) =>
+            Value(a, state) is int x && Value(b, state) is int y ? combine(x, y) : null;
 
         private static int? Arithmetic(Op op, int x, int y) => op switch
         {
@@ -258,24 +261,33 @@ public static partial class ManiacExpression
             _ => x < y ? 1 : 0,
         };
 
+        private static IEnumerable<(NeedKind Kind, int Id)> Reads(Node node)
+        {
+            if (node.Kids.Length > 0 && node.Kids[0] is { } first && IsLiteral(first.Op) && node.Op is Op.Var or Op.Switch or Op.VarIndirect or Op.SwitchIndirect)
+                yield return (node.Op is Op.Switch ? NeedKind.Switch : NeedKind.Variable, first.Value);
+            foreach (var kid in node.Kids)
+                foreach (var read in Reads(kid)) yield return read;
+        }
+
         private static int Saturated(long value) => (int)Math.Clamp(value, int.MinValue, int.MaxValue);
 
-        private static int? Called(Node call, SaveFile save) => (call.Value, call.Kids) switch
+        private static int? Called(Node call, IPageState state) => (call.Value, call.Kids) switch
         {
-            (ItemFunction, [var item, { Op: Op.U8, Value: var field }]) => Value(item, save) is int number ? Items(number, field, save) : null,
+            (ItemFunction, [var item, { Op: Op.U8, Value: var field }]) => Value(item, state) is int number ? Items(number, field, state) : null,
             (ActorFunction or MemberFunction, [var who, { Op: Op.U8, Value: var field }]) =>
-                Value(who, save) is int index ? Stat(call.Value == MemberFunction, index, field, save) : null,
-            (MiscFunction, [{ Op: Op.U8, Value: var field }]) => field switch { 0 => save.Gold, 2 => save.Party.Count, 3 => save.SaveCount, _ => null },
-            (MinFunction, [var a, var b]) => Both(a, b, save, (x, y) => Math.Min(x, y)),
-            (MaxFunction, [var a, var b]) => Both(a, b, save, (x, y) => Math.Max(x, y)),
-            (AbsFunction, [var a]) => Value(a, save) is int x ? (int)Math.Abs((long)x) : null,
+                Value(who, state) is int index ? Stat(call.Value == MemberFunction, index, field, state) : null,
+            (MiscFunction, [{ Op: Op.U8, Value: var field }]) => PageRules.SaveBeneath(state) is { } save ? field switch { 0 => save.Gold, 2 => save.Party.Count, 3 => save.SaveCount, _ => null } : null,
+            (MinFunction, [var a, var b]) => Both(a, b, state, (x, y) => Math.Min(x, y)),
+            (MaxFunction, [var a, var b]) => Both(a, b, state, (x, y) => Math.Max(x, y)),
+            (AbsFunction, [var a]) => Value(a, state) is int x ? (int)Math.Abs((long)x) : null,
             (ClampFunction, [var a, var low, var high]) =>
-                Value(a, save) is int x && Value(low, save) is int least && Value(high, save) is int most ? Math.Min(Math.Max(x, least), most) : null,
+                Value(a, state) is int x && Value(low, state) is int least && Value(high, state) is int most ? Math.Min(Math.Max(x, least), most) : null,
             _ => null,
         };
 
-        private static int? Items(int item, int field, SaveFile save)
+        private static int? Items(int item, int field, IPageState state)
         {
+            if (PageRules.SaveBeneath(state) is not { } save) return null;
             if (field == CountField) return save.ItemCount(item);
             if (field != EquipCountField) return null;
             int worn = 0;
@@ -287,8 +299,9 @@ public static partial class ManiacExpression
             return worn;
         }
 
-        private static int? Stat(bool member, int index, int field, SaveFile save)
+        private static int? Stat(bool member, int index, int field, IPageState state)
         {
+            if (PageRules.SaveBeneath(state) is not { } save) return null;
             int id = member ? (index >= 0 && index < save.Party.Count ? save.Party[index] : -1) : index;
             if (!save.Actors.TryGetValue(id, out var actor)) return null;
             return field switch

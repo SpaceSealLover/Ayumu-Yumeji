@@ -31,7 +31,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
     private ExplorerThumbnails? _thumbnails;
 
-    private readonly FloatingPane _floatingPane = new("Details###explorer_pane_float", "##explorer_pane", right: true);
+    private readonly FloatingPane _floatingPane = new("Properties###explorer_pane_float", "##explorer_pane", right: true);
 
     private int _selected, _routeFrom;
     private int _centerMap;
@@ -129,12 +129,12 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
             settings.ExplorerPaneWidth -= Splitter("##explorer_split", new Vector2(splitter, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
             ImGui.SameLine();
             ImGui.BeginChild("##explorer_pane", new Vector2(0, 0));
-            DrawPane(game, graph);
+            DrawTabs(game, graph);
             ImGui.EndChild();
         }
         else if (_floatingPane.Begin(ref settings.ExplorerPaneFloat))
         {
-            DrawPane(game, graph);
+            DrawTabs(game, graph);
             _floatingPane.End();
         }
         Keys(graph);
@@ -451,9 +451,6 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
             Pick("##unreached", ref settings.ExplorerUnreached, Unreached, UnreachedKeys, combo);
             if (HelpHovered()) WrappedTooltip("Maps no link reaches from the Start/Center. Teleports whose map comes from variables may still reach them.");
             ImGui.Checkbox("Maps with no links", ref settings.ExplorerUnlinked);
-            ImGui.Checkbox("Use the open save", ref settings.ExplorerUseSave);
-            if (HelpHovered())
-                WrappedTooltip("With a save open on the Save tab, routes only take the links it can take now, and the links it can't take are dashed and dim.");
             ImGui.Checkbox("Bookmarks and notes", ref settings.ExplorerShowMarks);
             if (HelpHovered()) WrappedTooltip("Marks the bookmarked maps on the graph, and shows a map's note where the mouse rests on it.");
             ImGui.Checkbox("Hide spoilers", ref settings.ExplorerHideSpoilers);
