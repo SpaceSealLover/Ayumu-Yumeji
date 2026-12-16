@@ -582,19 +582,21 @@ internal sealed partial class ExplorerTab
         var state = UsedState;
         var steps = new List<(MapTarget, string, string)>(nodes.Length - 1);
         var all = Guard.None;
+        var chances = new List<string>();
         for (int step = 0; step + 1 < nodes.Length; step++)
         {
             var (teleport, guard, ev, several) = StepTeleport(game, graph, nodes[step], nodes[step + 1]);
-            all = Guard.Both(all, guard);
+            all = Guard.Both(all, new Guard(guard.Needs, guard.Unless));
+            if (guard.Odds.Chance) chances.Add($"chance in {Name(graph, nodes[step])}, {guard.Odds.Text}");
             string needs = guard.Text(game.Database, work.Translation) is { Length: > 0 } text ? "; " + text : "";
             var at = teleport.At;
             steps.Add((new MapTarget(at.Map, teleport.X, teleport.Y, at.Event, at.Page, at.Line),
                        $"{step + 1}  {Name(graph, nodes[step])}", $"{ev}, to {Name(graph, nodes[step + 1])}{several}{needs}"));
         }
-        route.Needs = WayWords.Sentence(all.Text(game.Database, work.Translation));
+        route.Needs = WayWords.Sentence(string.Join("; ", chances.Prepend(all.Text(game.Database, work.Translation)).Where(part => part.Length > 0)));
         route.Lacks = "";
         if (!_closed || state == null || all.Status(state) == true) return steps;
-        if (all.Size > 1) route.Lacks = WayWords.Status(all, false, game.Database, work.Translation, state);
+        if (all.Size + chances.Count > 1) route.Lacks = WayWords.Status(all, false, game.Database, work.Translation, state);
         else route.Needs = WayWords.Marked(route.Needs, all.Status(state));
         return steps;
     }
