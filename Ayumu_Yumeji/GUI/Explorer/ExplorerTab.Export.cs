@@ -104,7 +104,7 @@ internal sealed partial class ExplorerTab
         foreach (var route in _shownRoutes)
         {
             var steps = new (ExportDash Dash, bool Dim)[Math.Max(0, route.Nodes.Length - 1)];
-            for (int step = 0; step < steps.Length; step++) steps[step] = StepLook(graph, route.Nodes[step], route.Nodes[step + 1], open);
+            for (int step = 0; step < steps.Length; step++) steps[step] = StepLook(_links, route.Nodes[step], route.Nodes[step + 1], open);
             routes.Add(new ExportRoute(Rgb(RouteColour(route.Number)), [.. route.Nodes.Select(node => graph.Ids[node])], [.. steps.Select(s => s.Dash)], [.. steps.Select(s => s.Dim)]));
         }
         var rings = new List<ExportRing>();
