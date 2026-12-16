@@ -11,6 +11,7 @@ internal sealed partial class AppSettings
     public bool ExplorerNames = true;
     public string ExplorerColour = "distance";
     public string ExplorerLinks = "all";
+    public bool[] ExplorerLinkKinds = [true, true, true, true];
     public string ExplorerUnreached = "show";
     public bool ExplorerUnlinked = true;
     public int ExplorerMostRoutes = 6;
@@ -43,6 +44,10 @@ internal sealed partial class AppSettings
         Flag("names", s => ref s.ExplorerNames),
         Choice("colour", s => ref s.ExplorerColour, "none", "distance", "folder"),
         Choice("links", s => ref s.ExplorerLinks, "all", "two-way", "one-way"),
+        Flag("plain_links", s => ref s.ExplorerLinkKinds[0]),
+        Flag("chance_links", s => ref s.ExplorerLinkKinds[1]),
+        Flag("conditional_links", s => ref s.ExplorerLinkKinds[2]),
+        Flag("uncertain_links", s => ref s.ExplorerLinkKinds[3]),
         Choice("unreached", s => ref s.ExplorerUnreached, "show", "dim", "hide"),
         Flag("unlinked", s => ref s.ExplorerUnlinked),
         Whole("most_routes", s => ref s.ExplorerMostRoutes, 1),

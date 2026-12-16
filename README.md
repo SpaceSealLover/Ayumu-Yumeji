@@ -23,7 +23,7 @@ A view of all the maps and their links/connections styled like the Yume 2kki Exp
 - Links and routes can follow the Conditions tab's values or the open save, and right-clicking a map, route or link sets or undoes the values that open it
 - Random doors show as chance links ("Chance, 1 in 3"), which the Conditions tab's values never close
 - Maps can be laid out by links, in levels, by distance or branches from the Start/Center, or by the map tree or folders
-- Can toggle showing only the ticked routes, or only one map's connections in and out
+- Can toggle showing only the ticked routes, only one map's connections in and out, or only the kinds of link ticked under Links
 - Maps can be marked as debug rooms, which routes leave out, and bookmarked or given notes
 - Compares two versions of a game and exports the maps and links as SVG, PNG, JSON or GraphML
 

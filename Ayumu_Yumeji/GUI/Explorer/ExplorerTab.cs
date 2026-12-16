@@ -31,7 +31,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
     private ExplorerThumbnails? _thumbnails;
 
-    private readonly FloatingPane _floatingPane = new("Properties###explorer_pane_float", "##explorer_pane", right: true);
+    private readonly FloatingPane _floatingPane = new("Properties###explorer_pane_float", "##explorer_pane", right: true, rows: true);
 
     private int _selected, _routeFrom;
     private int _centerMap;
@@ -55,7 +55,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
         _history.Clear();
         (_historyAt, _stepped, _previewRoute) = (-1, 0, null);
         (_fit, _follow, _move, _glide) = (true, false, null, null);
-        (_styled, _open, _openOf, _connectedOf, _nearFor) = (null, null, default, default, default);
+        (_styled, _open, _openOf, _ticked, _tickedOf, _connectedOf, _nearFor) = (null, null, default, null, default, default, default);
         ForgetRoutes();
         (_wasAlone, _viewBefore) = (false, null);
         _foundOf = (null, "");
@@ -128,7 +128,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
             ImGui.SameLine();
             settings.ExplorerPaneWidth -= Splitter("##explorer_split", new Vector2(splitter, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
             ImGui.SameLine();
-            ImGui.BeginChild("##explorer_pane", new Vector2(0, 0));
+            BeginRowChild("##explorer_pane");
             DrawTabs(game, graph);
             ImGui.EndChild();
         }

@@ -6,7 +6,7 @@ using Ayumu_Yumeji.Config;
 
 namespace Ayumu_Yumeji.GUI;
 
-internal sealed class FloatingPane(string title, string content, bool right)
+internal sealed class FloatingPane(string title, string content, bool right, bool rows = false)
 {
     private const ImGuiWindowFlags Flags = ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse |
                                            ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing;
@@ -44,7 +44,8 @@ internal sealed class FloatingPane(string title, string content, bool right)
         Vector2 at = ImGui.GetWindowPos(), size = ImGui.GetWindowSize();
         if ((at != _at || size != _size) && Pulled(ImGuiP.GetCurrentWindow()) != Vector2.Zero) place = place.Resized(at, size, _min, _max, Em(1f));
         _shownAt = at;
-        ImGui.BeginChild(content, ImGuiWindowFlags.NoMove);
+        if (rows) BeginRowChild(content, ImGuiWindowFlags.NoMove);
+        else ImGui.BeginChild(content, ImGuiWindowFlags.NoMove);
         return true;
     }
 

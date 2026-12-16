@@ -87,7 +87,7 @@ internal sealed partial class ExplorerTab
     private bool[] _connected = [];
     private int[] _outLook = [], _inLook = [];
     private readonly List<int> _into = [], _both = [], _away = [];
-    private (MapGraph? Graph, int Node, bool Out, bool In, int Debug, int Open, bool Skip) _connectedOf;
+    private (MapGraph? Graph, int Node, bool Out, bool In, int Debug, int Ways, bool Skip) _connectedOf;
     private int _connectedVersion;
     private (int Version, float[]? Base) _nearFor;
     private bool _crowded;
@@ -102,8 +102,9 @@ internal sealed partial class ExplorerTab
     private void Connect(MapGraph graph, int node)
     {
         var open = OpenWays(graph);
+        var ticked = TickedWays(graph);
         bool skip = open != null && work.Settings.ExplorerSkipClosed;
-        var now = (graph, node, _connectionsOut, _connectionsIn, _marks.DebugRoomsVersion, _openVersion, skip);
+        var now = (graph, node, _connectionsOut, _connectionsIn, _marks.DebugRoomsVersion, _tickedVersion, skip);
         if (_connectedOf == now) return;
         _connectedOf = now;
         _connectedVersion++;
@@ -119,8 +120,8 @@ internal sealed partial class ExplorerTab
             var pair = graph.Pairs[p];
             int other = pair.Other(node);
             if (_marks.IsDebugRoom(graph.Ids[other])) continue;
-            int outLook = _connectionsOut && pair.From(node).Any ? LookOf(graph, node, other, open) : -1;
-            int inLook = _connectionsIn && pair.To(node).Any ? LookOf(graph, other, node, open) : -1;
+            int outLook = _connectionsOut && Has(graph, ticked, p, node) ? LookOf(graph, node, other, open) : -1;
+            int inLook = _connectionsIn && Has(graph, ticked, p, other) ? LookOf(graph, other, node, open) : -1;
             if (skip) (outLook, inLook) = (outLook % 2 == 1 ? -1 : outLook, inLook % 2 == 1 ? -1 : inLook);
             if (outLook < 0 && inLook < 0) continue;
             (_outLook[other], _inLook[other]) = (outLook, inLook);
@@ -289,7 +290,7 @@ internal sealed partial class ExplorerTab
     private Vector2 _canvasMin, _canvasSize;
     private int _hover = -1;
 
-    private (MapGraph Graph, int Center, string Colour, string Unreached, bool Unlinked, int Depth, int Found, int Selected, int Routes, (int Preview, int From) Marked, bool Only, int Connected)? _styled;
+    private (MapGraph Graph, int Center, string Colour, string Unreached, bool Unlinked, int Depth, int Found, int Selected, int Routes, (int Preview, int From) Marked, bool Only, int Connected, int Ticked)? _styled;
     private bool[] _shown = [], _faint = [], _onRoute = [];
     private uint[] _tint = [];
     private bool[] _drawn = [], _hasPicture = [];
@@ -304,8 +305,9 @@ internal sealed partial class ExplorerTab
         var settings = work.Settings;
         int depth = settings.ExplorerDepthLimit ? settings.ExplorerDepth : -1;
         if (links) Connect(graph, graph.NodeOf(_selected));
+        var ticked = TickedWays(graph);
         var now = (graph, graph.Center + _paletteVersion * 100000, settings.ExplorerColour, settings.ExplorerUnreached, settings.ExplorerUnlinked, depth, _foundVersion, _selected, _routesVersion,
-                   (_previewRoute?.Number ?? -1, _routeFrom), only, links ? _connectedVersion : -1);
+                   (_previewRoute?.Number ?? -1, _routeFrom), only, links ? _connectedVersion : -1, _tickedVersion);
         if (_styled == now) return;
         bool another = _styled?.Graph != graph;
         _styled = now;
@@ -337,7 +339,7 @@ internal sealed partial class ExplorerTab
         {
             bool reached = graph.Distances[node] >= 0, near = depth < 0 || (reached && graph.Distances[node] <= depth);
             _shown[node] = only ? _onRoute[node] : links ? _connected[node]
-                : ((settings.ExplorerUnlinked || graph.Groups[node] >= 0) && (reached || !hide) && near) || node == selected || (searching && _isFound[node]) || _onRoute[node];
+                : ((settings.ExplorerUnlinked || graph.Groups[node] >= 0) && (reached || !hide) && near && (ticked == null || Linked(graph, ticked, node))) || node == selected || (searching && _isFound[node]) || _onRoute[node];
             _faint[node] = !only && !links && !_onRoute[node] && ((!reached && dim) || (searching && !_isFound[node]));
             _tint[node] = settings.ExplorerColour switch
             {
@@ -759,6 +761,7 @@ internal sealed partial class ExplorerTab
         float arrow = Math.Clamp(nodeWide * 0.13f, 5f, 10f);
         var pairs = graph.Pairs;
         var open = OpenWays(graph);
+        var ticked = TickedWays(graph);
         for (int p = 0; p < pairs.Length && !alone; p++)
         {
             var pair = pairs[p];
@@ -771,14 +774,15 @@ internal sealed partial class ExplorerTab
             if (far && (graph.Degree(a) > ManyLinks || graph.Degree(b) > ManyLinks)) continue;
             Vector2 from = At(a), to = At(b);
             if ((to - from).LengthSquared() < 9f) continue;
-            var (dash, dim, forth, back) = Look(graph, p, open);
+            var (dash, dim, forth, back) = Look(graph, p, open, ticked);
+            if (!forth && !back) continue;
             uint color = Faded(dim ? ClosedRed : Line, strength * _linkStrength[p] * (_faint[a] || _faint[b] ? 0.3f : 1f) * (dim ? ClosedAlpha : 1f));
             Vector2 tail = Leave(a, from, to), head = Leave(b, to, from);
             if (Vector2.Dot(head - tail, to - from) <= 0f) continue;
             Link(dl, forth ? tail : head, forth ? head : tail, 1f, color, arrows && forth != back ? arrow : 0f, dash);
         }
-        if (!alone && selected >= 0 && _shown[selected]) DrawLinksOf(graph, dl, selected, Faded(Lit, 0.55f), kind, arrow, open, At, Leave);
-        if (!alone && _hover >= 0 && _hover != selected) DrawLinksOf(graph, dl, _hover, Faded(Lit, 0.9f), kind, arrow, open, At, Leave);
+        if (!alone && selected >= 0 && _shown[selected]) DrawLinksOf(graph, dl, selected, Faded(Lit, 0.55f), kind, arrow, open, ticked, At, Leave);
+        if (!alone && _hover >= 0 && _hover != selected) DrawLinksOf(graph, dl, _hover, Faded(Lit, 0.9f), kind, arrow, open, ticked, At, Leave);
         if (!alone) DrawChanges(dl, arrow, At, Leave, left, right, top, bottom);
         _lanes.Clear();
         _routeLines.Clear();
@@ -1133,8 +1137,8 @@ internal sealed partial class ExplorerTab
         work.OpenMap(new MapTarget(map, -1, -1));
     }
 
-    private void DrawLinksOf(MapGraph graph, ImDrawListPtr dl, int node, uint color, string kind, float arrow, bool[]? open, Func<int, Vector2> at,
-                             Func<int, Vector2, Vector2, Vector2> leave)
+    private void DrawLinksOf(MapGraph graph, ImDrawListPtr dl, int node, uint color, string kind, float arrow, bool[]? open, bool[]? ticked,
+                             Func<int, Vector2> at, Func<int, Vector2, Vector2, Vector2> leave)
     {
         Vector2 here = at(node);
         foreach (int p in graph.PairsOf(node))
@@ -1144,7 +1148,8 @@ internal sealed partial class ExplorerTab
             if (!_shown[other] || (kind != "all" && pair.TwoWay != (kind == "two-way"))) continue;
             Vector2 there = at(other), near = leave(node, here, there), far = leave(other, there, here);
             if (Vector2.Dot(far - near, there - here) <= 0f) continue;
-            var (dash, dim, forth, back) = Look(graph, p, open);
+            var (dash, dim, forth, back) = Look(graph, p, open, ticked);
+            if (!forth && !back) continue;
             bool leaves = node == pair.A ? forth : back;
             Link(dl, leaves ? near : far, leaves ? far : near, 1.5f, dim ? Closed(color) : color, forth == back ? 0f : MathF.Max(arrow, 7f), dash);
         }
@@ -1155,9 +1160,15 @@ internal sealed partial class ExplorerTab
 
     private static uint Closed(uint color) => Faded(ClosedRed, (color >> 24) / 255f * ClosedAlpha);
 
-    private static (ExportDash Dash, bool Dim, bool Forth, bool Back) Look(MapGraph graph, int p, bool[]? open)
+    private static (ExportDash Dash, bool Dim, bool Forth, bool Back) Look(MapGraph graph, int p, bool[]? open, bool[]? ticked)
     {
         var pair = graph.Pairs[p];
+        if (ticked != null && !(ticked[2 * p] && ticked[2 * p + 1]))
+        {
+            bool first = ticked[2 * p];
+            var (one, faded) = WayLook(graph, p, first, open);
+            return (one, faded, first, ticked[2 * p + 1]);
+        }
         if (open != null && (open[2 * p] || open[2 * p + 1])) return (OpenDash(GraphCompare.KindOf(pair)), false, open[2 * p], open[2 * p + 1]);
         var dash = ExportWay.DashOf(GraphCompare.KindOf(pair), open != null);
         return (dash, open != null && dash == ExportDash.Dashed, pair.Forth.Any, pair.Back.Any);
@@ -1169,12 +1180,17 @@ internal sealed partial class ExplorerTab
         {
             var pair = graph.Pairs[p];
             if (pair.Other(from) != to) continue;
-            bool forth = from == pair.A;
-            if (open != null && open[2 * p + (forth ? 0 : 1)]) return (OpenDash(pair.From(from).Kind), false);
-            var dash = ExportWay.DashOf(pair.From(from).Kind, open != null);
-            return (dash, open != null && dash == ExportDash.Dashed);
+            return WayLook(graph, p, from == pair.A, open);
         }
         return (ExportDash.Solid, false);
+    }
+
+    private static (ExportDash Dash, bool Dim) WayLook(MapGraph graph, int p, bool forth, bool[]? open)
+    {
+        var way = forth ? graph.Pairs[p].Forth : graph.Pairs[p].Back;
+        if (open != null && open[2 * p + (forth ? 0 : 1)]) return (OpenDash(way.Kind), false);
+        var dash = ExportWay.DashOf(way.Kind, open != null);
+        return (dash, open != null && dash == ExportDash.Dashed);
     }
 
     private static ExportDash OpenDash(WayKind kind) => kind == WayKind.Chance ? ExportDash.Dotted : ExportDash.Solid;

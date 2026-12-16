@@ -103,7 +103,7 @@ internal sealed partial class ExplorerTab
         foreach (var change in _changes)
         {
             int a = change.A, b = change.B;
-            if (!_shown[a] || !_shown[b]) continue;
+            if (!_shown[a] || !_shown[b] || !work.Settings.ExplorerLinkKinds[(int)change.Dash]) continue;
             float ax = _x[a], ay = _y[a], bx = _x[b], by = _y[b];
             if ((ax < left && bx < left) || (ax > right && bx > right) || (ay < top && by < top) || (ay > bottom && by > bottom)) continue;
             Vector2 from = at(a), to = at(b);

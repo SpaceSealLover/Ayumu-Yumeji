@@ -13,7 +13,7 @@ internal sealed partial class ExplorerTab
     private readonly List<FoundRoute> _menuRoutes = [];
 
     private RouteSearch? _menuSearch;
-    private (MapGraph? Graph, int From, int To, bool[]? Open) _menuSearchOf;
+    private (MapGraph? Graph, int From, int To, bool[]? Open, bool[]? Ticked) _menuSearchOf;
     private readonly List<FoundRoute> _menuFound = [];
 
     private List<FoundRoute> RoutesTo(MapGraph graph, int from, int to)
@@ -21,10 +21,12 @@ internal sealed partial class ExplorerTab
         if (_shownRoutes.Where(route => route.Nodes.Contains(to)).ToList() is { Count: > 0 } through) return through;
         if (graph.Ids[to] == _selected && _routes.Count > 0) return _routes;
         var open = OpenWays(graph);
-        if (_menuSearch == null || _menuSearchOf != (graph, from, to, open))
+        var ticked = TickedWays(graph);
+        if (_menuSearch == null || _menuSearchOf != (graph, from, to, open, ticked))
         {
-            _menuSearchOf = (graph, from, to, open);
-            _menuSearch = new RouteSearch(graph, from, to, WantedRoutes, open != null && graph.Route(from, to, open) != null ? open : null);
+            _menuSearchOf = (graph, from, to, open, ticked);
+            var usable = Both(open, ticked);
+            _menuSearch = new RouteSearch(graph, from, to, WantedRoutes, open != null && graph.Route(from, to, usable) != null ? usable : ticked);
             _menuFound.Clear();
         }
         _menuSearch.Wanted = WantedRoutes;
