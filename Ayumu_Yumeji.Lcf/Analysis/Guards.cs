@@ -20,7 +20,7 @@ public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value
     {
         NeedKind.Switch => state.Switch(Id) == (Value != 0),
         NeedKind.Variable => Compare(state.Variable(Id), Op, Value),
-        NeedKind.Item => PageRules.InBag(state, Id) == (Value != 0),
+        NeedKind.Item => state.Held(Id) == (Value != 0),
         NeedKind.Actor => state.InParty(Id) == (Value != 0),
         NeedKind.Expression => Part!.Holds(state),
         _ => null,
@@ -81,7 +81,7 @@ public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value
     {
         NeedKind.Switch => $"{Named(translation, "switch", Id, db.SwitchName(Id))} is {(state.Switch(Id) ? "on" : "off")}",
         NeedKind.Variable => $"{Named(translation, "variable", Id, db.VariableName(Id))} is {state.Variable(Id)}",
-        NeedKind.Item => $"{Named(translation, "item", Id, db.ItemName(Id))} {(PageRules.InBag(state, Id) ? "is held" : "isn't held")}",
+        NeedKind.Item => $"{Named(translation, "item", Id, db.ItemName(Id))} {(state.Held(Id) ? "is held" : "isn't held")}",
         NeedKind.Actor => $"{Named(translation, "actor", Id, db.ActorName(Id))} {(state.InParty(Id) ? "is in the party" : "isn't in the party")}",
         NeedKind.Expression => Part!.Now(db, translation, state) ?? $"{Part.Text(db, translation)} is {(Part.Holds(state) == true ? "true" : "false")}",
         _ => Text(db, translation),
@@ -126,12 +126,28 @@ public readonly record struct Need(NeedKind Kind, int Id, byte Op = 0, int Value
     }
 }
 
-public sealed class Guard(Need[] needs, Need[][] unless)
+public readonly record struct Odds(long Hits, long Of)
+{
+    public bool Chance => Hits != Of;
+
+    public Odds And(Odds other) => !Chance ? other : !other.Chance ? this : Reduced(Times(Hits, other.Hits), Times(Of, other.Of));
+
+    public static Odds Reduced(long hits, long of)
+    {
+        long shared = (long)System.Numerics.BigInteger.GreatestCommonDivisor(hits, of);
+        return new Odds(hits / shared, of / shared);
+    }
+
+    private static long Times(long a, long b) => a > long.MaxValue / b ? long.MaxValue : a * b;
+}
+
+public sealed class Guard(Need[] needs, Need[][] unless, Odds odds = default)
 {
     public static readonly Guard None = new([], []);
 
     public Need[] Needs { get; } = needs;
     public Need[][] Unless { get; } = unless;
+    public Odds Odds { get; } = odds;
 
     public bool Any => Needs.Length > 0 || Unless.Length > 0;
 
@@ -141,7 +157,7 @@ public sealed class Guard(Need[] needs, Need[][] unless)
     {
         get
         {
-            int size = Needs.Length;
+            int size = Needs.Length + (Odds.Chance ? 1 : 0);
             foreach (var page in Unless) size += Math.Max(1, page.Length);
             return size;
         }
@@ -167,15 +183,15 @@ public sealed class Guard(Need[] needs, Need[][] unless)
 
     public static Guard Both(Guard a, Guard b)
     {
-        if (!b.Any) return a;
-        if (!a.Any) return b;
+        if (!b.Any && !b.Odds.Chance) return a;
+        if (!a.Any && !a.Odds.Chance) return b;
         var needs = new List<Need>(a.Needs);
         foreach (var need in b.Needs)
             if (!needs.Contains(need)) needs.Add(need);
         var unless = new List<Need[]>(a.Unless);
         foreach (var page in b.Unless)
             if (!unless.Exists(known => known.AsSpan().SequenceEqual(page))) unless.Add(page);
-        return new Guard([.. needs], [.. unless]);
+        return new Guard([.. needs], [.. unless], a.Odds.And(b.Odds));
     }
 
     public string Text(Database db, Translation? translation)
@@ -191,6 +207,7 @@ public sealed class Guard(Need[] needs, Need[][] unless)
         if (needs.Count > 0) parts.Add("needs " + string.Join(", ", needs.Distinct()));
         if (unless.Count > 0) parts.Add("unless " + string.Join(", or ", unless.Distinct()));
         if (others.Count > 0) parts.Add("depends on " + string.Join(", ", others.Distinct()));
+        if (Odds.Chance) parts.Add($"chance, {Odds.Hits} in {Odds.Of}");
         return string.Join("; ", parts);
     }
 
@@ -224,7 +241,7 @@ internal sealed class GuardTable
 
     public int Id(Guard guard)
     {
-        if (!guard.Any) return 0;
+        if (!guard.Any && !guard.Odds.Chance) return 0;
         if (_ids.TryGetValue(guard, out int id)) return id;
         _ids[guard] = id = _guards.Count;
         _guards.Add(guard);
@@ -240,7 +257,7 @@ internal sealed class GuardTable
         public bool Equals(Guard? a, Guard? b)
         {
             if (ReferenceEquals(a, b)) return true;
-            if (a == null || b == null || !a.Needs.AsSpan().SequenceEqual(b.Needs) || a.Unless.Length != b.Unless.Length) return false;
+            if (a == null || b == null || a.Odds != b.Odds || !a.Needs.AsSpan().SequenceEqual(b.Needs) || a.Unless.Length != b.Unless.Length) return false;
             for (int i = 0; i < a.Unless.Length; i++)
                 if (!a.Unless[i].AsSpan().SequenceEqual(b.Unless[i])) return false;
             return true;
@@ -249,6 +266,7 @@ internal sealed class GuardTable
         public int GetHashCode(Guard guard)
         {
             var hash = new HashCode();
+            hash.Add(guard.Odds);
             foreach (var need in guard.Needs) hash.Add(need);
             foreach (var page in guard.Unless)
             {

@@ -36,7 +36,9 @@ public sealed record DeltaChange(string File, string Part, int Id, DeltaKind Kin
 
 public sealed record DeltaFile(string Path, string Hash);
 
-public sealed record DeltaMetadata(int Format, string Id, string Game, List<DeltaFile> Files, List<DeltaChange> Changes);
+public sealed record DeltaMetadata(int Format, string Id, string Game, List<DeltaFile> Files, List<DeltaChange> Changes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Contributor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProjectData? Project = null);
 
 [JsonSerializable(typeof(DeltaMetadata))]
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
@@ -55,7 +57,7 @@ public static partial class DeltaFolder
         [.. Directory.EnumerateFiles(delta, "*", SearchOption.AllDirectories)
             .Where(f => !SafeWrite.IsKept(f))
             .Select(f => Path.GetRelativePath(delta, f))
-            .Where(f => !string.Equals(f, MetadataFile, StringComparison.OrdinalIgnoreCase))
+            .Where(f => !string.Equals(f, MetadataFile, StringComparison.OrdinalIgnoreCase) && !string.Equals(f, ProjectFile.Name, StringComparison.OrdinalIgnoreCase))
             .Order(StringComparer.OrdinalIgnoreCase)];
 
     public static bool Overlaps(string folder, string other) =>
@@ -257,7 +259,7 @@ public static partial class DeltaFolder
         return said.Count > 0 ? string.Join(", ", said) : "saved differently";
     }
 
-    public static DeltaMetadata Describe(Game under, Game over, CancellationToken cancel = default)
+    public static DeltaMetadata Describe(Game under, Game over, string? contributor = null, CancellationToken cancel = default)
     {
         string delta = over.Delta ?? throw new ArgumentException("The game has no delta folder.");
         var files = new List<DeltaFile>();
@@ -266,10 +268,15 @@ public static partial class DeltaFolder
             cancel.ThrowIfCancellationRequested();
             files.Add(new DeltaFile(file, FileHash(Path.Combine(delta, file))!));
         }
-        return new DeltaMetadata(1, Read(delta)?.Id ?? Guid.NewGuid().ToString("N"), under.Title, files, Compare(under, over, uses: true, cancel));
+        return new DeltaMetadata(1, Read(delta)?.Id ?? Guid.NewGuid().ToString("N"), under.Title, files, Compare(under, over, uses: true, cancel), contributor);
     }
 
-    public static void Write(string delta, DeltaMetadata metadata)
+    public static void Write(string delta, DeltaMetadata metadata) => Store(delta, metadata with { Project = Read(delta)?.Project });
+
+    public static void WriteProject(string delta, ProjectData? project, string game) =>
+        Store(delta, (Read(delta) ?? new DeltaMetadata(1, Guid.NewGuid().ToString("N"), game, [], [])) with { Project = project });
+
+    private static void Store(string delta, DeltaMetadata metadata)
     {
         string path = Path.Combine(delta, MetadataFile);
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(metadata, DeltaJson.Default.DeltaMetadata);

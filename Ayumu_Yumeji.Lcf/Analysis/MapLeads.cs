@@ -15,17 +15,33 @@ public readonly record struct Destination(Lead Lead, WayKind Kind, int Count)
 
 public sealed class MapLeads
 {
-    public static readonly MapLeads None = new([], [], [], []);
+    public static readonly MapLeads None = new([], [], [], [], [], []);
 
     public IReadOnlyDictionary<int, Destination[]> Events { get; }
     public Destination[] Maps { get; }
     public Destination[] Sources { get; }
     public IReadOnlyDictionary<(int X, int Y), Lead[]> Arrivals { get; }
 
-    internal MapLeads(Dictionary<int, Destination[]> events, Destination[] maps, Destination[] sources, Dictionary<(int X, int Y), Lead[]> arrivals) =>
-        (Events, Maps, Sources, Arrivals) = (events, maps, sources, arrivals);
+    private readonly Lead[] _from, _into;
+
+    internal MapLeads(Dictionary<int, Destination[]> events, Destination[] maps, Destination[] sources, Dictionary<(int X, int Y), Lead[]> arrivals,
+                      Lead[] from, Lead[] into) =>
+        (Events, Maps, Sources, Arrivals, _from, _into) = (events, maps, sources, arrivals, from, into);
 
     public ReadOnlySpan<Destination> Of(int ev) => Events.TryGetValue(ev, out var found) ? found : [];
+
+    public IEnumerable<Lead> Through(int ev, Destination to) =>
+        _from.Where(lead => lead.At.Event == ev && lead.ToMap == to.Map && lead.ToX == to.Lead.ToX && lead.ToY == to.Lead.ToY);
+
+    public IEnumerable<Lead> From(int map) => _into.Where(lead => lead.At.Map == map);
+
+    public static (Lead Lead, bool? Open) Under(Guard[] guards, IEnumerable<Lead> leads, IPageState state, int shows = 0) =>
+        leads.Select(lead => (Lead: lead, Open: shows != 0 && lead.At.Page != shows ? false : Open(guards[lead.Guard], lead.Several, state)))
+             .OrderBy(way => way.Open switch { true => 0, null => 1, false => 2 })
+             .ThenBy(way => MapGraph.Cost(guards, way.Lead.Guard, way.Lead.Several, null))
+             .First();
+
+    public static bool? Open(Guard guard, bool several, IPageState state) => guard.Status(state) is var status && status == true && several ? null : status;
 
     public static MapLeads FromIndex(GameIndex index, int map)
     {
@@ -83,7 +99,7 @@ public sealed class MapLeads
             else arriving.Add(lead);
         }
         return new MapLeads(events, [.. maps.Values.OrderBy(d => d.Map)], [.. sources.Values.OrderBy(d => d.From)],
-                            arrivals.ToDictionary(a => a.Key, a => a.Value.ToArray()));
+                            arrivals.ToDictionary(a => a.Key, a => a.Value.ToArray()), from, into);
     }
 
     private static void Group(Guard[] guards, Dictionary<int, Destination> by, int key, Lead lead) =>
@@ -107,7 +123,13 @@ public static class WayWords
 {
     public static string Sentence(string phrase) => phrase.Length == 0 ? "" : char.ToUpperInvariant(phrase[0]) + phrase[1..] + ".";
 
-    public static string Kind(WayKind kind) => kind switch { WayKind.Conditional => "conditional", WayKind.Uncertain => "uncertain", _ => "free" };
+    public static string Marked(string conditions, bool? open) =>
+        $"{conditions.TrimEnd('.')} ({(open == true ? "open" : open == false ? "closed" : "can't tell")})";
+
+    public static string Kind(WayKind kind) => kind switch
+    {
+        WayKind.Chance => "chance", WayKind.Conditional => "conditional", WayKind.Uncertain => "uncertain", _ => "free",
+    };
 
     public static List<string> Conditions(Guard guard, bool several, Database db, Translation? translation)
     {

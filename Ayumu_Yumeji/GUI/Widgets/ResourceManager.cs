@@ -178,7 +178,7 @@ internal sealed class ResourceManager
     private void Import(Game game, Workspace work)
     {
         if (work.ReadOnly) return;
-        string spec = _folder.Extensions;
+        string spec = Resources.Importable(_folder, game.Runtime.Targets);
         string kind = _folder.Kind switch { ResourceKind.Picture => "Picture", ResourceKind.Music => "Music", ResourceKind.Sound => "Sound", _ => "Movie" };
         if (!NativeDialogs.PickFile(_importFrom, $"{kind} files ({spec.Replace(";", ", ")})", spec, out string path)) return;
         _importFrom = Path.GetDirectoryName(path) ?? "";

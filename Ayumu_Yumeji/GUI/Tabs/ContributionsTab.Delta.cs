@@ -17,6 +17,7 @@ internal sealed partial class ContributionsTab
     private Game? _modeFor;
     private readonly Background<DeltaMetadata> _describing = new();
     private DeltaMetadata? _described, _ownFor;
+    private (DeltaMetadata? Of, string? Text) _outside;
     private readonly List<int> _own = [], _mergeRows = [];
     private DeltaMerge? _mergeRowsFor;
     private bool _actionsChanged;
@@ -115,6 +116,13 @@ internal sealed partial class ContributionsTab
     {
         if (_described is not { Changes.Count: > 0 } meta) return;
         ImGui.Spacing();
+        if (!ReferenceEquals(_outside.Of, meta)) _outside = (meta, work.Data.OwnRange()?.Outside(meta.Changes));
+        if (_outside.Text is { } outside)
+        {
+            ImGui.PushTextWrapPos(0f);
+            ColoredText(Yellow, $"You write outside your range: {outside}.");
+            ImGui.PopTextWrapPos();
+        }
         if (!ImGui.BeginTable("##own", 3, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, Rows(meta.Changes.Count, ImGui.GetTextLineHeight())))) return;
         bool fresh = !ReferenceEquals(_ownFor, meta);
         if (fresh)
@@ -192,7 +200,8 @@ internal sealed partial class ContributionsTab
         (_stamp, _describedFor) = (stamp, game);
         if (fresh) _described = null;
         (string folder, int page) = (game.Folder, CodePage(game));
-        _describing.Start((cancel, _) => DeltaFolder.Describe(Game.Open(folder, page, readOnly: true), Game.Open(folder, page, readOnly: true, [delta]), cancel));
+        string? contributor = work.Data.Contributor is { Length: > 0 } name ? name : null;
+        _describing.Start((cancel, _) => DeltaFolder.Describe(Game.Open(folder, page, readOnly: true), Game.Open(folder, page, readOnly: true, [delta]), contributor, cancel));
     }
 
     private Dictionary<string, Dictionary<string, Placed>> History() =>
@@ -203,7 +212,7 @@ internal sealed partial class ContributionsTab
         (_merge, _planProblem, _plannedWith) = (null, "", work.Index);
         string incoming = _incoming.Trim(), from = _base.Trim();
         if (incoming.Length == 0) return;
-        try { _merge = DeltaMerge.Plan(game, incoming, from.Length > 0 ? from : null, index: work.Index, history: History()); }
+        try { _merge = DeltaMerge.Plan(game, incoming, from.Length > 0 ? from : null, index: work.Index, history: History(), ranges: work.Data.ReadRanges()); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             _planProblem = ex.Message;
@@ -364,7 +373,7 @@ internal sealed partial class ContributionsTab
         try
         {
             string from = _base.Trim();
-            var merge = DeltaMerge.Plan(game, _incoming.Trim(), from.Length > 0 ? from : null, index: work.Index, history: History());
+            var merge = DeltaMerge.Plan(game, _incoming.Trim(), from.Length > 0 ? from : null, index: work.Index, history: History(), ranges: work.Data.ReadRanges());
             if (merge.Items.Count != shown.Items.Count ||
                 merge.Items.Zip(shown.Items).Any(pair => pair.First.Change != pair.Second.Change || !pair.First.Options.SequenceEqual(pair.Second.Options)))
             {

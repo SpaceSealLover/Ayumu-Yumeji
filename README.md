@@ -5,12 +5,12 @@ An alternate editor for RPG Maker 2000 and 2003 games with various extra adjustm
 ## New features
 
 - Game: opening a game in a read-only view, opening an EasyRPG Editor project, EasyRPG Player's game settings (engine, patches, screen size)
-- Editor: a preview of the map a door or teleport leads to, game-style view for events, Conditions tab from where you can edit values, switches etc. that will immediately appear in said game-style view
+- Editor: a preview of the map a door or teleport leads to, game-style view for events, Conditions tab from where you can edit values, switches etc. that will immediately appear in said game-style view and door previews
 - Event commands: every Maniac Patch and EasyRPG Player command, Maniac Patch expressions written as text, and a mark on any command the game's RPG_RT.exe or EasyRPG Player settings won't run
-- Database: "Used in" lists that show where a record is used, the settings only EasyRPG Player uses, the Maniac Patch's string variables
-- Search: looks for text in every map and common event, in messages, comments, names and event names
-- Save: opens a save file to edit the party, actors and items, switches and variables are edited on the Database tab while the save is open
-- Translation: support for creating localizations in the for of the .po files EasyRPG Player reads its translations from
+- Database: "Used in" lists that show where a record is used, the settings only EasyRPG Player uses, the Maniac Patch's string variables, undo and redo
+- Search: looks for text in every map, common event and battle event, in messages, comments, names and event names
+- Save: opens a save file to edit the party, actors and items; switches and variables are edited on the Database tab while the save is open
+- Translation: support for creating localizations in the form of the .po files EasyRPG Player reads its translations from, with page breaks so a long message can continue in a second box, and a warning when a line is too long for the box
 - Playtesting in EasyRPG Player from the start, from any map tile, or as a battle test, with random encounters turned off or the party's levels and equipment changed
 
 <img src="docs/maps.png" width="49%" alt="A door on map 262 in Yume 2kki and a preview of the Zalgo world it leads to"> <img src="docs/off-maps.png" width="49%" alt="A door in OFF and a preview of the two maps it can lead to, with the switch that decides">
@@ -21,8 +21,9 @@ A view of all the maps and their links/connections styled like the Yume 2kki Exp
 
 - Finds routes between two maps and shows which switches and items each step needs
 - Links and routes can follow the Conditions tab's values or the open save, and right-clicking a map, route or link sets or undoes the values that open it
+- Random doors show as chance links ("Chance, 1 in 3"), which the Conditions tab's values never close
 - Maps can be laid out by links, in levels, by distance or branches from the Start/Center, or by the map tree or folders
-- Can toggle between showing only the ticked routes, or only one map's connections in and out
+- Can toggle showing only the ticked routes, or only one map's connections in and out
 - Maps can be marked as debug rooms, which routes leave out, and bookmarked or given notes
 - Compares two versions of a game and exports the maps and links as SVG, PNG, JSON or GraphML
 
@@ -40,7 +41,7 @@ These can be turned on or off in Settings -> Experimental.
 
 - Problems tab: checks for broken teleports, doors with no way back, missing files, and unused switches and variables
 - Effects tab: finds the game's effects, shows where each is given and checked, changes their names and graphics, and makes new ones
-- Contributions tab: saves your changes to a delta folder you can paste over the game, merges other people's delta folders and patches with clashing numbers moved, compares another copy of the game, and keeps track of each contributor's number ranges
+- Contributions tab: saves your changes to a delta folder you can paste over the game, merges other people's delta folders and patches with clashing numbers moved, compares another copy of the game, and keeps track of each contributor's number ranges, giving new and moved switches and variables numbers from them
 - Yume 2kki tab: shows a save's progress the way the game counts it, what is missing and where, and unlocks or locks it
 - Add a dream start: template for quickly starting a new YNFG; a Game tab button that adds a bedroom, a dream room, a nexus and a first world
 - Commands as TKcode: an "As TKcode" button above every command list for reading and editing commands as TkoolBridge's TKcode

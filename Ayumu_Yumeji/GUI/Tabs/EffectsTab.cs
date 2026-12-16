@@ -211,7 +211,8 @@ internal sealed class EffectsTab(Workspace work) : ITab
         ImGui.BeginDisabled(!ready);
         if (Theme.PrimaryButton("OK", DialogButton) || ready && EnterInBox())
         {
-            _picked = Effects.Make(game.Database, work.Index, _newName.Trim(), _newGraphic, _newIndex);
+            _picked = Effects.Make(game.Database, work.Index, _newName.Trim(), _newGraphic, _newIndex, work.Data.OwnRange(), out bool outside);
+            if (outside) work.Log.LogWarning($"Your number range is full, so {_newName.Trim()} uses numbers outside it.");
             work.GameChanged();
             ImGui.CloseCurrentPopup();
         }

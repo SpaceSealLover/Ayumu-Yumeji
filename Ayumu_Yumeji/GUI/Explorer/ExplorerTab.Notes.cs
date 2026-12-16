@@ -12,6 +12,7 @@ internal sealed partial class ExplorerTab
     private static readonly uint BookmarkColour = Hex(0xF2C94C);
 
     private ExplorerMarks _marks = new();
+    private GameData? _data;
     private bool _notesChanged;
     private double _changedAt;
 
@@ -25,6 +26,8 @@ internal sealed partial class ExplorerTab
     {
         if (!_notesChanged || (!force && ImGui.GetTime() - _changedAt < 0.6)) return;
         WriteMark(ExplorerMarks.NotesFile, _marks.NotesText());
+        try { _data?.WriteShared(_marks); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { work.Log.LogWarning($"Could not save the shared notes: {ex.Message}"); }
         _notesChanged = false;
     }
 

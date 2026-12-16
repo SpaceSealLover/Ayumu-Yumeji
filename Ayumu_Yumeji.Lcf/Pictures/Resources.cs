@@ -48,6 +48,13 @@ public static class Resources
 
     public static IReadOnlyList<ResourceFolder> FoldersOf(Game game) => game.Database.Is2003 ? Folders2003 : Folders;
 
+    public static string Importable(ResourceFolder folder, Players players) => players != Players.EasyRpg ? folder.Extensions : folder.Name switch
+    {
+        "Music" => folder.Extensions + ";*.ogg;*.oga;*.opus;*.flac",
+        "Sound" => folder.Extensions + ";*.mp3;*.ogg;*.oga;*.opus;*.flac",
+        _ => folder.Extensions,
+    };
+
     public sealed record Entry(string File, string Path, bool Rtp);
 
     public static bool IsSound(string folder) => folder is "Music" or "Sound" or "Movie";

@@ -46,6 +46,13 @@ public sealed class DatabaseView
         (Is2003, Troops, Chipsets, Parts) = (db.Is2003, db.Raw.Get(DbSections.Troops.Chunk), db.Chipsets, ResourceUses.Parts(db));
     }
 
+    public EventCommand[]? TroopCommands(int troop, int page) => TroopPage(LcfIO.ReadArray(Troops).GetValueOrDefault(troop), page);
+
+    public static EventCommand[]? TroopPage(ChunkList? troop, int page) =>
+        troop != null && LcfIO.ReadItems(troop.Get(0x0B)).FirstOrDefault(item => item.Key == page).Value is { } chunks
+            ? EventCommand.ReadList(chunks.Get(0x0C))
+            : null;
+
     public int SwitchCount => SwitchNames.Length - 1;
     public int VariableCount => VariableNames.Length - 1;
     public string SwitchName(int id) => id > 0 && id < SwitchNames.Length ? SwitchNames[id] : "";

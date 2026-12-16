@@ -2,14 +2,15 @@ using System.Diagnostics;
 
 namespace Ayumu_Yumeji.Lcf;
 
-public enum WayKind : byte { Free, Conditional, Uncertain }
+public enum WayKind : byte { Free, Chance, Conditional, Uncertain }
 
 public readonly record struct WayTeleport(CommandPlace At, int X, int Y, int Through, int Guard, bool Several)
 {
     public WayKind Kind(Guard[] guards) => KindOf(guards, Guard, Several);
 
     public static WayKind KindOf(Guard[] guards, int guard, bool several) =>
-        several || !guards[guard].Checkable ? WayKind.Uncertain : guards[guard].Any ? WayKind.Conditional : WayKind.Free;
+        guards[guard].Odds.Chance ? WayKind.Chance
+        : several || !guards[guard].Checkable ? WayKind.Uncertain : guards[guard].Any ? WayKind.Conditional : WayKind.Free;
 }
 
 public readonly record struct MapWay(int Count, WayKind Kind, WayTeleport[] Teleports)
@@ -154,7 +155,7 @@ public sealed partial class MapGraph
         foreach (var teleport in index.VariableTeleports)
             if (!teleport.At.InCommonEvent && Drawn(teleport.Maps) && nodes.TryGetValue(teleport.At.Map, out int from))
             {
-                bool several = Several(teleport.Maps!, teleport.At.Map);
+                bool several = Several(teleport.Maps!, teleport.At.Map) && !guards[teleport.Guard].Odds.Chance;
                 foreach (int to in Targets(teleport.Maps, teleport.At.Map))
                 {
                     Add(from, to, new WayTeleport(teleport.At, -1, -1, 0, teleport.Guard, several), teleport.X, teleport.Y);
@@ -172,7 +173,7 @@ public sealed partial class MapGraph
         foreach (var called in index.CalledTeleports)
             if (called.Call.Map > 0 && Drawn(called.Maps) && nodes.TryGetValue(called.Call.Map, out int from))
             {
-                bool several = Several(called.Maps!, called.Call.Map);
+                bool several = Several(called.Maps!, called.Call.Map) && !guards[called.Guard].Odds.Chance;
                 foreach (int to in Targets(called.Maps, called.Call.Map))
                 {
                     int through = called.At.InCommonEvent ? called.At.Event : 0;

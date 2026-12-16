@@ -155,7 +155,7 @@ internal sealed class SearchTab(Workspace work) : ITab
             int found = 0;
             try
             {
-                byte[] needle = Fold(game.Encoding.GetBytes(query));
+                var search = new TextSearch(query, game.Encoding);
                 foreach (var part in index.TextParts)
                     foreach (var entry in part.Entries)
                     {
@@ -166,8 +166,7 @@ internal sealed class SearchTab(Workspace work) : ITab
                             Cmd.Comment or Cmd.CommentLine => comments,
                             _ => names,
                         };
-                        if (!wanted || entry.Length < needle.Length) continue;
-                        if (!Contains(part.Of(entry), needle)) continue;
+                        if (!wanted || !search.In(part.Of(entry))) continue;
                         found++;
                         if (results.Count < most)
                             results.Add((entry, game.Encoding.GetString(part.Of(entry))));
@@ -199,11 +198,12 @@ internal sealed class SearchTab(Workspace work) : ITab
             if (!CommandText.Translatable(entry.Code)) continue;
             if (of != (at.Map, at.Event, at.Page))
             {
-                if (at.Map != of.Map) map = at.Map == 0 ? null : Load(game, at.Map);
+                if (at.Map != of.Map) map = at.Map <= 0 ? null : Load(game, at.Map);
                 of = (at.Map, at.Event, at.Page);
-                commands = at.Map == 0 ? game.Database.CommonEvents.GetValueOrDefault(at.Event)?.Commands
+                commands = at.InCommonEvent ? game.Database.CommonEvents.GetValueOrDefault(at.Event)?.Commands
+                    : at.InBattle ? game.Database.TroopCommands(at.Event, at.Page)
                     : map?.Events.GetValueOrDefault(at.Event)?.Pages.Find(page => page.Number == at.Page)?.Commands;
-                shown = commands == null ? [] : text.Translated(commands, at.Map);
+                shown = commands == null ? [] : text.Translated(commands, at.Map, at.InBattle);
             }
             if (commands != null && at.Line >= 0 && at.Line < commands.Length && commands[at.Line].Text(game.Encoding) == original && shown[at.Line] is { } line)
                 results[i] = (entry, line);
@@ -216,28 +216,4 @@ internal sealed class SearchTab(Workspace work) : ITab
         catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException) { return null; }
     }
 
-    private static byte[] Fold(byte[] bytes)
-    {
-        for (int i = 0; i < bytes.Length; i++)
-            if (bytes[i] is >= (byte)'A' and <= (byte)'Z') bytes[i] += 32;
-        return bytes;
-    }
-
-    private static bool Contains(ReadOnlySpan<byte> text, byte[] needle)
-    {
-        int last = text.Length - needle.Length;
-        for (int i = 0; i <= last; i++)
-        {
-            int k = 0;
-            while (k < needle.Length)
-            {
-                byte b = text[i + k];
-                if (b is >= (byte)'A' and <= (byte)'Z') b += 32;
-                if (b != needle[k]) break;
-                k++;
-            }
-            if (k == needle.Length) return true;
-        }
-        return false;
-    }
 }

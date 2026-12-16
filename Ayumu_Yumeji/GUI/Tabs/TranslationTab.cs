@@ -97,7 +97,8 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
     private int _version;
     private float _listWidth, _editorHeight;
     private (PoFile? File, bool Dirty, int Done) _stateFor;
-    private (int Entry, int Original, int Text) _linesFor = (-1, 0, 0);
+    private (int Entry, string Text) _linesFor = (-1, "");
+    private bool _faced, _linesWarn;
     private string _state = "", _lines = "";
 
     public void Draw()
@@ -482,6 +483,52 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
         _ => e.Context is "items.description" or "skills.description" ? TextGuides.Description : [],
     };
 
+    private bool Faced(PoEntry e)
+    {
+        if (e.Command is not (Cmd.ShowMessage or Cmd.ShowChoice)) return false;
+        var game = work.Game!;
+        var (kind, mapId) = KindOf(_file);
+        Map? map = null;
+        if (kind == FileKind.Map)
+            try { map = game.LoadMap(mapId); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
+        foreach (var (id, page, line) in e.Places)
+        {
+            var commands = kind switch
+            {
+                FileKind.Map => map!.Events.GetValueOrDefault(id)?.Pages.Find(p => p.Number == page)?.Commands,
+                FileKind.Common => game.Database.CommonEvents.GetValueOrDefault(id)?.Commands,
+                FileKind.Battle => DatabaseView.TroopPage(game.Database.Record(DbSections.Troops, id), page),
+                _ => null,
+            };
+            if (commands != null && line > 0 && line <= commands.Length && GameText.FaceShown(commands, line - 1)) return true;
+        }
+        return false;
+    }
+
+    private (string Note, bool Warns) LineNote(PoEntry e, int[] guides)
+    {
+        var boxes = e.Command is Cmd.ShowMessage or Cmd.ShowChoice ? GameText.Boxes(_edit) : [[.. _edit.Split('\n')]];
+        for (int b = 0; b < boxes.Count && guides.Length > 0; b++)
+        {
+            int[] columns = e.Command == Cmd.ShowChoice && b < boxes.Count - 1 ? TextGuides.Message : guides;
+            bool face = columns.Length == 2 && _faced;
+            int limit = columns[face || columns.Length == 1 ? 0 : 1];
+            for (int i = 0; i < boxes[b].Count; i++)
+                if (GameText.Width(boxes[b][i]) > limit)
+                    return ($"{(boxes.Count > 1 ? $"Box {b + 1}, line" : "Line")} {i + 1} runs past column {limit}{(face ? ", the limit with a face" : "")}.", true);
+        }
+        if (e.Command == Cmd.ShowMessage && boxes.Count > 1)
+        {
+            int over = boxes.FindIndex(box => box.Count > GameText.BoxLines);
+            return over >= 0 ? ($"Box {over + 1} has {boxes[over].Count} lines; a message box fits four.", true)
+                : ($"Message boxes of {string.Join(" + ", boxes.Select(box => box.Count))} lines", false);
+        }
+        int originalLines = 1 + e.Original.AsSpan().Count('\n'), textLines = _edit.Length == 0 || boxes.Count == 0 ? 0 : boxes[^1].Count;
+        return textLines > originalLines && e.Context == null ? ($"{textLines} lines; the original has {originalLines}, and a message box fits four.", true)
+            : ($"{originalLines} {(originalLines == 1 ? "line" : "lines")} in the original", false);
+    }
+
     private int TreeMap(int position) => work.Game!.Tree.Maps.Keys.ElementAtOrDefault(position - 1);
 
     private string Context(PoEntry e)
@@ -541,6 +588,8 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
         {
             _editFor = _entry;
             _edit = e.Text;
+            _faced = Faced(e);
+            _linesFor = (-1, "");
         }
         var style = ImGui.GetStyle();
         bool previous = e.Fuzzy && e.Previous.Length > 0;
@@ -634,17 +683,14 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
         }
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("The original changed since this was translated. Untick it once the translation fits. Editing the text unticks it too.");
-        int originalLines = 1 + e.Original.AsSpan().Count('\n'), textLines = _edit.Length == 0 ? 0 : 1 + _edit.AsSpan().Count('\n');
-        bool tooMany = textLines > originalLines && e.Context == null;
-        if (_linesFor != (_entry, originalLines, textLines))
+        if (_linesFor != (_entry, _edit))
         {
-            _linesFor = (_entry, originalLines, textLines);
-            _lines = tooMany ? $"{textLines} lines; the original has {originalLines}, and a message box fits four."
-                             : $"{originalLines} {(originalLines == 1 ? "line" : "lines")} in the original";
+            _linesFor = (_entry, _edit);
+            (_lines, _linesWarn) = LineNote(e, guides);
         }
         buttons.Place(TextWidth(_lines));
         ImGui.AlignTextToFramePadding();
-        TextFitted(tooMany ? Yellow : Gray, _lines);
+        TextFitted(_linesWarn ? Yellow : Gray, _lines);
         ImGui.EndChild();
         if (next && Next()) _focusText = true;
     }

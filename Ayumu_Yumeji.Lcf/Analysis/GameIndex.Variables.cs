@@ -7,6 +7,7 @@ public sealed partial class GameIndex
         private readonly Dictionary<int, (Numbers? Maps, int Variable)> _held = [];
         private readonly List<(int First, int Last, (Numbers? Maps, int Variable) Held)> _runs = [];
         private bool _along;
+        private readonly Dictionary<Numbers, CommandPlace> _rolls = new(ReferenceEqualityComparer.Instance);
 
         private void Forget()
         {
@@ -19,6 +20,7 @@ public sealed partial class GameIndex
         public void Begin(EventCommand[] list)
         {
             Forget();
+            _rolls.Clear();
             _forks.Clear();
             _undo.Clear();
             _stopped = false;
@@ -471,7 +473,7 @@ public sealed partial class GameIndex
             (Numbers? Maps, int Variable) written = a.Operand switch
             {
                 0 => (Numbers.Of(a.X, a.X), 0),
-                3 => (Numbers.Of(a.X, a.Y), 0),
+                3 => (Rolled(Numbers.Of(a.X, a.Y), a.At), 0),
                 1 => Held(a.X),
                 2 => Held(a.X).Maps is { } pointer && pointer.Single(out int from) ? Held(from) : (Numbers.Any(), 0),
                 Assignment.Here => (Here() is int here ? Numbers.Of(here, here) : new Numbers(), 0),
@@ -482,6 +484,42 @@ public sealed partial class GameIndex
                 && Arithmetic(a.Op, left, right) is int result)
                 return (Numbers.Of(result, result), 0);
             return (Numbers.Any(), 0);
+        }
+
+        private Numbers Rolled(Numbers values, CommandPlace at)
+        {
+            _rolls[values] = at;
+            return values;
+        }
+
+        private Draw? Drawn(int variable) =>
+            Held(variable).Maps is { Anything: false, Runs: [var (low, high)] } values && _rolls.TryGetValue(values, out var at)
+                ? new Draw(at, variable, low, high, 0, 0)
+                : null;
+
+        private Odds Picks(int variable) =>
+            Drawn(variable) is { } draw && draw.High > draw.Low && !_branches.Exists(b => b.Draw is { } other && other.At == draw.At && other.Variable == variable)
+                ? new Odds(1, (long)draw.High - draw.Low + 1)
+                : default;
+
+        private static long Hits(IEnumerable<Draw> roll)
+        {
+            long from = long.MinValue, to = long.MaxValue;
+            var skipped = new HashSet<long>();
+            foreach (var draw in roll)
+            {
+                (from, to) = (Math.Max(from, draw.Low), Math.Min(to, draw.High));
+                switch (draw.Op)
+                {
+                    case 0: (from, to) = (Math.Max(from, draw.Value), Math.Min(to, draw.Value)); break;
+                    case 1: from = Math.Max(from, draw.Value); break;
+                    case 2: to = Math.Min(to, draw.Value); break;
+                    case 3: from = Math.Max(from, draw.Value + 1L); break;
+                    case 4: to = Math.Min(to, draw.Value - 1L); break;
+                    default: skipped.Add(draw.Value); break;
+                }
+            }
+            return Math.Max(0, to - from + 1 - skipped.Count(value => value >= from && value <= to));
         }
 
         private static int? Arithmetic(byte op, int left, int right) => op switch

@@ -143,6 +143,9 @@ public sealed partial class GameIndex
             SwitchRanges.AddRange(from.SwitchRanges);
             VariableRanges.AddRange(from.VariableRanges);
             StringRanges.AddRange(from.StringRanges);
+            int offset = (int)Text.Length;
+            from.Text.WriteTo(Text);
+            Texts.AddRange(from.Texts.Select(entry => entry with { Offset = entry.Offset + offset }));
         }
 
         public void Add(Dictionary<int, List<Use>> to, int id, CommandPlace at, UseKind kind, int op = 0, int value = int.MinValue)
@@ -269,7 +272,7 @@ public sealed partial class GameIndex
                 {
                     VariableLinks.Add(at);
                     var (variable, maps, toX, toY) = Destination(c);
-                    VariableTeleports.Add(new VariableTeleport(at, variable, maps, toX, toY, GuardId(maps != null && maps.Single(out int one) ? one : 0)));
+                    VariableTeleports.Add(new VariableTeleport(at, variable, maps, toX, toY, GuardId(maps != null && maps.Single(out int one) ? one : 0, Picks(c.PartyMapVariable))));
                 }
                 else if (root && c.Code == Cmd.CallEvent) Call(c, at, 1);
                 foreach (var uses in CommandExpressions.Of(c)) Expression(uses, at);
@@ -420,13 +423,15 @@ public sealed partial class GameIndex
 
         private PageCondition _condition = PageCondition.None;
         private Need[]? _pageNeeds;
-        private readonly List<(int Indent, Need[] Needs, bool Unless)> _branches = [];
+        private readonly record struct Draw(CommandPlace At, int Variable, int Low, int High, byte Op, int Value);
+
+        private readonly List<(int Indent, Need[] Needs, bool Unless, Draw? Draw)> _branches = [];
         private int _version;
         private IReadOnlyList<EventPage>? _pages;
         private int _page;
         private (Need[]? Needs, int[] Leads)[]? _eventPages;
         private Guard _outer = Guard.None;
-        private readonly Dictionary<(int Version, int Target), int> _guardIds = [];
+        private readonly Dictionary<(int Version, int Target, Odds Extra), int> _guardIds = [];
 
         private void Page(IReadOnlyList<EventPage>? pages, int page)
         {
@@ -439,33 +444,45 @@ public sealed partial class GameIndex
         {
             while (_branches.Count > 0)
             {
-                var (indent, needs, _) = _branches[^1];
+                var (indent, needs, _, draw) = _branches[^1];
                 if (c.Indent > indent) break;
                 _version++;
                 if (c.Indent == indent && c.Code == Cmd.Else)
                 {
-                    _branches[^1] = (indent, needs.Length > 1 ? needs : [.. needs.Select(need => need.Not())], needs.Length > 1);
+                    _branches[^1] = (indent, needs.Length > 1 ? needs : [.. needs.Select(need => need.Not())], needs.Length > 1,
+                                     draw is { } d ? d with { Op = Need.Opposite(d.Op) } : null);
                     return;
                 }
                 _branches.RemoveAt(_branches.Count - 1);
                 if (c.Indent == indent && c.Code == Cmd.EndBranch) return;
             }
             if (c.Code != Cmd.Branch) return;
-            _branches.Add((c.Indent, Need.Of(c), false));
+            var drawn = c.Arg(0) == 1 && c.Arg(2) == 0 && Drawn(c.Arg(1)) is { } roll
+                ? roll with { Op = (byte)Math.Clamp(c.Arg(4), 0, 5), Value = c.Arg(3) } : (Draw?)null;
+            _branches.Add((c.Indent, Need.Of(c), false, drawn));
             _version++;
         }
 
-        private int GuardId(int target)
+        private int GuardId(int target, Odds extra = default)
         {
             bool later = _pages != null && _page < _pages.Count - 1;
-            if (!_outer.Any && !_condition.Any && _branches.Count == 0 && !later) return 0;
-            if (_guardIds.TryGetValue((_version, target), out int id)) return id;
+            if (!_outer.Any && !_outer.Odds.Chance && !extra.Chance && !_condition.Any && _branches.Count == 0 && !later) return 0;
+            if (_guardIds.TryGetValue((_version, target, extra), out int id)) return id;
+            var odds = _outer.Odds.And(extra);
+            var chanced = new HashSet<(CommandPlace, int)>();
+            foreach (var roll in _branches.Select(b => b.Draw).OfType<Draw>().GroupBy(d => (d.At, d.Variable)))
+                if (Hits(roll) is > 0 and long hits)
+                {
+                    chanced.Add(roll.Key);
+                    odds = odds.And(Odds.Reduced(hits, (long)roll.First().High - roll.First().Low + 1));
+                }
             var needs = new List<Need>(_outer.Needs);
             foreach (var need in _pageNeeds ??= Need.Of(_condition, is2003))
                 if (!needs.Contains(need)) needs.Add(need);
             var unless = new List<Need[]>(_outer.Unless);
-            foreach (var (_, branch, negated) in _branches)
-                if (negated)
+            foreach (var (_, branch, negated, draw) in _branches)
+                if (draw is { } drawn && chanced.Contains((drawn.At, drawn.Variable))) continue;
+                else if (negated)
                 {
                     if (!unless.Exists(known => known.AsSpan().SequenceEqual(branch))) unless.Add(branch);
                 }
@@ -478,8 +495,8 @@ public sealed partial class GameIndex
                 for (int i = _page + 1; i < pages.Length; i++)
                     if (pages[i].Needs is { Length: > 0 } shows && (target == 0 || Array.IndexOf(pages[i].Leads, target) < 0)) unless.Add(shows);
             }
-            id = Guards.Id(new Guard([.. needs], [.. unless]));
-            _guardIds[(_version, target)] = id;
+            id = Guards.Id(new Guard([.. needs], [.. unless], odds));
+            _guardIds[(_version, target, extra)] = id;
             return id;
         }
 
@@ -558,7 +575,7 @@ public sealed partial class GameIndex
                 {
                     var (variable, maps, toX, toY) = Destination(c);
                     if (map == 0 || maps != null || variable != c.PartyMapVariable)
-                        Called.Add(new CalledTeleport(at, call, variable, maps, toX, toY, GuardId(maps != null && maps.Single(out int one) ? one : 0)));
+                        Called.Add(new CalledTeleport(at, call, variable, maps, toX, toY, GuardId(maps != null && maps.Single(out int one) ? one : 0, Picks(c.PartyMapVariable))));
                 }
                 else if (c.Code == Cmd.CallEvent) Call(c, call, depth + 1);
                 Track(c, at);

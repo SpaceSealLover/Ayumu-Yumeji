@@ -185,6 +185,8 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
         _saved = ExplorerMarks.ReadArrangement(_folder);
         _centerMap = ExplorerMarks.ReadCenter(_folder);
         _marks = ExplorerMarks.Read(_folder);
+        _data = work.Data;
+        _data.ApplyShared(_marks);
     }
 
     private void Remember()
@@ -262,6 +264,20 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
         if (work.Game is not { } game) return false;
         UseGame(game);
         return _marks.IsDebugRoom(map);
+    }
+
+    public ExplorerMarks Marks()
+    {
+        if (work.Game is { } game) UseGame(game);
+        return _marks;
+    }
+
+    public void KeepingMarks(Action change)
+    {
+        Marks();
+        change();
+        NotesChanged();
+        WriteMarks(force: true);
     }
 
     public void SetDebugRoom(int map, bool on)

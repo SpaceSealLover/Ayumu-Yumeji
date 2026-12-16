@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
@@ -25,13 +24,11 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
     private bool _openPlan;
     private const string PlanPopup = "Import maps###import_maps";
 
-    private sealed record Range(string Name, int SwitchFrom, int SwitchTo, int VariableFrom, int VariableTo);
-
-    [JsonSerializable(typeof(List<Range>))]
     [JsonSerializable(typeof(Mode))]
     [JsonSerializable(typeof(Dictionary<string, Dictionary<string, Placed>>))]
     private sealed partial class SettingsJson : JsonSerializerContext { }
-    private List<Range> _ranges = [];
+    private List<NumberRange> _ranges = [];
+    private string _mine = "";
     private Game? _rangesFor;
 
     private static float LabelColumn => MathF.Max(LabelCol, LabelWidth("Delta folder", "Base game", "Other copy"));
@@ -49,6 +46,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         DrawMerge(game, width);
         DrawOther(game, width);
         DrawRanges(game, width);
+        DrawShared(game, width);
         ImGui.EndChild();
         DrawPlan(game);
     }
@@ -234,16 +232,17 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         if (!ReferenceEquals(_rangesFor, game))
         {
             _rangesFor = game;
-            try { _ranges = File.Exists(work.Data.Ranges) ? JsonSerializer.Deserialize(File.ReadAllText(work.Data.Ranges), SettingsJson.Default.ListRange) ?? [] : []; }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { _ranges = []; }
+            (_ranges, _mine, _outside) = (work.Data.ReadRanges(), work.Data.Contributor, default);
         }
         BeginCard("##number_ranges", width, "Number ranges");
         bool changed = false;
-        if (_ranges.Count > 0 && ImGui.BeginTable("##ranges", 4, Grid))
+        string? mine = null;
+        if (_ranges.Count > 0 && ImGui.BeginTable("##ranges", 5, Grid))
         {
             ControlColumn("Name", NumberWidth, stretch: true);
             ControlColumn("Switches", Em(11f));
             ControlColumn("Variables", Em(11f));
+            ControlColumn("Yours", MathF.Max(ImGui.GetFrameHeight(), ImGui.CalcTextSize("Yours").X));
             ControlColumn("##remove", ImGui.GetFrameHeight());
             HeadersRow();
             for (int i = 0; i < _ranges.Count; i++)
@@ -254,7 +253,11 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
                 ImGui.TableNextColumn();
                 string name = range.Name;
                 ImGui.SetNextItemWidth(-1f);
-                if (InputHint("##name", "Name", ref name, 64)) (range, changed) = (range with { Name = name }, true);
+                if (InputHint("##name", "Name", ref name, 64))
+                {
+                    if (_mine.Length > 0 && range.Name == _mine) mine = name;
+                    (range, changed) = (range with { Name = name }, true);
+                }
                 bool removeRow = DeleteOnItem();
                 ImGui.TableNextColumn();
                 int[] switches = [range.SwitchFrom, range.SwitchTo];
@@ -265,6 +268,13 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
                 ImGui.SetNextItemWidth(-1f);
                 if (ImGui.InputInt2("##variables", ref variables[0])) (range, changed) = (range with { VariableFrom = variables[0], VariableTo = variables[1] }, true);
                 _ranges[i] = range;
+                ImGui.TableNextColumn();
+                bool yours = _mine.Length > 0 && range.Name == _mine;
+                ImGui.BeginDisabled(range.Name.Length == 0);
+                if (ImGui.RadioButton("##yours", yours)) mine = yours ? "" : range.Name;
+                ImGui.EndDisabled();
+                if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    WrappedTooltip("New switches and variables you make come from this range, and your contribution carries its name, so a merge keeps your numbers in it.");
                 ImGui.TableNextColumn();
                 bool remove = Glyphs.Square("x##remove", Glyph.Delete, "Remove range", ImGui.GetFrameHeight()) || removeRow;
                 ImGui.PopID();
@@ -279,7 +289,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         }
         if (Glyphs.Button("Add a range", Glyph.Add))
         {
-            _ranges.Add(new Range("", 0, 0, 0, 0));
+            _ranges.Add(new NumberRange("", 0, 0, 0, 0));
             changed = true;
         }
         if (HelpHovered()) WrappedTooltip("Sets aside switches and variables for each contributor, so their worlds don't use the same numbers.");
@@ -293,15 +303,50 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
                     ColoredText(Yellow, $"{x.Name} and {y.Name} both use variables {Math.Max(x.VariableFrom, y.VariableFrom)} to {Math.Min(x.VariableTo, y.VariableTo)}.");
             }
         EndCard();
-        if (!changed) return;
+        if (!changed && mine == null) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(work.Data.Ranges)!);
-            File.WriteAllText(work.Data.Ranges, JsonSerializer.Serialize(_ranges, SettingsJson.Default.ListRange));
+            if (mine != null) work.Data.Contributor = _mine = mine;
+            if (changed) work.Data.WriteRanges(_ranges);
+            _outside = default;
+            if (mine != null) _describedFor = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             work.Log.LogWarning("Could not save the number ranges: " + ex.Message);
+        }
+    }
+
+    private void DrawShared(Game game, float width)
+    {
+        BeginCard("##shared_project", width, "Share with others");
+        var data = work.Data;
+        bool shared = data.SharedAt != null;
+        bool fromBase = shared && game.Delta is { } delta && !DeltaFolder.SameFolder(Path.GetDirectoryName(data.SharedAt)!, delta);
+        ImGui.BeginDisabled(work.ReadOnly || fromBase);
+        bool toggled = ImGui.Checkbox(game.Delta != null ? "Save number ranges, debug rooms, map notes and Runs on in contribution.json"
+                                                         : "Save number ranges, debug rooms, map notes and Runs on in the game folder", ref shared);
+        ImGui.EndDisabled();
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            WrappedTooltip($"Whoever gets {(game.Delta != null ? "your delta folder" : "the game folder")} gets them too. Otherwise only this computer has them.");
+        if (data.SharedAt != null)
+        {
+            ImGui.PushTextWrapPos(0f);
+            ColoredText(data.Shared == null ? Yellow : Gray,
+                data.Shared == null ? $"Can't read {data.SharedAt}, so the ones on this computer are used." : $"Saved in {data.SharedAt}.");
+            ImGui.PopTextWrapPos();
+        }
+        EndCard();
+        if (!toggled) return;
+        try
+        {
+            if (shared) data.Share(work.Marks());
+            else work.KeepingMarks(() => data.Unshare(work.Settings.KeepDeleted));
+            _rangesFor = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            work.Log.LogWarning($"Could not change where the shared settings are saved: {ex.Message}");
         }
     }
 }

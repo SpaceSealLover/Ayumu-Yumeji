@@ -25,7 +25,7 @@ public sealed partial class PoEntry
     public bool Wanted { get; internal set; } = true;
 
     [GeneratedRegex(@"\\(?:[A-Za-z](?:\[[^\]]*\])?|.)")]
-    private static partial Regex ControlCode();
+    internal static partial Regex ControlCode();
 
     internal static bool HasText(string original, bool plainNeedsNone)
     {

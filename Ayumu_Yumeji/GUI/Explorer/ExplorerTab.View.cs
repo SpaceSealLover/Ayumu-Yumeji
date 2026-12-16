@@ -1158,7 +1158,7 @@ internal sealed partial class ExplorerTab
     private static (ExportDash Dash, bool Dim, bool Forth, bool Back) Look(MapGraph graph, int p, bool[]? open)
     {
         var pair = graph.Pairs[p];
-        if (open != null && (open[2 * p] || open[2 * p + 1])) return (ExportDash.Solid, false, open[2 * p], open[2 * p + 1]);
+        if (open != null && (open[2 * p] || open[2 * p + 1])) return (OpenDash(GraphCompare.KindOf(pair)), false, open[2 * p], open[2 * p + 1]);
         var dash = ExportWay.DashOf(GraphCompare.KindOf(pair), open != null);
         return (dash, open != null && dash == ExportDash.Dashed, pair.Forth.Any, pair.Back.Any);
     }
@@ -1170,12 +1170,14 @@ internal sealed partial class ExplorerTab
             var pair = graph.Pairs[p];
             if (pair.Other(from) != to) continue;
             bool forth = from == pair.A;
-            if (open != null && open[2 * p + (forth ? 0 : 1)]) return (ExportDash.Solid, false);
+            if (open != null && open[2 * p + (forth ? 0 : 1)]) return (OpenDash(pair.From(from).Kind), false);
             var dash = ExportWay.DashOf(pair.From(from).Kind, open != null);
             return (dash, open != null && dash == ExportDash.Dashed);
         }
         return (ExportDash.Solid, false);
     }
+
+    private static ExportDash OpenDash(WayKind kind) => kind == WayKind.Chance ? ExportDash.Dotted : ExportDash.Solid;
 
     private static void Link(ImDrawListPtr dl, Vector2 from, Vector2 to, float thickness, uint color, float arrow, ExportDash dash = ExportDash.Solid)
     {
@@ -1184,7 +1186,7 @@ internal sealed partial class ExplorerTab
         if (distance < 1f) return;
         int head = arrow > 0f && distance >= arrow * 1.5f ? (int)MathF.Round(arrow) : 0;
         bool across = MathF.Abs(along.Y) <= 1f, down = !across && MathF.Abs(along.X) <= 1f;
-        const float on = 6f, period = 10f;
+        var (on, period) = dash == ExportDash.Dotted ? (2f, 5f) : (6f, 10f);
         var (clipMin, clipMax) = dash == ExportDash.Solid ? (Vector2.Zero, Vector2.Zero) : (ImGui.GetClipRectMin(dl), ImGui.GetClipRectMax(dl));
         if (!across && !down)
         {

@@ -38,13 +38,18 @@ public static class Effects
         return (record.Str(def.Field("character_name")!.Id, db.Encoding), LcfValue.Int(record, def.Field("character_index")!, db.Is2003));
     }
 
-    public static int Make(Database db, GameIndex? index, string name, string graphic, int place)
+    public static int Make(Database db, GameIndex? index, string name, string graphic, int place, NumberRange? range, out bool outside)
     {
         var encoding = db.Encoding;
-        int flag = Free(db, DbSections.Switches, db.SwitchCount, db.SwitchName, index?.Switches);
+        int flag = Free(db, DbSections.Switches, db.SwitchCount, db.SwitchName, index?.Switches, range?.Of(switches: true));
+        outside = range?.Holds(switches: true, flag) == false;
         Name(db, DbSections.Switches, flag, name);
         int worn = Enumerable.Range(1, db.VariableCount).FirstOrDefault(id => db.VariableName(id) == Worn);
-        if (worn == 0) Name(db, DbSections.Variables, worn = Free(db, DbSections.Variables, db.VariableCount, db.VariableName, index?.Variables), Worn);
+        if (worn == 0)
+        {
+            Name(db, DbSections.Variables, worn = Free(db, DbSections.Variables, db.VariableCount, db.VariableName, index?.Variables, range?.Of(switches: false)), Worn);
+            outside |= range?.Holds(switches: false, worn) == false;
+        }
 
         int item = db.Count(DbSections.Items) + 1;
         db.Resize(DbSections.Items, item);
@@ -83,10 +88,12 @@ public static class Effects
         return item;
     }
 
-    private static int Free(Database db, DbSection section, int count, Func<int, string> named, Dictionary<int, List<Use>>? used)
+    private static int Free(Database db, DbSection section, int count, Func<int, string> named, Dictionary<int, List<Use>>? used, (int From, int To)? range)
     {
-        int id = 1;
-        while (id <= count && (named(id).Length > 0 || used?.ContainsKey(id) == true)) id++;
+        bool Open(int id) => (id > count || named(id).Length == 0) && used?.ContainsKey(id) != true;
+        int id = range is var (from, to) && to > 0 ? Enumerable.Range(Math.Max(1, from), Math.Max(0, to - Math.Max(1, from) + 1)).FirstOrDefault(Open) : 0;
+        if (id == 0)
+            for (id = 1; id <= count && !Open(id); id++) { }
         if (id > count) db.Resize(section, id);
         return id;
     }

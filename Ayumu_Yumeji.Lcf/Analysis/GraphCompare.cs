@@ -22,7 +22,7 @@ public static class GraphCompare
     private static bool Same(Guard a, Guard b)
     {
         if (ReferenceEquals(a, b)) return true;
-        if (!a.Needs.AsSpan().SequenceEqual(b.Needs) || a.Unless.Length != b.Unless.Length) return false;
+        if (a.Odds != b.Odds || !a.Needs.AsSpan().SequenceEqual(b.Needs) || a.Unless.Length != b.Unless.Length) return false;
         for (int i = 0; i < a.Unless.Length; i++)
             if (!a.Unless[i].AsSpan().SequenceEqual(b.Unless[i])) return false;
         return true;

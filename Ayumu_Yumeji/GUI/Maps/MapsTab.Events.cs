@@ -131,13 +131,13 @@ internal sealed partial class MapsTab
     private void MakeRare(Game game, Map map, MapEvent ev, int chance, int variable)
     {
         if (Locked) return;
-        var changes = MapEdits.MakeRare(map, ev, chance, variable, out string? why);
+        var changes = MapEdits.MakeRare(map, ev, chance, variable, out int cleared, out string? why);
         if (why != null)
         {
             work.Log.LogWarning(why);
             return;
         }
-        RecordEdit? named = null;
+        var records = new List<RecordEdit>();
         var db = game.Database;
         if (db.VariableName(variable).Length == 0)
         {
@@ -146,13 +146,25 @@ internal sealed partial class MapsTab
             for (int id = db.Count(section) + 1; id <= variable; id++) before[id] = null;
             before[variable] = db.Record(section, variable);
             db.SetName(section, variable, $"Roll for EV{ev.Id:0000} on {map.Id:0000}");
-            named = new RecordEdit(section, [.. before.Select(r => (r.Key, r.Value, db.Record(section, r.Key)))]);
+            records.Add(new RecordEdit(section, [.. before.Select(r => (r.Key, r.Value, db.Record(section, r.Key)))]));
+        }
+        var commons = MapEdits.ClearBeforeLeaving(db, map.Id, variable);
+        if (commons.Length > 0) records.Add(new RecordEdit(DbSections.CommonEvents, commons));
+        if (records.Count > 0)
+        {
             db.Refresh();
             work.GameChanged();
         }
         work.Numbers.UseVariable(variable);
-        Record($"making EV{ev.Id:0000} on map {map.Id:0000} rare", changes, records: named);
+        Record($"making EV{ev.Id:0000} on map {map.Id:0000} rare", changes, records: records);
         EventsChanged(map);
+        string?[] places =
+        [
+            cleared > 0 ? $"{cleared} event{(cleared == 1 ? "" : "s")} on this map" : null,
+            commons.Length > 0 ? $"common event{(commons.Length == 1 ? "" : "s")} {string.Join(", ", commons.Select(c => c.Id.ToString("0000")))}" : null,
+        ];
+        if (places.Any(p => p != null))
+            work.Log.Log($"Variable {variable:0000} is set to 0 before teleports that leave map {map.Id:0000}, in {string.Join(" and ", places.OfType<string>())}, so a new visit never starts with the last roll.");
     }
 
     private void MakeChaser(Game game, Map map, MapEvent ev, int toMap, int toX, int toY)
@@ -163,8 +175,14 @@ internal sealed partial class MapsTab
         EventsChanged(map);
     }
 
-    private int FreeVariable(Game game) =>
-        work.Numbers.Variable(game.Database, work.Index, UnsavedMaps());
+    private int FreeVariable(Game game)
+    {
+        var range = work.Data.OwnRange();
+        int variable = work.Numbers.Variable(game.Database, work.Index, UnsavedMaps(), range);
+        if (range?.Holds(switches: false, variable) == false)
+            work.Log.LogWarning($"Your variables {range.VariableFrom} to {range.VariableTo} are all used, so {variable:0000} is outside your range.");
+        return variable;
+    }
 
     private IEnumerable<Map> UnsavedMaps()
     {

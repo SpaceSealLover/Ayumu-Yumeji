@@ -5,7 +5,7 @@ using System.Xml;
 
 namespace Ayumu_Yumeji.Lcf;
 
-public enum ExportDash : byte { Solid, Dashed, Wavy }
+public enum ExportDash : byte { Solid, Dotted, Dashed, Wavy }
 
 public readonly record struct ExportPlace(int Map, int Event, int Page, int Line, int X, int Y, int Through);
 
@@ -22,8 +22,9 @@ public sealed record ExportWay(int Count, WayKind Kind, ExportPlace? First)
 
     public string KindName => Count == 0 ? "none" : WayWords.Kind(Kind);
 
-    public static ExportDash DashOf(WayKind kind, bool withSave) =>
-        kind == WayKind.Uncertain ? ExportDash.Wavy : withSave || kind == WayKind.Conditional ? ExportDash.Dashed : ExportDash.Solid;
+    public static ExportDash DashOf(WayKind kind, bool withSave) => kind == WayKind.Uncertain ? ExportDash.Wavy
+        : withSave || kind == WayKind.Conditional ? ExportDash.Dashed
+        : kind == WayKind.Chance ? ExportDash.Dotted : ExportDash.Solid;
 }
 
 public sealed record ExportMap(int Id, string Name, string Caption, float X, float Y, int Distance, int World, bool NoWayIn, int Colour, bool Faint);
@@ -327,7 +328,7 @@ public static class GraphExport
                 xml.WriteAttributeString("stroke", colour);
                 xml.WriteAttributeString("stroke-width", Number(width));
                 if (opacity < 1f) xml.WriteAttributeString("stroke-opacity", Number(opacity));
-                if (dash == ExportDash.Dashed) xml.WriteAttributeString("stroke-dasharray", "6 4");
+                if (dash is ExportDash.Dashed or ExportDash.Dotted) xml.WriteAttributeString("stroke-dasharray", dash == ExportDash.Dotted ? "2 3" : "6 4");
                 xml.WriteEndElement();
                 if (!head) return;
                 float sx = -uy * arrow * 0.45f, sy = ux * arrow * 0.45f;
@@ -500,23 +501,22 @@ public static class GraphExport
 
     private static List<string> Wrap(string text)
     {
-        static int Width(char c) => c >= 0x2E80 ? 2 : 1;
         int total = 0;
-        foreach (char c in text) total += Width(c);
+        foreach (char c in text) total += GameText.Width(c);
         if (total <= NameLimit) return [text];
         int fits = 0, used = 0;
-        while (fits < text.Length && used + Width(text[fits]) <= NameLimit) used += Width(text[fits++]);
+        while (fits < text.Length && used + GameText.Width(text[fits]) <= NameLimit) used += GameText.Width(text[fits++]);
         if (fits > 1 && char.IsHighSurrogate(text[fits - 1])) fits--;
         int blank = text.LastIndexOfAny(Blanks, fits - 1);
         if (blank >= fits / 2 && blank > 0) fits = blank;
         string first = text[..fits].TrimEnd(Blanks), rest = text[fits..].TrimStart(Blanks);
         used = 0;
-        for (int i = 0; i < rest.Length; i++) used += Width(rest[i]);
+        for (int i = 0; i < rest.Length; i++) used += GameText.Width(rest[i]);
         if (used > NameLimit)
         {
             int keep = 0;
             used = 0;
-            while (keep < rest.Length && used + Width(rest[keep]) <= NameLimit - 3) used += Width(rest[keep++]);
+            while (keep < rest.Length && used + GameText.Width(rest[keep]) <= NameLimit - 3) used += GameText.Width(rest[keep++]);
             if (keep > 0 && char.IsHighSurrogate(rest[keep - 1])) keep--;
             rest = rest[..keep].TrimEnd(Blanks) + "...";
         }

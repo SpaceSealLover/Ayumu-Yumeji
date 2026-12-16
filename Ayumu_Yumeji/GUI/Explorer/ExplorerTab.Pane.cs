@@ -376,7 +376,8 @@ internal sealed partial class ExplorerTab
     {
         if (!way.Any) return "";
         var teleport = graph.Easiest(way, UsedState);
-        return graph.Guards[teleport.Guard].Any || teleport.Several ? string.Join("\n", WayLines(game, graph, way)) : "";
+        var guard = graph.Guards[teleport.Guard];
+        return guard.Any || guard.Odds.Chance || teleport.Several ? string.Join("\n", WayLines(game, graph, way)) : "";
     }
 
     private const int MostWays = 6;
@@ -386,14 +387,14 @@ internal sealed partial class ExplorerTab
         var state = UsedState;
         var ways = graph.Ranked(way, state).DistinctBy(teleport => (teleport.Guard, teleport.Several, teleport.At.Event, teleport.Through)).ToList();
         var first = graph.Guards[ways[0].Guard];
-        if (!ways[0].Several && (state == null ? !first.Any : first.Status(state) == true)) ways.RemoveRange(1, ways.Count - 1);
+        if (!ways[0].Several && !first.Odds.Chance && (state == null ? !first.Any : first.Status(state) == true)) ways.RemoveRange(1, ways.Count - 1);
         var lines = new List<string>(ways.Count * 2);
         foreach (var teleport in ways.Take(MostWays))
         {
             var guard = graph.Guards[teleport.Guard];
-            string needs = guard.Text(game.Database, work.Translation);
-            lines.Add($"{(lines.Count == 0 ? "" : "Or ")}{EventLabel(game, teleport)}{Elsewhere(teleport)}; {(needs.Length > 0 ? needs : "no conditions")}");
-            if (state != null) lines.Add(WayWords.Status(guard, teleport.Several, game.Database, work.Translation, state));
+            string needs = guard.Text(game.Database, work.Translation) is { Length: > 0 } text ? text : "no conditions";
+            if (state != null && guard.Any) needs = WayWords.Marked(needs, MapLeads.Open(guard, teleport.Several, state));
+            lines.Add($"{(lines.Count == 0 ? "" : "Or ")}{EventLabel(game, teleport)}{Elsewhere(teleport)}; {needs}");
         }
         if (ways.Count > MostWays) lines.Add($"Or {Words.Counted(ways.Count - MostWays, "other way")}");
         return lines;
@@ -565,7 +566,10 @@ internal sealed partial class ExplorerTab
                        $"{step + 1}  {Name(graph, nodes[step])}", $"{ev}, to {Name(graph, nodes[step + 1])}{several}{needs}"));
         }
         route.Needs = WayWords.Sentence(all.Text(game.Database, work.Translation));
-        route.Lacks = _closed && state != null && all.Status(state) != true ? WayWords.Status(all, false, game.Database, work.Translation, state) : "";
+        route.Lacks = "";
+        if (!_closed || state == null || all.Status(state) == true) return steps;
+        if (all.Size > 1) route.Lacks = WayWords.Status(all, false, game.Database, work.Translation, state);
+        else route.Needs = WayWords.Marked(route.Needs, all.Status(state));
         return steps;
     }
 
@@ -642,7 +646,7 @@ internal sealed partial class ExplorerTab
 
     private (MapGraph? Graph, int Version, int Center, int Open, int Hidden) _overviewOf;
     private readonly List<(string Name, string Value)> _overview = [];
-    private readonly string[] _linkKey = ["", "", ""];
+    private readonly string[] _linkKey = ["", "", "", ""];
     private readonly List<(int Node, string Label)> _noWayIn = [];
     private readonly List<(CommandPlace At, string Label)> _unsure = [];
     private (MapGraph? Graph, int Version, int Translation) _unsureOf;
@@ -708,10 +712,10 @@ internal sealed partial class ExplorerTab
         if (_linkKeyOf != (graph, _openVersion))
         {
             _linkKeyOf = (graph, _openVersion);
-            var drawn = new int[3];
+            var drawn = new int[4];
             for (int p = 0; p < graph.Pairs.Length; p++) drawn[(int)Look(graph, p, open).Dash]++;
-            string[] names = open == null ? ["No conditions", "Conditional", "Uncertain"] : ["Open", "Closed", "Uncertain"];
-            for (int i = 0; i < 3; i++) _linkKey[i] = $"{names[i]} ({drawn[i]})";
+            string[] names = open == null ? ["No conditions", "Chance", "Conditional", "Uncertain"] : ["Open", "Chance", "Closed", "Uncertain"];
+            for (int i = 0; i < 4; i++) _linkKey[i] = $"{names[i]} ({drawn[i]})";
         }
         var dl = ImGui.GetWindowDrawList();
         float side = ImGui.GetTextLineHeight(), gap = ImGui.GetStyle().ItemInnerSpacing.X, wide = Em(1.6f);
@@ -724,6 +728,8 @@ internal sealed partial class ExplorerTab
             Link(dl, new Vector2(at.X, middle), new Vector2(at.X + wide, middle), 1f, open != null && dash == ExportDash.Dashed ? Faded(ClosedRed, 0.9f * ClosedAlpha) : Faded(Line, 0.9f), 0f, dash);
             ImGui.SameLine(0, gap);
             TextFitted(_linkKey[(int)dash]);
+            if (dash == ExportDash.Dotted && ImGui.IsItemHovered())
+                WrappedTooltip("The teleports of these links depend on a random number, so no conditions close them.");
             if (dash == ExportDash.Wavy && ImGui.IsItemHovered())
                 WrappedTooltip("The teleports of these links depend on something no save settles, such as a timer, or take their map from variables that can hold several maps.");
         }

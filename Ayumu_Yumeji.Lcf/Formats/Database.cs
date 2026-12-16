@@ -210,6 +210,8 @@ public sealed class Database
     }
 
     private readonly Dictionary<int, FilePart> _fromFile = [];
+    private readonly Dictionary<int, (DbSection Section, ReadOnlyMemory<byte>? Bytes)> _before = [];
+    private bool _recording;
     private bool _dirty;
     private int _dirtyAt;
 
@@ -228,6 +230,22 @@ public sealed class Database
 
     public int Version { get; private set; }
 
+    public void SetRecording(bool on)
+    {
+        if (on && !_recording) Commit();
+        _recording = on;
+    }
+
+    public bool Recorded => _before.Count > 0;
+
+    public List<RecordEdit> TakeEdits()
+    {
+        Commit();
+        List<RecordEdit> edits = [.. _before.Values.Select(was => RecordEdit.Between(was.Section, was.Bytes, Raw.Get(was.Section.Chunk))).OfType<RecordEdit>()];
+        _before.Clear();
+        return edits;
+    }
+
     public SortedDictionary<int, ChunkList> Table(DbSection section)
     {
         if (!_tables.TryGetValue(section.Chunk, out var table)) _tables[section.Chunk] = table = LcfIO.ReadArray(Raw.Get(section.Chunk));
@@ -242,6 +260,7 @@ public sealed class Database
 
     public void Touch(DbSection section)
     {
+        if (_recording) _before.TryAdd(section.Chunk, (section, Raw.Get(section.Chunk)));
         _changed.Add(section.Chunk);
         if (!_fromFile.ContainsKey(section.Chunk)) _fromFile[section.Chunk] = new FilePart(section, Raw.Get(section.Chunk));
         _stale = true;
@@ -304,11 +323,23 @@ public sealed class Database
 
     public void Restore(DbSection section, IEnumerable<(int Id, ChunkList? State)> records)
     {
-        var table = Table(section);
-        foreach (var (id, state) in records)
+        if (section.IsTable)
         {
-            if (state == null) table.Remove(id);
-            else table[id] = new ChunkList(state);
+            var table = Table(section);
+            foreach (var (id, state) in records)
+            {
+                if (state == null) table.Remove(id);
+                else table[id] = new ChunkList(state);
+            }
+        }
+        else
+        {
+            var single = Single(section);
+            foreach (var (_, state) in records)
+            {
+                single.Clear();
+                single.AddRange(state ?? []);
+            }
         }
         Touch(section);
     }

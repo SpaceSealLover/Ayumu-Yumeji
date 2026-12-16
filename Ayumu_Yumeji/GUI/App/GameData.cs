@@ -1,11 +1,21 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 using Ayumu_Yumeji.Lcf;
 
 namespace Ayumu_Yumeji.GUI;
 
+[JsonSerializable(typeof(List<NumberRange>))]
+internal sealed partial class RangesJson : JsonSerializerContext { }
+
 internal sealed class GameData(string configDir, string key)
 {
+    private Game? _game;
+    public ProjectData? Shared { get; private set; }
+    public string? SharedAt { get; private set; }
+    private string ContributorFile => Path.Combine(Templates, "contributor.txt");
+
     public string Templates { get; } = Path.Combine(configDir, "templates", key);
     public string Ranges => Path.Combine(Templates, "ranges.json");
     public string ContributionMode => Path.Combine(Templates, "contribution_mode.json");
@@ -16,7 +26,83 @@ internal sealed class GameData(string configDir, string key)
     private static readonly (NeedKind Kind, string Word)[] ConditionWords =
         [(NeedKind.Switch, "switch"), (NeedKind.Variable, "variable"), (NeedKind.Item, "item"), (NeedKind.Actor, "actor"), (NeedKind.Other, "timer")];
 
-    public Players? ReadPlayers()
+    public void Use(Game game)
+    {
+        _game = game;
+        Reread(game);
+    }
+
+    private void Reread(Game game) => (Shared, SharedAt) = (ProjectFile.Read(game), ProjectFile.Found(game));
+
+    private void Update(Func<ProjectData, ProjectData> change)
+    {
+        if (Shared is not { } data || _game is not { ReadOnly: false } game) return;
+        var next = change(data);
+        ProjectFile.Write(game, next);
+        Shared = next;
+    }
+
+    public void Share(ExplorerMarks marks)
+    {
+        if (_game is not { } game) return;
+        ProjectFile.Write(game, new ProjectData(ReadRanges(), [.. marks.DebugRooms.Order()], new(marks.Notes), LocalPlayers()));
+        Reread(game);
+    }
+
+    public void Unshare(bool keepDeleted)
+    {
+        if (_game is not { } game || Shared is not { } data) return;
+        WriteLocalRanges(data.Ranges);
+        if (data.Players is { } players) WriteLocalPlayers(players);
+        ProjectFile.Remove(game, keepDeleted);
+        Reread(game);
+    }
+
+    public void ApplyShared(ExplorerMarks marks)
+    {
+        if (Shared is { } data) marks.Replace(data.Notes, data.DebugRooms);
+    }
+
+    public void WriteShared(ExplorerMarks marks) => Update(data => data with { DebugRooms = [.. marks.DebugRooms.Order()], Notes = new(marks.Notes) });
+
+    public string Contributor
+    {
+        get
+        {
+            try { return File.Exists(ContributorFile) ? File.ReadAllText(ContributorFile).Trim() : ""; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+        }
+        set
+        {
+            Directory.CreateDirectory(Templates);
+            File.WriteAllText(ContributorFile, value);
+        }
+    }
+
+    public NumberRange? OwnRange() => Contributor is { Length: > 0 } name ? ReadRanges().Find(range => range.Name == name) : null;
+
+    public List<NumberRange> ReadRanges()
+    {
+        if (Shared is { } shared) return [.. shared.Ranges];
+        try { return File.Exists(Ranges) ? JsonSerializer.Deserialize(File.ReadAllText(Ranges), RangesJson.Default.ListNumberRange) ?? [] : []; }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return []; }
+    }
+
+    public void WriteRanges(List<NumberRange> ranges)
+    {
+        WriteLocalRanges(ranges);
+        Update(data => data with { Ranges = [.. ranges] });
+    }
+
+    private void WriteLocalRanges(List<NumberRange> ranges)
+    {
+        Directory.CreateDirectory(Templates);
+        File.WriteAllText(Ranges, JsonSerializer.Serialize(ranges, RangesJson.Default.ListNumberRange));
+    }
+
+    public Players? ReadPlayers() => Shared?.Players ?? LocalPlayers();
+
+    private Players? LocalPlayers()
     {
         string text;
         try { text = File.Exists(PlayersFile) ? File.ReadAllText(PlayersFile) : ""; }
@@ -28,6 +114,12 @@ internal sealed class GameData(string configDir, string key)
     }
 
     public void WritePlayers(Players players)
+    {
+        WriteLocalPlayers(players);
+        Update(data => data with { Players = players });
+    }
+
+    private void WriteLocalPlayers(Players players)
     {
         Directory.CreateDirectory(Templates);
         var words = new List<string>(2);

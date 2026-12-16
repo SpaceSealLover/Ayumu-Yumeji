@@ -47,8 +47,11 @@ public sealed class DeltaMerge
         _used[Variables] = NumberAllocator.Used(index, switches: false, game.Database.VariableCount);
     }
 
+    private NumberRange? _range;
+    private readonly HashSet<(string Group, int Id)> _given = [];
+
     public static DeltaMerge Plan(Game game, string delta, string? baseFolder = null, GameIndex? index = null,
-                                  IReadOnlyDictionary<string, Dictionary<string, Placed>>? history = null)
+                                  IReadOnlyDictionary<string, Dictionary<string, Placed>>? history = null, IReadOnlyList<NumberRange>? ranges = null)
     {
         if (!Directory.Exists(delta)) throw new DirectoryNotFoundException($"{delta} doesn't exist.");
         if (game.Layers.Append(baseFolder).Any(folder => folder != null && DeltaFolder.Overlaps(folder, delta)))
@@ -78,7 +81,12 @@ public sealed class DeltaMerge
             if (merge.Decide(change, Exact(change)) is { } item) merge._items.Add(item);
         var moved = merge._items.Where(i => i.Change.Part == DeltaChange.MapPart && i.Action is DeltaAction.Renumber or DeltaAction.Update).Select(i => i.Change.Id).ToHashSet();
         merge._items.RemoveAll(i => i.Change.Part == DeltaChange.TreePart && moved.Contains(i.Change.Id));
+        merge._range = meta?.Contributor is { Length: > 0 } author ? ranges?.FirstOrDefault(range => range.Name == author) : null;
+        if (merge._range is { } own && own.Outside(found) is { } outside) merge._notes.Add($"{own.Name} writes outside their range: {outside}.");
         merge.Number();
+        if (merge._range is { } theirs && merge._items.Exists(i => i.Action == DeltaAction.Renumber && merge.Group(i.Change) is Switches or Variables &&
+                                                                  !theirs.Holds(merge.Group(i.Change) == Switches, i.To)))
+            merge._notes.Add($"{theirs.Name}'s range is full, so some of their numbers go after the highest one.");
         merge.Safety(guessing: found.Exists(change => !Exact(change)));
         merge.Settle();
         return merge;
@@ -276,23 +284,42 @@ public sealed class DeltaMerge
             [Commons] = Math.Max(_game.Database.Count(DbSections.CommonEvents), _over.Database.Count(DbSections.CommonEvents)),
             [Maps] = new[] { _game.Tree.Maps.Keys.DefaultIfEmpty().Max(), _over.Tree.Maps.Keys.DefaultIfEmpty().Max(), _game.MapFiles.Keys.DefaultIfEmpty().Max(), _over.MapFiles.Keys.DefaultIfEmpty().Max() }.Max(),
         };
+        _given.Clear();
         foreach (var item in _items)
+        {
             item.To = item.Action switch
             {
                 DeltaAction.Update => item.Match,
                 DeltaAction.Remove when item.Match > 0 => item.Match,
-                DeltaAction.Renumber when Group(item.Change) is { } group => Fresh(group, next),
                 _ => item.Change.Id,
             };
+            if (item.Action != DeltaAction.Renumber && Group(item.Change) is { } group) _given.Add((group, item.To));
+        }
+        foreach (var item in _items)
+            if (item.Action == DeltaAction.Renumber && Group(item.Change) is { } group) item.To = Fresh(group, next);
     }
 
     private int Fresh(string group, Dictionary<string, int> next)
     {
+        if (_range is { } range && group is Switches or Variables && InRange(range, group) is > 0 and int own) return own;
         int id = next[group];
         do id++;
-        while (Taken(group, id));
+        while (Taken(group, id) || _given.Contains((group, id)));
+        _given.Add((group, id));
         return next[group] = id;
     }
+
+    private int InRange(NumberRange range, string group)
+    {
+        bool switches = group == Switches;
+        var (from, to) = range.Of(switches);
+        for (int id = Math.Max(1, from); id <= to; id++)
+            if (Named(_game, switches, id).Length == 0 && Named(_over, switches, id).Length == 0 && !Taken(group, id) && _given.Add((group, id)))
+                return id;
+        return 0;
+    }
+
+    private static string Named(Game game, bool switches, int id) => switches ? game.Database.SwitchName(id) : game.Database.VariableName(id);
 
     private Renumbering Renumbering() => new(
         _items.Concat(_settled).Where(i => i.Action is DeltaAction.Renumber or DeltaAction.Update && i.To != i.Change.Id && Group(i.Change) != null)

@@ -1010,8 +1010,11 @@ internal sealed partial class MapsTab
             foreach (var (ev, destinations) in _leads.Events)
                 foreach (var d in destinations)
                     if (d.Map == way.Map && shown++ < 10)
+                    {
                         ImGui.TextUnformatted($"EV{ev:0000}{(d.Lead.Known ? $" to ({d.Lead.ToX}, {d.Lead.ToY})" : "")}{KindWord(d.Kind)}");
-            WaitsLine(way.Lead);
+                        int shows = _scene!.Map.Events.TryGetValue(ev, out var found) ? Shows(found) : 0;
+                        WaitsLine(MapLeads.Under(_guards, _leads.Through(ev, d), work.Pages, shows));
+                    }
             ImGui.EndTooltip();
         }
 
@@ -1028,12 +1031,12 @@ internal sealed partial class MapsTab
             }
             if (WayRow("##from", i, $"{text.MapName(way.From)}  x{way.Count}{KindWord(way.Kind)}", out bool hovered))
                 work.Asks.Put(new MapTarget(way.From, way.Lead.FromX, way.Lead.FromY, at.Event, at.Page, at.Line));
-            if (hovered && Waits(way.Lead).Length > 0)
-            {
-                ImGui.BeginTooltip();
-                WaitsLine(way.Lead);
-                ImGui.EndTooltip();
-            }
+            if (!hovered) continue;
+            var best = MapLeads.Under(_guards, _leads.From(way.From), work.Pages);
+            if (Waits(best.Lead).Length == 0) continue;
+            ImGui.BeginTooltip();
+            WaitsLine(best);
+            ImGui.EndTooltip();
         }
         ImGui.EndChild();
     }

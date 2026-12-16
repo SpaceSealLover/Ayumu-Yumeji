@@ -24,13 +24,6 @@ public static class PageRules
         _ => null,
     };
 
-    public static bool InBag(IPageState state, int item) => state switch
-    {
-        SaveFile save => save.ItemCount(item) > 0,
-        PageOverlay overlay when overlay.Value(NeedKind.Item, item) == overlay.Beneath(NeedKind.Item, item) => InBag(overlay.Under, item),
-        _ => state.Held(item),
-    };
-
     public static bool Holds(PageCondition c, IPageState state, bool is2003) =>
         ((c.Flags & PageCondition.UsesSwitchA) == 0 || state.Switch(c.SwitchA)) &&
         ((c.Flags & PageCondition.UsesSwitchB) == 0 || state.Switch(c.SwitchB)) &&

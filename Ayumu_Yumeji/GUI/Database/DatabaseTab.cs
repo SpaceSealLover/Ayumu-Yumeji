@@ -108,6 +108,13 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             _namesFor = (null, -1);
             _copied = null;
         }
+        Watch(db);
+        DrawOpen(game, db);
+        Settle(db);
+    }
+
+    private void DrawOpen(Game game, Database db)
+    {
         _form.Bind(game);
         if (work.Asks.Take(out RecordAsk record)) Ask(record.Section, record.Id);
         if (work.Asks.Take(out SectionAsk asked))
@@ -115,7 +122,12 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
                 if (section.Key == asked.Key) (_showSection, _section) = (section, section);
         var io = ImGui.GetIO();
         if (!io.WantTextInput && db.Refresh()) work.GameChanged();
-        if (io.KeyCtrl && !io.WantTextInput && ImGui.IsKeyPressed(ImGuiKey.S, false) && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup)) Save();
+        if (io.KeyCtrl && !io.WantTextInput && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup))
+        {
+            if (ImGui.IsKeyPressed(ImGuiKey.S, false)) Save();
+            else if (!work.ReadOnly && ImGui.IsKeyPressed(ImGuiKey.Z)) TakeBack(db, again: io.KeyShift);
+            else if (!work.ReadOnly && ImGui.IsKeyPressed(ImGuiKey.Y)) TakeBack(db, again: true);
+        }
 
         DrawSections(db);
         if (!_section.IsTable)
@@ -169,8 +181,8 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
     {
         const string readOnly = "The game is open read-only.";
         var style = ImGui.GetStyle();
-        float inner = style.ItemInnerSpacing.X, buttons = Glyphs.Width("Save database", Glyph.Save) + inner + Glyphs.Width("Revert", Glyph.Revert);
-        float bar = ImGui.GetContentRegionAvail().X - buttons - style.ItemSpacing.X, names = 0f;
+        float inner = style.ItemInnerSpacing.X, files = Glyphs.Width("Save database", Glyph.Save) + inner + Glyphs.Width("Revert", Glyph.Revert);
+        float steps = Glyphs.Width("Undo", Glyph.Undo) + inner + Glyphs.Width("Redo", Glyph.Redo), names = 0f;
         int tabs = 0;
         foreach (var section in DbSections.All)
         {
@@ -178,8 +190,12 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             names += TextWidth(section.Label);
             tabs++;
         }
+        float needed = names + inner * (tabs - 1) + tabs * 2f * (style.FramePadding.X + 1f);
+        float rest = ImGui.GetContentRegionAvail().X - files - style.ItemSpacing.X * 2f;
+        bool nameSteps = rest - steps >= needed;
+        float bar = rest - (nameSteps ? steps : Glyphs.Width("Undo", Glyph.Undo, name: false) + inner + Glyphs.Width("Redo", Glyph.Redo, name: false));
         float note = TextWidth(readOnly) + style.ItemSpacing.X;
-        bool beside = work.ReadOnly && bar - note >= names + inner * (tabs - 1) + tabs * 2f * (style.FramePadding.X + 1f);
+        bool beside = work.ReadOnly && bar - note >= needed;
         if (beside) bar -= note;
         ImGui.BeginChild("##db_sections", new Vector2(MathF.Max(1f, bar), ImGui.GetFrameHeight()), ImGuiChildFlags.None,
                          ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
@@ -211,6 +227,16 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             ColoredText(Gray, readOnly);
             ImGui.SameLine();
         }
+        ImGui.BeginDisabled(work.ReadOnly || _undo.Count == 0 && !db.Recorded);
+        if (Glyphs.Button("Undo", Glyph.Undo, name: nameSteps)) TakeBack(db, again: false);
+        ImGui.EndDisabled();
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+Z");
+        ImGui.SameLine(0, inner);
+        ImGui.BeginDisabled(work.ReadOnly || _redo.Count == 0);
+        if (Glyphs.Button("Redo", Glyph.Redo, name: nameSteps)) TakeBack(db, again: true);
+        ImGui.EndDisabled();
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+Y");
+        ImGui.SameLine();
         ImGui.BeginDisabled(!db.Dirty || work.ReadOnly);
         if (Glyphs.Button("Save database", Glyph.Save, filled: db.Dirty)) Save();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
@@ -647,10 +673,11 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         if (_referencesFor == (_section, id, ShownVersion(db))) return;
         _referencesFor = (_section, id, ShownVersion(db));
         _references.Clear();
-        bool element = _section == DbSections.Elements;
-        if (!element && _section != DbSections.States) return;
         void Add(DbSection section, string kind, int record, string what) =>
             _references.Add((section, record, $"{kind} {work.Label(record, db.Name(section, record))}", what));
+        if (_section == DbSections.Switches) SwitchReferences(db, id, Add);
+        bool element = _section == DbSections.Elements;
+        if (!element && _section != DbSections.States) return;
         var skill = LcfSchema.Struct("Skill").Field(element ? "attribute_effects" : "state_effects")!;
         foreach (var (record, c) in db.Table(DbSections.Skills))
             if (c.Get(skill.Id) is { } set && id - 1 < set.Length && set.Span[id - 1] != 0) Add(DbSections.Skills, "Skill", record, element ? "attack element" : "inflicts");
@@ -674,6 +701,33 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
                 int[] held = LcfValue.Numbers(c, ranks);
                 if (id - 1 < held.Length && held[id - 1] != 2) Add(section, kind, record, "rate " + "ABCDE"[Math.Clamp(held[id - 1], 0, 4)]);
             }
+        }
+    }
+
+    private static void SwitchReferences(Database db, int id, Action<DbSection, string, int, string> add)
+    {
+        foreach (var (section, kind, type) in new[] { (DbSections.Items, "Item", 10), (DbSections.Skills, "Skill", 3) })
+        {
+            var fields = LcfSchema.Struct(section.Struct);
+            foreach (var (record, c) in db.Table(section))
+                if (LcfValue.Int(c, fields.Field("type")!, db.Is2003) == type && LcfValue.Int(c, fields.Field("switch_id")!, db.Is2003) == id)
+                    add(section, kind, record, "turns ON");
+        }
+        var actions = LcfSchema.Struct("Enemy").Field("actions")!;
+        var action = LcfSchema.Struct("EnemyAction");
+        foreach (var (record, c) in db.Table(DbSections.Enemies))
+        {
+            bool checks = false, on = false, off = false;
+            foreach (var (_, held) in LcfIO.ReadItems(c.Get(actions.Id)))
+            {
+                int Read(string key) => LcfValue.Int(held, action.Field(key)!, db.Is2003);
+                checks |= Read("condition_type") == 1 && Read("switch_id") == id;
+                on |= Read("switch_on") != 0 && Read("switch_on_id") == id;
+                off |= Read("switch_off") != 0 && Read("switch_off_id") == id;
+            }
+            if (checks) add(DbSections.Enemies, "Enemy", record, "if ON");
+            if (on) add(DbSections.Enemies, "Enemy", record, "turns ON");
+            if (off) add(DbSections.Enemies, "Enemy", record, "turns OFF");
         }
     }
 
@@ -742,7 +796,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
                     TextFitted(reference.Where);
                     ImGui.PopID();
                     ImGui.TableNextColumn();
-                    TextFitted(Gray, reference.What);
+                    TextFitted(reference.What.StartsWith("turns", StringComparison.Ordinal) ? CommandListView.Color(CommandKind.Data) : Gray, reference.What);
                     continue;
                 }
                 var use = _uses[i - _references.Count];

@@ -37,19 +37,20 @@ public sealed class Satisfaction
         }
     }
 
-    private sealed record Trial(Fixes After, List<string> Problems, int Cost, string? Clash);
+    private sealed record Trial(Fixes After, List<string> Problems, int Cost, string? Clash, Odds Odds = default);
 
     public Change[] Changes { get; private init; } = [];
     public string[] Problems { get; private init; } = [];
+    public string[] Chances { get; private init; } = [];
 
     public static Satisfaction Of(IReadOnlyList<IReadOnlyList<WayTeleport>> steps, IReadOnlyList<string> names, Guard[] guards, IPageState state, Database db, Translation? translation) =>
         new Solver(steps, names, guards, state, db, translation).Run();
 
     private sealed class Solver(IReadOnlyList<IReadOnlyList<WayTeleport>> steps, IReadOnlyList<string> names, Guard[] guards, IPageState state, Database db, Translation? translation)
     {
-        private const int Unsettable = 1000, Elsewhere = 100;
+        private const int Unsettable = 1000, Elsewhere = 100, Random = 50;
 
-        private readonly List<string> _problems = [];
+        private readonly List<string> _problems = [], _chances = [];
 
         public Satisfaction Run()
         {
@@ -71,11 +72,13 @@ public sealed class Satisfaction
                 var best = open.MinBy(trial => trial.Cost)!;
                 fixes = best.After;
                 _problems.AddRange(best.Problems);
+                if (best.Odds.Chance) _chances.Add(Sentence($"{At(step)} is down to chance, {best.Odds.Hits} in {best.Odds.Of}."));
             }
             return new Satisfaction
             {
                 Changes = Changes(fixes),
                 Problems = [.. _problems.Distinct()],
+                Chances = [.. _chances.Distinct()],
             };
         }
 
@@ -128,7 +131,7 @@ public sealed class Satisfaction
             }
             if (several) problems.Add(Sentence($"{At(step)}'s teleport may lead elsewhere."));
             int price0 = Changes(fixes).Length - Changes(before).Length;
-            return new Trial(fixes, problems, price0 + problems.Count * Unsettable + (several ? Elsewhere : 0), null);
+            return new Trial(fixes, problems, price0 + problems.Count * Unsettable + (several ? Elsewhere : 0) + (guard.Odds.Chance ? Random : 0), null, guard.Odds);
         }
 
         private Trial Clashed(Need need, int earlier, int step)
@@ -187,7 +190,7 @@ public sealed class Satisfaction
         {
             NeedKind.Switch => state.Switch(id) ? 1 : 0,
             NeedKind.Variable => state.Variable(id),
-            NeedKind.Item => PageRules.InBag(state, id) ? 1 : 0,
+            NeedKind.Item => state.Held(id) ? 1 : 0,
             _ => state.InParty(id) ? 1 : 0,
         };
 

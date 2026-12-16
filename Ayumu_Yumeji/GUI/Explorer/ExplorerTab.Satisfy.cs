@@ -86,7 +86,7 @@ internal sealed partial class ExplorerTab
     }
 
     private (Func<MapGraph, IReadOnlyList<int[]>, bool> Can, Action<MapGraph, Pick> Item, string Idle, string IdleAll) Satisfying =>
-        ((graph, paths) => Solve(graph, paths) is { } result && (result.Changes.Length > 0 || result.Problems.Length > 0), SatisfyItem,
+        ((graph, paths) => Solve(graph, paths) is { } result && (result.Changes.Length > 0 || result.Problems.Length > 0 || result.Chances.Length > 0), SatisfyItem,
          SatisfiedAlready, "All of these are already open with the current values.");
 
     private (Func<MapGraph, IReadOnlyList<int[]>, bool> Can, Action<MapGraph, Pick> Item, string Idle, string IdleAll) Unsatisfying =>
@@ -156,9 +156,12 @@ internal sealed partial class ExplorerTab
         if (work.Game is not { } game || Solve(graph, pick.Paths) is not { } result) return;
         bool open = result.Changes.Length == 0 && result.Problems.Length == 0;
         if (Entry(pick, !open)) Satisfy(game, pick.Subject, result);
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            WrappedTooltip(Tip(graph, pick.Paths, open ? SatisfiedAlready : result.Changes.Length == 0 ? "Nothing it needs can be set here."
-                : $"Sets {Values(game.Database, result.Changes.Select(change => (change.Kind, change.Id, change.Becomes)), "")}."));
+        if (!HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) return;
+        string chances = string.Join("\n", result.Chances);
+        string outcome = open ? chances.Length > 0 ? chances : SatisfiedAlready
+            : result.Changes.Length == 0 ? "Nothing it needs can be set here."
+            : $"Sets {Values(game.Database, result.Changes.Select(change => (change.Kind, change.Id, change.Becomes)), "")}.";
+        WrappedTooltip(Tip(graph, pick.Paths, !open && chances.Length > 0 ? outcome + "\n" + chances : outcome));
     }
 
     private void Satisfy(Game game, string subject, Satisfaction result)
@@ -168,7 +171,7 @@ internal sealed partial class ExplorerTab
         if (result.Changes.Length > 0) work.Pages = pages;
         string changes = Values(game.Database, result.Changes.Select(change => (change.Kind, change.Id, change.Becomes)), "");
         string text = $"Satisfied {subject}" + (result.Problems.Length > 0 ? " as far as possible" : "") + (changes.Length > 0 ? ": " + changes : "") + ".";
-        work.Log.Log(result.Problems.Length > 0 ? text + " " + string.Join(" ", result.Problems) : text);
+        work.Log.Log(string.Join(" ", [text, .. result.Problems, .. result.Chances]));
     }
 
     private List<(NeedKind Kind, int Id, int Value)> Changed(MapGraph graph, IReadOnlyList<int[]> paths)

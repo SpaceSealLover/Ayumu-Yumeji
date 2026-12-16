@@ -197,9 +197,53 @@ public static class MapEdits
         return changes;
     }
 
-    public static List<EventChange> MakeRare(Map map, MapEvent ev, int chance, int variable, out string? why)
+    public static EventCommand[]? ClearBeforeLeaving(EventCommand[] list, int map, int variable)
     {
-        why = null;
+        List<EventCommand>? made = null;
+        int copied = 0;
+        for (int i = 0; i < list.Length; i++)
+        {
+            var c = list[i];
+            EventCommand[] clear;
+            if (c.PartyTarget is { } to && to.Map != map) clear = [Cleared(c.Indent)];
+            else if (c.PartyMapVariable > 0)
+                clear =
+                [
+                    new(Cmd.Branch, c.Indent, [], [1, c.PartyMapVariable, 0, map, 5, 0]), Cleared(c.Indent + 1),
+                    new(Cmd.End, c.Indent + 1, [], []), new(Cmd.EndBranch, c.Indent, [], []),
+                ];
+            else continue;
+            if (i >= clear.Length && Enumerable.Range(0, clear.Length).All(k => list[i - clear.Length + k].Same(clear[k]))) continue;
+            made ??= [];
+            made.AddRange(list.AsSpan(copied, i - copied));
+            made.AddRange(clear);
+            copied = i;
+        }
+        if (made == null) return null;
+        made.AddRange(list.AsSpan(copied));
+        return [.. made];
+
+        EventCommand Cleared(int indent) => new(Cmd.Variable, indent, [], [0, variable, variable, 0, 0, 0, 0]);
+    }
+
+    public static (int Id, ChunkList? Before, ChunkList? After)[] ClearBeforeLeaving(Database db, int map, int variable)
+    {
+        var field = LcfSchema.Struct("CommonEvent").Field("event_commands")!;
+        var changed = new List<(int Id, ChunkList? Before, ChunkList? After)>();
+        foreach (var (id, common) in db.CommonEvents)
+        {
+            if (ClearBeforeLeaving(common.Commands, map, variable) is not { } commands || db.Record(DbSections.CommonEvents, id) is not { } after) continue;
+            var before = new ChunkList(after);
+            LcfValue.SetCommands(after, field, commands);
+            changed.Add((id, before, after));
+        }
+        db.Restore(DbSections.CommonEvents, changed.Select(c => (c.Id, c.After)));
+        return [.. changed];
+    }
+
+    public static List<EventChange> MakeRare(Map map, MapEvent ev, int chance, int variable, out int cleared, out string? why)
+    {
+        (why, cleared) = (null, 0);
         if (!ev.Pages.Exists(page => (page.Condition.Flags & PageCondition.UsesVariable) == 0))
         {
             why = $"EV{ev.Id:0000}: every page already has a variable condition, so it wasn't made rare.";
@@ -221,7 +265,19 @@ public static class MapEdits
             if ((c.Flags & PageCondition.UsesVariable) == 0)
                 page.Condition = c with { Flags = c.Flags | PageCondition.UsesVariable, Variable = variable, Value = chance, Operator = 1 };
         }
-        map.Touch(ev);
+        var changes = new List<EventChange>();
+        foreach (var other in map.Events.Values.ToList())
+        {
+            var pages = other.Pages.Select(page => ClearBeforeLeaving(page.Commands, map.Id, variable)).ToList();
+            bool leaves = pages.Exists(commands => commands != null);
+            if (other != ev && !leaves) continue;
+            var was = other == ev ? before : other.Clone();
+            for (int i = 0; i < pages.Count; i++)
+                if (pages[i] is { } commands) other.Pages[i].Commands = commands;
+            if (leaves) cleared++;
+            map.Touch(other);
+            changes.Add(new EventChange(map, other.Id, was, other.Clone()));
+        }
         var roll = map.AddEvent(at.X, at.Y);
         roll.Name = $"Roll for EV{ev.Id:0000}";
         roll.Pages[0].Trigger = 4;
@@ -231,7 +287,8 @@ public static class MapEdits
             new EventCommand(Cmd.EraseEvent, 0, [], []),
             .. roll.Pages[0].Commands,
         ];
-        return [new EventChange(map, ev.Id, before, ev.Clone()), Added(map, roll)];
+        changes.Add(Added(map, roll));
+        return changes;
     }
 
     public static EventChange MakeChaser(Map map, MapEvent ev, int toMap, int toX, int toY, bool is2003)

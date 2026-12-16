@@ -129,6 +129,8 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
     public Action<int, bool> SetCenter = static (_, _) => { };
     public Func<int, bool> IsDebugRoom = static _ => false;
     public Action<int, bool> SetDebugRoom = static (_, _) => { };
+    public Func<ExplorerMarks> Marks = static () => new();
+    public Action<Action> KeepingMarks = static change => change();
     public Action? AfterUnsaved;
     public string? UnsavedTab;
 
@@ -240,6 +242,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
             Game = game;
             GameKey = key;
             Data = data;
+            data.Use(game);
             game.Players = data.ReadPlayers();
             _pages = PageOverlay.From(game.Database.NewGame, data.ReadConditions());
             Numbers = new NumberAllocator();

@@ -155,19 +155,6 @@ internal sealed partial class MapsTab
         public void Apply(MapsTab tab, Map map, bool again) => inner.Apply(tab, map, again);
     }
 
-    private sealed class RecordEdit(DbSection section, (int Id, ChunkList? Before, ChunkList? After)[] records)
-    {
-        public bool Holds(Database db, bool after) =>
-            Array.TrueForAll(records, r => (after ? r.After : r.Before, db.Record(section, r.Id)) switch
-            {
-                (null, null) => true,
-                ({ } wanted, { } now) => now.Same(wanted),
-                _ => false,
-            });
-
-        public void Apply(Database db, bool again) => db.Restore(section, records.Select(r => (r.Id, again ? r.After : r.Before)));
-    }
-
     private sealed class Doc(Map map)
     {
         public readonly Map Map = map;
@@ -230,8 +217,8 @@ internal sealed partial class MapsTab
         ReferenceEquals(doc, _doc) || (_unsaved.TryGetValue(doc.Map.Id, out var unsaved) && ReferenceEquals(unsaved, doc)) ||
         (_kept.TryGetValue(doc.Map.Id, out var kept) && ReferenceEquals(kept, doc));
 
-    private void Record(string name, IReadOnlyList<EventChange> changes, IReadOnlyDictionary<int, Doc>? docs = null, RecordEdit? records = null,
-                        bool merge = false)
+    private void Record(string name, IReadOnlyList<EventChange> changes, IReadOnlyDictionary<int, Doc>? docs = null,
+                        IReadOnlyList<RecordEdit>? records = null, bool merge = false)
     {
         var parts = new List<(Doc Doc, List<EventEdit> Edits)>();
         foreach (var change in changes)
@@ -243,13 +230,13 @@ internal sealed partial class MapsTab
             else parts.Add((doc, [edit]));
         }
         static IEdit One(List<EventEdit> edits) => edits.Count == 1 ? edits[0] : new GroupEdit(edits);
-        if (parts.Count == 1 && records == null)
+        if (parts.Count == 1 && records is not { Count: > 0 })
         {
             if (!merge || !Fold(parts[0].Doc, parts[0].Edits)) PushTo(parts[0].Doc, One(parts[0].Edits));
             return;
         }
         var linked = new Linked(name);
-        if (records != null) linked.Records.Add(records);
+        linked.Records.AddRange(records ?? []);
         foreach (var (doc, edits) in parts)
         {
             var part = new LinkedEdit(linked, One(edits));

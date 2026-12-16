@@ -86,6 +86,8 @@ internal sealed partial class MainWindow
         _work.SetCenter = _explorer.SetCenter;
         _work.IsDebugRoom = _explorer.IsDebugRoom;
         _work.SetDebugRoom = _explorer.SetDebugRoom;
+        _work.Marks = _explorer.Marks;
+        _work.KeepingMarks = _explorer.KeepingMarks;
 
         _bottomPanelHeight = settings.BottomPanelHeight;
         _restoreTab = settings.ActiveTab;

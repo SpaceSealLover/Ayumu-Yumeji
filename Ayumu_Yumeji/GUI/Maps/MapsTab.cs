@@ -26,7 +26,7 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         _sceneGame = null;
         _scene?.Dispose();
         _scene = null;
-        _toPreview.Dispose();
+        foreach (var preview in _toPreviews) preview.Dispose();
         _fromPreview.Dispose();
         _doc = null;
         _unsaved.Clear();

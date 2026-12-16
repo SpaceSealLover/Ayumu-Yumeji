@@ -12,6 +12,7 @@ public sealed class ExplorerMarks
     private readonly Dictionary<int, string> _notes = [];
     private readonly HashSet<int> _bookmarks = [], _debugRooms = [];
 
+    public IReadOnlyDictionary<int, string> Notes => _notes;
     public IReadOnlyCollection<int> Bookmarks => _bookmarks;
     public IReadOnlyCollection<int> DebugRooms => _debugRooms;
     public int NotesVersion { get; private set; }
@@ -47,6 +48,16 @@ public sealed class ExplorerMarks
     {
         if (_debugRooms.Count == 0) return;
         _debugRooms.Clear();
+        (NotesVersion, DebugRoomsVersion) = (NotesVersion + 1, DebugRoomsVersion + 1);
+    }
+
+    public void Replace(IReadOnlyDictionary<int, string> notes, IEnumerable<int> debugRooms)
+    {
+        _notes.Clear();
+        foreach (var (map, note) in notes)
+            if (map > 0 && note.Length > 0) _notes[map] = note.Length > NoteLimit ? note[..NoteLimit] : note;
+        _debugRooms.Clear();
+        _debugRooms.UnionWith(debugRooms.Where(map => map > 0));
         (NotesVersion, DebugRoomsVersion) = (NotesVersion + 1, DebugRoomsVersion + 1);
     }
 

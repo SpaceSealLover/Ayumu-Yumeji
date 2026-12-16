@@ -4,8 +4,14 @@ public sealed class NumberAllocator
 {
     private readonly HashSet<int> _variables = [];
 
-    public int Variable(Database db, GameIndex? index, IEnumerable<Map> unsaved) =>
-        Pick(db.VariableNames, Taken(db, index, unsaved, switches: false), _variables);
+    public int Variable(Database db, GameIndex? index, IEnumerable<Map> unsaved, NumberRange? range = null)
+    {
+        var taken = Taken(db, index, unsaved, switches: false);
+        if (range is { VariableTo: > 0 })
+            for (int id = Math.Max(1, range.VariableFrom); id <= range.VariableTo; id++)
+                if ((id >= db.VariableNames.Length || db.VariableNames[id].Length == 0) && !taken.Contains(id) && !_variables.Contains(id)) return id;
+        return Pick(db.VariableNames, taken, _variables);
+    }
 
     public void UseVariable(int id) => _variables.Add(id);
 
