@@ -2,6 +2,21 @@ namespace Ayumu_Yumeji.Lcf;
 
 public sealed partial class GameIndex
 {
+    public static long Hits(int low, int high, IEnumerable<Need> needs) =>
+        Part.Hits(needs.Select(need => new Part.Draw(default, need.Id, low, high, need.Op, need.Value)));
+
+    public (int Low, int High)? VisitRoll(GameSnapshot game, int map, int variable)
+    {
+        static bool Reset(byte op, int value) => op == 0 && value == 0;
+        if (!Variables.TryGetValue(variable, out var uses) || uses.FindAll(use => use.Kind == UseKind.Write && !Reset(use.Op, use.Value)) is not [var write] || write.At.Map != map
+            || VariableRanges.Exists(range => range.Kind == UseKind.Write && range.First <= variable && variable <= range.Last && !Reset(range.Op, range.Value)))
+            return null;
+        return game.LoadMap(map).Events.GetValueOrDefault(write.At.Event) is { Pages: [{ Trigger: 4, Condition.Flags: 0 } page] }
+               && page.Commands is [{ Code: Cmd.Variable } roll, { Code: Cmd.EraseEvent }, ..]
+               && roll.Arg(0) == 0 && roll.Arg(1) == variable && roll.Arg(3) == 0 && roll.Arg(4) == 3 && roll.Arg(6) > roll.Arg(5)
+            ? (roll.Arg(5), roll.Arg(6)) : null;
+    }
+
     private sealed partial class Part
     {
         private readonly Dictionary<int, (Numbers? Maps, int Variable)> _held = [];
@@ -502,7 +517,7 @@ public sealed partial class GameIndex
                 ? new Odds(1, (long)draw.High - draw.Low + 1)
                 : default;
 
-        private static long Hits(IEnumerable<Draw> roll)
+        internal static long Hits(IEnumerable<Draw> roll)
         {
             long from = long.MinValue, to = long.MaxValue;
             var skipped = new HashSet<long>();

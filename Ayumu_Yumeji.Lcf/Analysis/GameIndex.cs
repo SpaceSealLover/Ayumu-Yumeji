@@ -109,7 +109,7 @@ public sealed partial class GameIndex
 
         public void Finish()
         {
-            foreach (var table in (Dictionary<int, List<Use>>[])[Switches, Variables, Strings, Items, Actors, Skills, States, Calls])
+            foreach (var table in Tables)
                 foreach (var list in table.Values) InOrder(list, ByPlace);
             InOrder(SwitchRanges, (a, b) => Compare(a.At, b.At));
             InOrder(VariableRanges, (a, b) => Compare(a.At, b.At));
@@ -132,9 +132,11 @@ public sealed partial class GameIndex
             Text.Write(bytes);
         }
 
+        private Dictionary<int, List<Use>>[] Tables => [Switches, Variables, Strings, Items, Actors, Skills, States, Calls];
+
         public void Take(Part from)
         {
-            foreach (var (held, into) in new[] { (from.Switches, Switches), (from.Variables, Variables), (from.Strings, Strings), (from.Items, Items), (from.Actors, Actors) })
+            foreach (var (held, into) in from.Tables.Zip(Tables))
                 foreach (var (id, uses) in held)
                 {
                     if (!into.TryGetValue(id, out var list)) into[id] = list = [];
@@ -250,8 +252,9 @@ public sealed partial class GameIndex
                     case Cmd.StoreTerrainId or Cmd.StoreEventId:
                         Add(Variables, c.Arg(3), at, UseKind.Write);
                         break;
+                    case Cmd.BattleCallCommonEvent: Add(Calls, c.Arg(0), at, UseKind.Read); break;
                     case Cmd.CallEvent:
-                        if (c.Arg(0) == 0) Add(Calls, c.Arg(1), at, UseKind.Read, 0, shared.Transfers(c.Arg(1)) ? GuardId(-c.Arg(1)) : int.MinValue);
+                        if (c.Arg(0) == 0) Add(Calls, c.Arg(1), at, UseKind.Read, 0, !at.InBattle && shared.Transfers(c.Arg(1)) ? GuardId(-c.Arg(1)) : int.MinValue);
                         else if (c.Arg(0) == 2)
                         {
                             Add(Variables, c.Arg(1), at, UseKind.Pointer);
@@ -423,7 +426,7 @@ public sealed partial class GameIndex
 
         private PageCondition _condition = PageCondition.None;
         private Need[]? _pageNeeds;
-        private readonly record struct Draw(CommandPlace At, int Variable, int Low, int High, byte Op, int Value);
+        internal readonly record struct Draw(CommandPlace At, int Variable, int Low, int High, byte Op, int Value);
 
         private readonly List<(int Indent, Need[] Needs, bool Unless, Draw? Draw)> _branches = [];
         private int _version;
@@ -765,9 +768,9 @@ public sealed partial class GameIndex
                 {
                     common.Land(line);
                     common.Track(commands[line], new CommandPlace(-1, troop, page, line));
-                    if (commands[line].Code == Cmd.CallEvent && commands[line].Arg(0) == 0) common.BattleCalls.Add(commands[line].Arg(1));
                 }
             }
+        common.BattleCalls.AddRange(battle.Calls.Keys);
         common.Take(battle);
         common.Finish();
         return common;

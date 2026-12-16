@@ -226,13 +226,34 @@ public static class MapEdits
         EventCommand Cleared(int indent) => new(Cmd.Variable, indent, [], [0, variable, variable, 0, 0, 0, 0]);
     }
 
-    public static (int Id, ChunkList? Before, ChunkList? After)[] ClearBeforeLeaving(Database db, int map, int variable)
+    public static int[] CommonEventsToClear(Database db, int map, int variable, IReadOnlySet<int>? only = null) =>
+        [.. db.CommonEvents.Values.Where(e => (only?.Contains(e.Id) ?? true) && ClearBeforeLeaving(e.Commands, map, variable) != null).Select(e => e.Id)];
+
+    public static HashSet<int>? CommonEventsRunOn(Database db, Map map, IEnumerable<int> battleCalls)
+    {
+        var reached = new HashSet<int>();
+        var queue = new Queue<EventCommand[]>(map.Events.Values.SelectMany(e => e.Pages).Select(page => page.Commands));
+        void Reach(int id)
+        {
+            if (db.CommonEvents.TryGetValue(id, out var common) && reached.Add(id)) queue.Enqueue(common.Commands);
+        }
+        foreach (int id in db.CommonEvents.Values.Where(e => e.Trigger is 3 or 4).Select(e => e.Id).Concat(battleCalls)) Reach(id);
+        while (queue.TryDequeue(out var commands))
+            foreach (var c in commands)
+            {
+                if (c.Code == Cmd.CallCommand || c.Code == Cmd.CallEvent && c.Arg(0) > 2) return null;
+                if (c.Code == Cmd.CallEvent && c.Arg(0) == 0) Reach(c.Arg(1));
+            }
+        return reached;
+    }
+
+    public static (int Id, ChunkList? Before, ChunkList? After)[] ClearBeforeLeaving(Database db, int map, int variable, IEnumerable<int> commons)
     {
         var field = LcfSchema.Struct("CommonEvent").Field("event_commands")!;
         var changed = new List<(int Id, ChunkList? Before, ChunkList? After)>();
-        foreach (var (id, common) in db.CommonEvents)
+        foreach (int id in commons)
         {
-            if (ClearBeforeLeaving(common.Commands, map, variable) is not { } commands || db.Record(DbSections.CommonEvents, id) is not { } after) continue;
+            if (ClearBeforeLeaving(db.CommonEvents[id].Commands, map, variable) is not { } commands || db.Record(DbSections.CommonEvents, id) is not { } after) continue;
             var before = new ChunkList(after);
             LcfValue.SetCommands(after, field, commands);
             changed.Add((id, before, after));

@@ -27,7 +27,7 @@ internal sealed partial class ExplorerTab
     }
 
     private RouteSearch? _search;
-    private (MapGraph? Graph, int From, int To, bool[]? Open, int Hidden, bool Skip, bool[]? Ticked) _routesOf;
+    private (MapGraph? Graph, int From, int To, bool[]? Open, int Hidden, bool Skip) _routesOf;
     private bool _closed, _unticked;
 
     private bool[]? _open;
@@ -46,42 +46,29 @@ internal sealed partial class ExplorerTab
         return _open;
     }
 
-    private bool[]? _ticked;
-    private (MapGraph? Graph, int Open, int Kinds) _tickedOf;
-    private int _tickedVersion;
+    private MapGraph _links = null!;
+    private bool[]? _linksOpen;
+    private (MapGraph? Graph, int Open, int Kinds) _linksOf;
+    private int _linksVersion;
 
-    private bool[]? TickedWays(MapGraph graph)
+    private void Relink(MapGraph graph)
     {
         var open = OpenWays(graph);
         var kinds = work.Settings.ExplorerLinkKinds;
         int ticks = (kinds[0] ? 1 : 0) | (kinds[1] ? 2 : 0) | (kinds[2] ? 4 : 0) | (kinds[3] ? 8 : 0);
         var now = (graph, _openVersion, ticks);
-        if (_tickedOf == now) return _ticked;
-        _tickedOf = now;
-        _tickedVersion++;
-        if (ticks == 15) return _ticked = null;
-        _ticked = new bool[graph.Pairs.Length * 2];
-        for (int p = 0; p < graph.Pairs.Length; p++)
-        {
-            var pair = graph.Pairs[p];
-            _ticked[2 * p] = pair.Forth.Any && kinds[(int)WayLook(graph, p, true, open).Dash];
-            _ticked[2 * p + 1] = pair.Back.Any && kinds[(int)WayLook(graph, p, false, open).Dash];
-        }
-        return _ticked;
+        if (_linksOf == now) return;
+        _linksOf = now;
+        _linksVersion++;
+        var state = UsedState;
+        _links = ticks == 15 ? graph : graph.Keeping(teleport => kinds[(int)TeleportDash(graph, teleport, state)]);
+        _linksOpen = ticks == 15 || state == null ? open : _links.Open(state);
+        _previewRoute = null;
     }
 
-    private static bool Has(MapGraph graph, bool[]? ticked, int p, int from) =>
-        ticked == null ? graph.Pairs[p].From(from).Any : ticked[2 * p + (from == graph.Pairs[p].A ? 0 : 1)];
+    private static ExportDash TeleportDash(MapGraph graph, WayTeleport teleport, IPageState? state) =>
+        state != null && graph.Holds(teleport, state) ? OpenDash(teleport.Kind(graph.Guards)) : ExportWay.DashOf(teleport.Kind(graph.Guards), state != null);
 
-    private static bool Linked(MapGraph graph, bool[] ticked, int node)
-    {
-        foreach (int p in graph.PairsOf(node))
-            if (ticked[2 * p] || ticked[2 * p + 1]) return true;
-        return false;
-    }
-
-    private static bool[]? Both(bool[]? open, bool[]? ticked) =>
-        open == null ? ticked : ticked == null ? open : [.. open.Zip(ticked, (a, b) => a && b)];
     private readonly List<FoundRoute> _allRoutes = [], _routes = [], _shownRoutes = [];
     private int _routesVersion, _searchedAt = -1;
     private bool _onlyRoutes, _onlyConnections, _connectionsOut = true, _connectionsIn = true;
@@ -97,18 +84,17 @@ internal sealed partial class ExplorerTab
     private List<FoundRoute> ShownRoutes(MapGraph graph)
     {
         if (_routeFrom != 0 && graph.NodeOf(_routeFrom) < 0) _routeFrom = 0;
-        var wanted = (graph, _routeFrom, _selected, OpenWays(graph), _hiddenVersion, work.Settings.ExplorerSkipClosed, TickedWays(graph));
+        var wanted = (_links, _routeFrom, _selected, _linksOpen, _hiddenVersion, work.Settings.ExplorerSkipClosed);
         if (_routesOf != wanted)
         {
             _routesOf = wanted;
             int to = graph.NodeOf(_selected), from = RouteStart(graph);
-            var (open, ticked) = (wanted.Item4, wanted.Item7);
-            var usable = Both(open, ticked);
+            var open = wanted.Item4;
             bool between = from >= 0 && to >= 0 && from != to;
-            _closed = open != null && between && graph.Route(from, to, usable) == null && graph.Route(from, to, ticked) != null;
-            _unticked = ticked != null && between && graph.Route(from, to, ticked) == null && graph.Route(from, to) != null;
-            if (_closed) usable = ticked;
-            _search = to < 0 || from < 0 || from == to || IsHidden(to) || IsHidden(from) || (_closed && wanted.Item6) ? null : new RouteSearch(graph, from, to, WantedRoutes, usable);
+            _closed = open != null && between && _links.Route(from, to, open) == null && _links.Route(from, to) != null;
+            _unticked = _links != graph && between && _links.Route(from, to) == null && graph.Route(from, to) != null;
+            if (_closed) open = null;
+            _search = to < 0 || from < 0 || from == to || IsHidden(to) || IsHidden(from) || (_closed && wanted.Item6) ? null : new RouteSearch(_links, from, to, WantedRoutes, open);
             _allRoutes.Clear();
             _routes.Clear();
             ListRoutes();
@@ -293,10 +279,9 @@ internal sealed partial class ExplorerTab
     {
         ShownRoutes(graph);
         int from = RouteStart(graph);
-        var ticked = TickedWays(graph);
-        if (_paneOf != (graph, node, from, graph.Center, _closed, _tickedVersion, _namesVersion, work.Settings.ExplorerSkipClosed))
+        if (_paneOf != (graph, node, from, graph.Center, _closed, _linksVersion, _namesVersion, work.Settings.ExplorerSkipClosed))
         {
-            _paneOf = (graph, node, from, graph.Center, _closed, _tickedVersion, _namesVersion, work.Settings.ExplorerSkipClosed);
+            _paneOf = (graph, node, from, graph.Center, _closed, _linksVersion, _namesVersion, work.Settings.ExplorerSkipClosed);
             WhyNoWayIn(game, graph, node);
             _paneTitle = Name(graph, node);
             _paneAbove = Above(game, graph.Ids[node]);
@@ -309,10 +294,10 @@ internal sealed partial class ExplorerTab
             _paneFrom.Clear();
             foreach (int p in graph.PairsOf(node))
             {
-                var pair = graph.Pairs[p];
+                var pair = _links.Pairs[p];
                 int other = pair.Other(node);
-                if (pair.From(node) is { Any: true } leaves && Has(graph, ticked, p, node)) _paneTo.Add((other, leaves.Count == 1 ? Name(graph, other) : $"{Name(graph, other)}  x{leaves.Count}"));
-                if (pair.To(node) is { Any: true } arrives && Has(graph, ticked, p, other)) _paneFrom.Add((other, arrives.Count == 1 ? Name(graph, other) : $"{Name(graph, other)}  x{arrives.Count}"));
+                if (pair.From(node) is { Any: true } leaves) _paneTo.Add((other, leaves.Count == 1 ? Name(graph, other) : $"{Name(graph, other)}  x{leaves.Count}"));
+                if (pair.To(node) is { Any: true } arrives) _paneFrom.Add((other, arrives.Count == 1 ? Name(graph, other) : $"{Name(graph, other)}  x{arrives.Count}"));
             }
             _leadsTo = $"Leads to ({Words.Counted(_paneTo.Count, "map")})";
             _reachedFrom = $"Reached from ({Words.Counted(_paneFrom.Count, "map")})";
@@ -408,9 +393,9 @@ internal sealed partial class ExplorerTab
         }
 
         ImGui.SeparatorText(_leadsTo);
-        Others(graph, _paneTo, "##to", tip: i => WayTip(game, graph, graph.Way(node, _paneTo[i].Node)), link: i => [node, _paneTo[i].Node]);
+        Others(graph, _paneTo, "##to", tip: i => WayTip(game, graph, _links.Way(node, _paneTo[i].Node)), link: i => [node, _paneTo[i].Node]);
         ImGui.SeparatorText(_reachedFrom);
-        Others(graph, _paneFrom, "##from", tip: i => WayTip(game, graph, graph.Way(_paneFrom[i].Node, node)), link: i => [_paneFrom[i].Node, node]);
+        Others(graph, _paneFrom, "##from", tip: i => WayTip(game, graph, _links.Way(_paneFrom[i].Node, node)), link: i => [_paneFrom[i].Node, node]);
     }
 
     private string WayTip(Game game, MapGraph graph, MapWay way)
@@ -616,7 +601,7 @@ internal sealed partial class ExplorerTab
 
     private (WayTeleport Teleport, Guard Guard, string Event, string Several) StepTeleport(Game game, MapGraph graph, int from, int to)
     {
-        var teleport = graph.Easiest(graph.Way(from, to), UsedState);
+        var teleport = graph.Easiest(_links.Way(from, to), UsedState);
         return (teleport, graph.Guards[teleport.Guard], EventLabel(game, teleport), Elsewhere(teleport));
     }
 
@@ -754,10 +739,13 @@ internal sealed partial class ExplorerTab
         {
             _linkKeyOf = (graph, _openVersion);
             var drawn = new int[4];
-            for (int p = 0; p < graph.Pairs.Length; p++)
+            var state = UsedState;
+            foreach (var pair in graph.Pairs)
             {
-                var pair = graph.Pairs[p];
-                int kinds = (pair.Forth.Any ? 1 << (int)WayLook(graph, p, true, open).Dash : 0) | (pair.Back.Any ? 1 << (int)WayLook(graph, p, false, open).Dash : 0);
+                int kinds = 0;
+                foreach (var way in (ReadOnlySpan<MapWay>)[pair.Forth, pair.Back])
+                    if (way.Any)
+                        foreach (var teleport in way.Teleports) kinds |= 1 << (int)TeleportDash(graph, teleport, state);
                 for (int i = 0; i < 4; i++) drawn[i] += kinds >> i & 1;
             }
             string[] names = open == null ? ["No conditions", "Chance", "Conditional", "Uncertain"] : ["Open", "Chance", "Closed", "Uncertain"];

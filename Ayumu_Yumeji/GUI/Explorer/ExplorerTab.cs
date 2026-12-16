@@ -55,7 +55,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
         _history.Clear();
         (_historyAt, _stepped, _previewRoute) = (-1, 0, null);
         (_fit, _follow, _move, _glide) = (true, false, null, null);
-        (_styled, _open, _openOf, _ticked, _tickedOf, _connectedOf, _nearFor) = (null, null, default, null, default, default, default);
+        (_styled, _open, _openOf, _linksOf, _connectedOf, _nearFor) = (null, null, default, default, default, default);
         ForgetRoutes();
         (_wasAlone, _viewBefore) = (false, null);
         _foundOf = (null, "");
@@ -85,6 +85,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
             return;
         }
         var graph = _graph!;
+        Relink(graph);
         ReadPalette();
         MakeHidden(graph);
         MakeLabels(graph);
@@ -305,7 +306,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
     private void DistancesChanged(MapGraph graph)
     {
-        (_routesOf, _paneOf, _overviewOf, _hiddenOf, _styled, _ringsOf, _blocks) = (default, default, default, default, null, null, default);
+        (_routesOf, _paneOf, _overviewOf, _hiddenOf, _styled, _ringsOf, _blocks, _linksOf) = (default, default, default, default, null, null, default, default);
         if (work.Settings.ExplorerArrangement is "distance" or "levels" or "branches" && _x.Length == graph.Count)
         {
             _glide = ((float[])_x.Clone(), (float[])_y.Clone(), ImGui.GetTime());

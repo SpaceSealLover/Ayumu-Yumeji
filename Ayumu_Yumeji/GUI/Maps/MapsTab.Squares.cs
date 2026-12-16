@@ -59,7 +59,7 @@ internal sealed partial class MapsTab
             if (work.Settings.Experiment("rare_and_chaser"))
             {
                 if (ImGui.MenuItem("Make the event rare...", "", false, !Locked))
-                    (_rareOf, _rareVariable, _openRare) = (onSquare.Id, FreeVariable(game), true);
+                    (_rareOf, _rareVariable, _rareCommons, _openRare) = (onSquare.Id, FreeVariable(game), null, true);
                 if (HelpHovered()) WrappedTooltip("The event appears only 1 time in N when the player enters the map.");
                 if (ImGui.MenuItem("Make the event a chaser...", "", false, !Locked))
                 {
@@ -142,6 +142,8 @@ internal sealed partial class MapsTab
     private readonly PlacePicker _transferTo = new();
     private const uint TransferField = 1, PairField = 2, EdgeField = 3, ChaserField = 4;
     private int _templateOf, _rareOf, _chaserOf, _rareChance = 20, _rareVariable = 1;
+    private (int Variable, int[] All, int[] Here)? _rareCommons;
+    private bool _rareHereOnly = true;
     private string _templateName = "";
     private bool _openTemplate, _openRare;
     private (int X, int Y) _transferFrom, _vehicleAt;
@@ -152,6 +154,31 @@ internal sealed partial class MapsTab
     private (int X, int Y) _scatterAt;
     private bool _openScatter;
     private int _scatterCopies = 10, _scatterWithin = 5;
+
+    private int[] RareCommonEvents(Game game, Map map)
+    {
+        var db = game.Database;
+        if (_rareCommons is not { } commons || commons.Variable != _rareVariable)
+        {
+            var run = MapEdits.CommonEventsRunOn(db, map, work.Index?.BattleCalls ?? []);
+            var all = MapEdits.CommonEventsToClear(db, map.Id, _rareVariable);
+            _rareCommons = commons = (_rareVariable, all, run == null ? all : MapEdits.CommonEventsToClear(db, map.Id, _rareVariable, run));
+        }
+        if (commons.All.Length == 0) return commons.All;
+        ImGui.Spacing();
+        if (commons.Here.Length < commons.All.Length) ImGui.Checkbox("Only common events that can run on this map", ref _rareHereOnly);
+        int[] changing = _rareHereOnly ? commons.Here : commons.All;
+        if (changing.Length == 0)
+        {
+            ImGui.TextDisabled("No common events will change.");
+            return changing;
+        }
+        ImGui.TextDisabled("Common events that will change:");
+        ImGui.BeginChild("##rare_commons", new Vector2(Em(24f), MathF.Min(changing.Length, 8) * ImGui.GetTextLineHeightWithSpacing()));
+        foreach (int id in changing) TextSlot(Gray, $"{id:0000} {work.Term(db.CommonEvents[id].Name)}", Em(22f));
+        ImGui.EndChild();
+        return changing;
+    }
 
     private void DrawSquareDialogs(Game game, Map map)
     {
@@ -231,10 +258,11 @@ internal sealed partial class MapsTab
             if (ImGui.InputInt("##rare_variable", ref _rareVariable, 0, 0)) _rareVariable = Math.Clamp(_rareVariable, 1, FileLimits.Names);
             ImGui.SameLine();
             TextSlot(Gray, work.Term(game.Database.VariableName(_rareVariable)) is { Length: > 0 } named ? named : "(no name)", Em(16f));
+            var changing = RareCommonEvents(game, map);
             ImGui.Spacing();
             if ((Theme.PrimaryButton("OK", DialogButton) || EnterInBox()) && map.Events.TryGetValue(_rareOf, out var rare))
             {
-                MakeRare(game, map, rare, _rareChance, _rareVariable);
+                MakeRare(game, map, rare, _rareChance, _rareVariable, changing);
                 ImGui.CloseCurrentPopup();
             }
             ImGui.SameLine();

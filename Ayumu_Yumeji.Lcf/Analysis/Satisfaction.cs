@@ -72,7 +72,7 @@ public sealed class Satisfaction
                 var best = open.MinBy(trial => trial.Cost)!;
                 fixes = best.After;
                 _problems.AddRange(best.Problems);
-                if (best.Odds.Chance) _chances.Add(Sentence($"{At(step)} is down to chance, {best.Odds.Hits} in {best.Odds.Of}."));
+                if (best.Odds.Chance) _chances.Add(Sentence($"{At(step)} is down to chance, {best.Odds.Text}."));
             }
             return new Satisfaction
             {

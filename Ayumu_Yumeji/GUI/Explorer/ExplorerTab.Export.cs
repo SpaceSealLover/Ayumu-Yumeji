@@ -81,8 +81,7 @@ internal sealed partial class ExplorerTab
     {
         var settings = work.Settings;
         int selected = graph.NodeOf(_selected);
-        var open = OpenWays(graph);
-        var ticked = TickedWays(graph);
+        var open = _linksOpen;
         string kind = settings.ExplorerLinks;
         var maps = new List<ExportMap>();
         for (int node = 0; node < graph.Count; node++)
@@ -95,13 +94,11 @@ internal sealed partial class ExplorerTab
         var links = new List<ExportLink>();
         for (int p = 0; p < graph.Pairs.Length; p++)
         {
-            var pair = graph.Pairs[p];
-            if (!_shown[pair.A] || !_shown[pair.B] || (kind != "all" && pair.TwoWay != (kind == "two-way"))) continue;
-            var (dash, dim, forth, back) = Look(graph, p, open, ticked);
-            if (!forth && !back) continue;
+            var pair = _links.Pairs[p];
+            if (!pair.Any || !_shown[pair.A] || !_shown[pair.B] || (kind != "all" && pair.TwoWay != (kind == "two-way"))) continue;
+            var (dash, dim, forth, back) = Look(_links, p, open);
             float strength = 0.42f * (_linkStrength.Length == graph.Pairs.Length ? _linkStrength[p] : 1f) * (_faint[pair.A] || _faint[pair.B] ? 0.3f : 1f);
-            links.Add(new ExportLink(graph.Ids[pair.A], graph.Ids[pair.B], Has(graph, ticked, p, pair.A) ? ExportWay.Of(pair.Forth) : ExportWay.None,
-                                     Has(graph, ticked, p, pair.B) ? ExportWay.Of(pair.Back) : ExportWay.None, dash, dim, forth, back, strength));
+            links.Add(new ExportLink(graph.Ids[pair.A], graph.Ids[pair.B], ExportWay.Of(pair.Forth), ExportWay.Of(pair.Back), dash, dim, forth, back, strength));
         }
         var routes = new List<ExportRoute>();
         foreach (var route in _shownRoutes)

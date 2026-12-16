@@ -9,7 +9,7 @@ internal sealed partial class ExplorerTab
 {
     private readonly ConditionTable _conditionTable = new("explorer_conditions");
     private readonly HashSet<(NeedKind Kind, int Id)> _conditionFacts = [];
-    private (MapGraph? Graph, int Selected, int Routes, int Ways, int Hidden, int Game, int Translation) _conditionsOf;
+    private (MapGraph? Graph, int Selected, int Routes, int Links, int Hidden, int Game, int Translation) _conditionsOf;
 
     private void DrawConditions(Game game, MapGraph graph)
     {
@@ -35,8 +35,7 @@ internal sealed partial class ExplorerTab
         }
         int node = graph.NodeOf(_selected);
         if (node >= 0) ShownRoutes(graph);
-        TickedWays(graph);
-        var now = (graph, _selected, _routesVersion, _tickedVersion, _hiddenVersion, work.GameVersion, work.TranslationVersion);
+        var now = (graph, _selected, _routesVersion, _linksVersion, _hiddenVersion, work.GameVersion, work.TranslationVersion);
         if (_conditionsOf != now)
         {
             _conditionsOf = now;
@@ -60,13 +59,12 @@ internal sealed partial class ExplorerTab
         var guards = new HashSet<Guard>();
         if (node >= 0 && !IsHidden(node))
         {
-            var ticked = TickedWays(graph);
             foreach (int p in graph.PairsOf(node))
             {
-                var pair = graph.Pairs[p];
-                foreach (int from in (ReadOnlySpan<int>)[node, pair.Other(node)])
-                    if (Has(graph, ticked, p, from))
-                        foreach (var teleport in pair.From(from).Teleports) guards.Add(graph.Guards[teleport.Guard]);
+                var pair = _links.Pairs[p];
+                foreach (var way in (ReadOnlySpan<MapWay>)[pair.From(node), pair.To(node)])
+                    if (way.Any)
+                        foreach (var teleport in way.Teleports) guards.Add(graph.Guards[teleport.Guard]);
             }
             foreach (var route in _shownRoutes)
                 for (int step = 0; step + 1 < route.Nodes.Length; step++) guards.Add(StepTeleport(game, graph, route.Nodes[step], route.Nodes[step + 1]).Guard);

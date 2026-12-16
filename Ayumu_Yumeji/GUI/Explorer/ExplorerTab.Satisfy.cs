@@ -13,20 +13,18 @@ internal sealed partial class ExplorerTab
     private readonly List<FoundRoute> _menuRoutes = [];
 
     private RouteSearch? _menuSearch;
-    private (MapGraph? Graph, int From, int To, bool[]? Open, bool[]? Ticked) _menuSearchOf;
+    private (MapGraph? Graph, int From, int To, bool[]? Open) _menuSearchOf;
     private readonly List<FoundRoute> _menuFound = [];
 
     private List<FoundRoute> RoutesTo(MapGraph graph, int from, int to)
     {
         if (_shownRoutes.Where(route => route.Nodes.Contains(to)).ToList() is { Count: > 0 } through) return through;
         if (graph.Ids[to] == _selected && _routes.Count > 0) return _routes;
-        var open = OpenWays(graph);
-        var ticked = TickedWays(graph);
-        if (_menuSearch == null || _menuSearchOf != (graph, from, to, open, ticked))
+        var open = _linksOpen;
+        if (_menuSearch == null || _menuSearchOf != (_links, from, to, open))
         {
-            _menuSearchOf = (graph, from, to, open, ticked);
-            var usable = Both(open, ticked);
-            _menuSearch = new RouteSearch(graph, from, to, WantedRoutes, open != null && graph.Route(from, to, usable) != null ? usable : ticked);
+            _menuSearchOf = (_links, from, to, open);
+            _menuSearch = new RouteSearch(_links, from, to, WantedRoutes, open != null && _links.Route(from, to, open) != null ? open : null);
             _menuFound.Clear();
         }
         _menuSearch.Wanted = WantedRoutes;
@@ -147,7 +145,7 @@ internal sealed partial class ExplorerTab
         foreach (int[] nodes in paths)
             for (int step = 0; step + 1 < nodes.Length; step++)
             {
-                steps.Add([.. graph.Ranked(graph.Way(nodes[step], nodes[step + 1]), state)]);
+                steps.Add([.. graph.Ranked(_links.Way(nodes[step], nodes[step + 1]), state)]);
                 names.Add($"{Name(graph, nodes[step])} to {Name(graph, nodes[step + 1])}");
             }
         return Satisfaction.Of(steps, names, graph.Guards, state, game.Database, work.Translation);
@@ -182,7 +180,7 @@ internal sealed partial class ExplorerTab
         var read = new HashSet<(NeedKind Kind, int Id)>();
         foreach (int[] nodes in paths)
             for (int step = 0; step + 1 < nodes.Length; step++)
-                foreach (var teleport in graph.Way(nodes[step], nodes[step + 1]).Teleports) read.UnionWith(graph.Guards[teleport.Guard].Reads());
+                foreach (var teleport in _links.Way(nodes[step], nodes[step + 1]).Teleports) read.UnionWith(graph.Guards[teleport.Guard].Reads());
         return [.. pages.Facts.Where(fact => read.Contains((fact.Kind, fact.Id)) && fact.Value != pages.Beneath(fact.Kind, fact.Id))];
     }
 

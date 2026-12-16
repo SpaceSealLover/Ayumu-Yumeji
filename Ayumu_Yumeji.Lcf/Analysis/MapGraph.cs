@@ -4,7 +4,7 @@ namespace Ayumu_Yumeji.Lcf;
 
 public enum WayKind : byte { Free, Chance, Conditional, Uncertain }
 
-public readonly record struct WayTeleport(CommandPlace At, int X, int Y, int Through, int Guard, bool Several)
+public readonly record struct WayTeleport(CommandPlace At, int X, int Y, int Through, int Guard, bool Several, int Times = 1)
 {
     public WayKind Kind(Guard[] guards) => KindOf(guards, Guard, Several);
 
@@ -21,6 +21,7 @@ public readonly record struct MapWay(int Count, WayKind Kind, WayTeleport[] Tele
 
 public readonly record struct MapPair(int A, int B, MapWay Forth, MapWay Back)
 {
+    public bool Any => Forth.Any || Back.Any;
     public bool TwoWay => Forth.Any && Back.Any;
 
     public int Other(int node) => node == A ? B : A;
@@ -44,7 +45,7 @@ public sealed partial class MapGraph
     public int[] TreeDepth { get; private init; } = [];
     public (int X, int Y)[] Arrivals { get; private init; } = [];
     public int[] VariableTeleports { get; private init; } = [];
-    public MapPair[] Pairs { get; private init; } = [];
+    public MapPair[] Pairs { get; private set; } = [];
     public int[] Distances { get; private set; } = [];
     public int[] Before { get; private set; } = [];
     public int[] Groups { get; private init; } = [];
@@ -68,9 +69,28 @@ public sealed partial class MapGraph
 
     public int Degree(int node) => _first[node + 1] - _first[node];
 
+    public bool Linked(int node)
+    {
+        foreach (int p in PairsOf(node))
+            if (Pairs[p].Any) return true;
+        return false;
+    }
+
     public string Label(int node) => _labels[node];
 
     public string Caption(int node) => Names[node].Length > 0 ? Names[node] : _labels[node];
+
+    private static MapWay Grouped(WayTeleport[] teleports, Guard[] guards) =>
+        teleports.Length == 0 ? default : new MapWay(teleports.Sum(t => t.Times), teleports.Min(t => t.Kind(guards)), teleports);
+
+    public MapGraph Keeping(Func<WayTeleport, bool> keep)
+    {
+        MapWay Kept(MapWay way) => way.Any ? Grouped([.. way.Teleports.Where(keep)], Guards) : way;
+        var kept = (MapGraph)MemberwiseClone();
+        kept.Pairs = [.. Pairs.Select(pair => pair with { Forth = Kept(pair.Forth), Back = Kept(pair.Back) })];
+        kept.SetCenter(Center);
+        return kept;
+    }
 
     public static MapGraph Build(GameSnapshot game, GameIndex index, CancellationToken cancel = default)
     {
@@ -87,6 +107,18 @@ public sealed partial class MapGraph
         int Join(int a, int b) =>
             a == 0 ? b : b == 0 || a == b ? a
             : joined.TryGetValue((a, b), out int id) ? id : joined[(a, b)] = guards.Id(Guard.Both(guards[a], guards[b]));
+
+        var rolls = new Dictionary<(int Map, int Variable), (int Low, int High)?>();
+        int Visit(int guard, int map)
+        {
+            var found = guards[guard];
+            foreach (int variable in found.Needs.Where(need => need.Kind == NeedKind.Variable).Select(need => need.Id).Distinct())
+            {
+                if (!rolls.TryGetValue((map, variable), out var roll)) rolls[(map, variable)] = roll = index.VisitRoll(game, map, variable);
+                if (roll is var (low, high) && found.PerVisit(variable, low, high) is { } rolled) found = rolled;
+            }
+            return found == guards[guard] ? guard : guards.Id(found);
+        }
 
         var callers = new Dictionary<int, List<(CommandPlace Call, int Guard)>>();
         var everyCall = new Dictionary<int, List<(CommandPlace Call, int Guard)>>();
@@ -120,7 +152,7 @@ public sealed partial class MapGraph
             return callers[commonEvent] = found;
         }
 
-        var ways = new Dictionary<(int From, int To), (int Count, List<WayTeleport> Teleports)>();
+        var ways = new Dictionary<(int From, int To), List<WayTeleport>>();
         var landings = new Dictionary<(int Node, int X, int Y), int>();
         var (leadsFrom, leadsInto) = (new List<Lead>?[count], new List<Lead>?[count]);
         void Lead(int to, Lead lead)
@@ -131,9 +163,10 @@ public sealed partial class MapGraph
         void Add(int from, int to, WayTeleport teleport, int toX, int toY)
         {
             if (toX >= 0 && toY >= 0) landings[(to, toX, toY)] = landings.GetValueOrDefault((to, toX, toY)) + 1;
-            if (!ways.TryGetValue((from, to), out var way)) way = (0, []);
-            if (!way.Teleports.Exists(t => t.Guard == teleport.Guard && t.Several == teleport.Several)) way.Teleports.Add(teleport);
-            ways[(from, to)] = (way.Count + 1, way.Teleports);
+            if (!ways.TryGetValue((from, to), out var way)) ways[(from, to)] = way = [];
+            int same = way.FindIndex(t => t.Guard == teleport.Guard && t.Several == teleport.Several);
+            if (same < 0) way.Add(teleport);
+            else way[same] = way[same] with { Times = way[same].Times + 1 };
         }
         IEnumerable<int> Targets(Numbers? maps, int own)
         {
@@ -149,36 +182,39 @@ public sealed partial class MapGraph
             {
                 var at = new CommandPlace(link.FromMap, link.Event, link.Page, link.Line);
                 int to = nodes.GetValueOrDefault(link.ToMap, -1);
-                Lead(to, new Lead(at, 0, link.ToMap, link.ToX, link.ToY, link.Guard, false, link.X, link.Y));
-                if (link.FromMap != link.ToMap && to >= 0) Add(from, to, new WayTeleport(at, link.X, link.Y, 0, link.Guard, false), link.ToX, link.ToY);
+                int guard = Visit(link.Guard, link.FromMap);
+                Lead(to, new Lead(at, 0, link.ToMap, link.ToX, link.ToY, guard, false, link.X, link.Y));
+                if (link.FromMap != link.ToMap && to >= 0) Add(from, to, new WayTeleport(at, link.X, link.Y, 0, guard, false), link.ToX, link.ToY);
             }
         foreach (var teleport in index.VariableTeleports)
             if (!teleport.At.InCommonEvent && Drawn(teleport.Maps) && nodes.TryGetValue(teleport.At.Map, out int from))
             {
-                bool several = Several(teleport.Maps!, teleport.At.Map) && !guards[teleport.Guard].Odds.Chance;
+                int guard = Visit(teleport.Guard, teleport.At.Map);
+                bool several = Several(teleport.Maps!, teleport.At.Map) && !guards[guard].Odds.Chance;
                 foreach (int to in Targets(teleport.Maps, teleport.At.Map))
                 {
-                    Add(from, to, new WayTeleport(teleport.At, -1, -1, 0, teleport.Guard, several), teleport.X, teleport.Y);
-                    Lead(to, new Lead(teleport.At, 0, ids[to], teleport.X, teleport.Y, teleport.Guard, several));
+                    Add(from, to, new WayTeleport(teleport.At, -1, -1, 0, guard, several), teleport.X, teleport.Y);
+                    Lead(to, new Lead(teleport.At, 0, ids[to], teleport.X, teleport.Y, guard, several));
                 }
             }
         foreach (var link in index.Links)
             if (link.FromMap == 0 && nodes.TryGetValue(link.ToMap, out int to))
             {
                 foreach (var (call, guard) in Callers(link.Event))
-                    if (call.Map != link.ToMap) Add(nodes[call.Map], to, new WayTeleport(call, -1, -1, link.Event, Join(guard, link.Guard), false), link.ToX, link.ToY);
+                    if (call.Map != link.ToMap) Add(nodes[call.Map], to, new WayTeleport(call, -1, -1, link.Event, Visit(Join(guard, link.Guard), call.Map), false), link.ToX, link.ToY);
                 foreach (var (call, guard) in everyCall[link.Event])
-                    Lead(to, new Lead(call, link.Event, link.ToMap, link.ToX, link.ToY, Join(guard, link.Guard), false));
+                    Lead(to, new Lead(call, link.Event, link.ToMap, link.ToX, link.ToY, Visit(Join(guard, link.Guard), call.Map), false));
             }
         foreach (var called in index.CalledTeleports)
             if (called.Call.Map > 0 && Drawn(called.Maps) && nodes.TryGetValue(called.Call.Map, out int from))
             {
-                bool several = Several(called.Maps!, called.Call.Map) && !guards[called.Guard].Odds.Chance;
+                int guard = Visit(called.Guard, called.Call.Map);
+                bool several = Several(called.Maps!, called.Call.Map) && !guards[guard].Odds.Chance;
                 foreach (int to in Targets(called.Maps, called.Call.Map))
                 {
                     int through = called.At.InCommonEvent ? called.At.Event : 0;
-                    Add(from, to, new WayTeleport(called.Call, -1, -1, through, called.Guard, several), called.X, called.Y);
-                    Lead(to, new Lead(called.Call, through, ids[to], called.X, called.Y, called.Guard, several));
+                    Add(from, to, new WayTeleport(called.Call, -1, -1, through, guard, several), called.X, called.Y);
+                    Lead(to, new Lead(called.Call, through, ids[to], called.X, called.Y, guard, several));
                 }
             }
 
@@ -190,12 +226,9 @@ public sealed partial class MapGraph
 
         var allGuards = guards.ToArray();
         var pairs = new Dictionary<(int A, int B), MapPair>();
-        foreach (var ((from, to), (number, teleports)) in ways)
+        foreach (var ((from, to), teleports) in ways)
         {
-            var kind = WayKind.Uncertain;
-            foreach (var teleport in teleports)
-                if (teleport.Kind(allGuards) < kind) kind = teleport.Kind(allGuards);
-            var way = new MapWay(number, kind, [.. teleports]);
+            var way = Grouped([.. teleports], allGuards);
             var key = from < to ? (from, to) : (to, from);
             var pair = pairs.GetValueOrDefault(key, new MapPair(key.Item1, key.Item2, default, default));
             pairs[key] = from < to ? pair with { Forth = way } : pair with { Back = way };
@@ -538,22 +571,24 @@ public sealed partial class MapGraph
         return default;
     }
 
+    public bool Holds(WayTeleport teleport, IPageState state) =>
+        !teleport.Several && (teleport.Guard == 0 || Guards[teleport.Guard].Checkable && Guards[teleport.Guard].Holds(state));
+
     public bool[] Open(IPageState state)
     {
         var open = new bool[Pairs.Length * 2];
         var holds = new Dictionary<int, bool>();
-        bool Holds(WayTeleport teleport)
+        bool Known(WayTeleport teleport)
         {
             if (teleport.Several) return false;
-            if (teleport.Guard == 0) return true;
             if (!holds.TryGetValue(teleport.Guard, out bool known))
-                holds[teleport.Guard] = known = Guards[teleport.Guard].Checkable && Guards[teleport.Guard].Holds(state);
+                holds[teleport.Guard] = known = Holds(teleport, state);
             return known;
         }
         for (int p = 0; p < Pairs.Length; p++)
         {
-            if (Pairs[p].Forth.Any) open[2 * p] = Array.Exists(Pairs[p].Forth.Teleports, Holds);
-            if (Pairs[p].Back.Any) open[2 * p + 1] = Array.Exists(Pairs[p].Back.Teleports, Holds);
+            if (Pairs[p].Forth.Any) open[2 * p] = Array.Exists(Pairs[p].Forth.Teleports, Known);
+            if (Pairs[p].Back.Any) open[2 * p + 1] = Array.Exists(Pairs[p].Back.Teleports, Known);
         }
         return open;
     }

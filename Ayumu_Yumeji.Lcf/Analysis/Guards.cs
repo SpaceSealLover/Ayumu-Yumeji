@@ -130,6 +130,10 @@ public readonly record struct Odds(long Hits, long Of)
 {
     public bool Chance => Hits != Of;
 
+    public bool Visit { get; init; }
+
+    public string Text => $"{Hits} in {Of}{(Visit ? " per visit" : "")}";
+
     public Odds And(Odds other) => !Chance ? other : !other.Chance ? this : Reduced(Times(Hits, other.Hits), Times(Of, other.Of));
 
     public static Odds Reduced(long hits, long of)
@@ -194,6 +198,25 @@ public sealed class Guard(Need[] needs, Need[][] unless, Odds odds = default)
         return new Guard([.. needs], [.. unless], a.Odds.And(b.Odds));
     }
 
+    public Guard? PerVisit(int variable, int low, int high)
+    {
+        bool Rolls(Need need) => need.Kind == NeedKind.Variable && need.Id == variable;
+        Need[] own = Array.FindAll(Needs, Rolls);
+        long hits = GameIndex.Hits(low, high, own), of = (long)high - low + 1;
+        if (own.Length == 0 || hits <= 0 || hits >= of) return null;
+        var unless = new List<Need[]>(Unless.Length);
+        foreach (var page in Unless)
+        {
+            Need[] theirs = Array.FindAll(page, Rolls);
+            long both = theirs.Length == 0 ? hits : GameIndex.Hits(low, high, [.. own, .. theirs]);
+            if (theirs.Length == 0) unless.Add(page);
+            else if (both == 0) continue;
+            else if (both == hits && theirs.Length < page.Length) unless.Add([.. page.Where(need => !Rolls(need))]);
+            else return null;
+        }
+        return new Guard([.. Needs.Where(need => !Rolls(need))], [.. unless], Odds.And(Odds.Reduced(hits, of)) with { Visit = !Odds.Chance });
+    }
+
     public string Text(Database db, Translation? translation)
     {
         var (needs, unless, others) = (new List<string>(), new List<string>(), new List<string>());
@@ -207,7 +230,7 @@ public sealed class Guard(Need[] needs, Need[][] unless, Odds odds = default)
         if (needs.Count > 0) parts.Add("needs " + string.Join(", ", needs.Distinct()));
         if (unless.Count > 0) parts.Add("unless " + string.Join(", or ", unless.Distinct()));
         if (others.Count > 0) parts.Add("depends on " + string.Join(", ", others.Distinct()));
-        if (Odds.Chance) parts.Add($"chance, {Odds.Hits} in {Odds.Of}");
+        if (Odds.Chance) parts.Add($"chance, {Odds.Text}");
         return string.Join("; ", parts);
     }
 

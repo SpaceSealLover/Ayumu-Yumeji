@@ -128,7 +128,7 @@ internal sealed partial class MapsTab
         Select(made.Id);
     }
 
-    private void MakeRare(Game game, Map map, MapEvent ev, int chance, int variable)
+    private void MakeRare(Game game, Map map, MapEvent ev, int chance, int variable, int[] commonEvents)
     {
         if (Locked) return;
         var changes = MapEdits.MakeRare(map, ev, chance, variable, out int cleared, out string? why);
@@ -148,7 +148,7 @@ internal sealed partial class MapsTab
             db.SetName(section, variable, $"Roll for EV{ev.Id:0000} on {map.Id:0000}");
             records.Add(new RecordEdit(section, [.. before.Select(r => (r.Key, r.Value, db.Record(section, r.Key)))]));
         }
-        var commons = MapEdits.ClearBeforeLeaving(db, map.Id, variable);
+        var commons = MapEdits.ClearBeforeLeaving(db, map.Id, variable, commonEvents);
         if (commons.Length > 0) records.Add(new RecordEdit(DbSections.CommonEvents, commons));
         if (records.Count > 0)
         {
