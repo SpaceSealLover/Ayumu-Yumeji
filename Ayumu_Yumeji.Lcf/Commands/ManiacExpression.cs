@@ -4,10 +4,10 @@ namespace Ayumu_Yumeji.Lcf;
 
 public readonly record struct ExpressionError(int Position, string Text);
 
-public enum ExpressionKind { Variable, Switch, Item, Actor }
+public enum ExpressionKind { Variable, Switch, Item, Actor, Event }
 
 public sealed record ExpressionUses(IReadOnlyList<int> ReadVariables, IReadOnlyList<int> ReadSwitches, IReadOnlyList<int> ReadItems, IReadOnlyList<int> ReadActors,
-                                    IReadOnlyList<int> WriteVariables, IReadOnlyList<int> WriteSwitches, IReadOnlyList<ExpressionKind> ByNumber);
+                                    IReadOnlyList<int> ReadEvents, IReadOnlyList<int> WriteVariables, IReadOnlyList<int> WriteSwitches, IReadOnlyList<ExpressionKind> ByNumber);
 
 public static partial class ManiacExpression
 {
@@ -61,6 +61,7 @@ public static partial class ManiacExpression
     private const int LevelPostfix = 15;
     private const int LevelPrimary = 16;
     private const int ItemFunction = 1;
+    private const int EventFunction = 2;
     private const int MiscFunction = 6;
     private const int FirstArrayFunction = 20;
     private const int MaxDepth = 200;
@@ -264,8 +265,9 @@ public static partial class ManiacExpression
                 return node with { Kids = [Moved(kids[0], ExpressionKind.Variable, number)] };
             case Op.Switch:
                 return node with { Kids = [Moved(kids[0], ExpressionKind.Switch, number)] };
-            case Op.Function when node.Value is ItemFunction or ActorFunction:
-                return node with { Kids = [Moved(kids[0], node.Value == ItemFunction ? ExpressionKind.Item : ExpressionKind.Actor, number), .. kids[1..].Select(kid => Renumbered(kid, number))] };
+            case Op.Function when node.Value is ItemFunction or EventFunction or ActorFunction:
+                var kind = node.Value switch { ItemFunction => ExpressionKind.Item, EventFunction => ExpressionKind.Event, _ => ExpressionKind.Actor };
+                return node with { Kids = [Moved(kids[0], kind, number), .. kids[1..].Select(kid => Renumbered(kid, number))] };
             default:
                 return kids.Length == 0 ? node : node with { Kids = [.. kids.Select(kid => Renumbered(kid, number))] };
         }
@@ -785,13 +787,14 @@ public static partial class ManiacExpression
         private readonly SortedSet<int> readSwitches = [];
         private readonly SortedSet<int> readItems = [];
         private readonly SortedSet<int> readActors = [];
+        private readonly SortedSet<int> readEvents = [];
         private readonly SortedSet<int> writeVariables = [];
         private readonly SortedSet<int> writeSwitches = [];
         private readonly SortedSet<ExpressionKind> byNumber = [];
 
         public ExpressionUses Result() =>
-            new(readVariables.ToArray(), readSwitches.ToArray(), readItems.ToArray(), readActors.ToArray(), writeVariables.ToArray(), writeSwitches.ToArray(),
-                byNumber.ToArray());
+            new(readVariables.ToArray(), readSwitches.ToArray(), readItems.ToArray(), readActors.ToArray(), readEvents.ToArray(), writeVariables.ToArray(),
+                writeSwitches.ToArray(), byNumber.ToArray());
 
         public void Visit(Node node)
         {
@@ -818,6 +821,9 @@ public static partial class ManiacExpression
                     break;
                 case Op.Function when node.Value == ItemFunction:
                     Add(readItems, Indexed(kids[0], ExpressionKind.Item));
+                    break;
+                case Op.Function when node.Value == EventFunction:
+                    Add(readEvents, Constants(kids[0]));
                     break;
                 case Op.Function when node.Value == ActorFunction:
                     Add(readActors, Indexed(kids[0], ExpressionKind.Actor));

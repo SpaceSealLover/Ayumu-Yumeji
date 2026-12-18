@@ -85,6 +85,7 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
     private string _totals = "";
     private string _file = "";
     private PoFile? _po;
+    private (Translation? Language, int Rereads) _rereadsOf;
     private string _search = "";
     private readonly List<int> _rows = [];
     private (string File, string Search, string Show, int Version) _rowsFor = ("\0", "", "", -1);
@@ -131,6 +132,14 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
         DrawTop(game);
         DrawDialogs(game);
         if (_language is not { } language) return;
+        if (work.Looking && !ReferenceEquals(language, work.Translation)) work.FollowTranslation(language);
+        if (_rereadsOf != (language, language.Rereads))
+        {
+            _rereadsOf = (language, language.Rereads);
+            if (_file.Length > 0 && !ReferenceEquals(_po, language.File_(_file))) (_po, _editFor) = (language.File_(_file), -1);
+            _filesListed = false;
+            _version++;
+        }
         ListFiles(language);
         Find();
 
@@ -733,17 +742,24 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
         return false;
     }
 
-    private void Save(PoFile po)
+    private void Save(PoFile po, bool force = false)
     {
         if (work.ReadOnly) return;
         try
         {
-            po.Save();
+            po.Save(force);
             work.Log.Log($"Saved {po.Name}: {po.Done} of {po.Wanted} entries translated.");
             _files.Find(f => f.Name == po.Name)?.Count(po);
             Total();
             _version++;
             work.TranslationChanged();
+        }
+        catch (FileChangedException ex) when (!force)
+        {
+            work.AskOverwrite(ex, () =>
+            {
+                if (_edited.Contains(po)) Save(po, force: true);
+            }, backed: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -176,12 +176,14 @@ internal sealed partial class ExplorerTab
 
     private void DrawTabs(Game game, MapGraph graph)
     {
+        float bar = ImGui.GetContentRegionAvail().X;
         if (!ImGui.BeginTabBar("##explorer_tabs")) return;
         if (Tab("Details", "Details", null))
         {
             DrawPane(game, graph);
             ImGui.EndTabItem();
         }
+        TabGap(bar, "Details", "Conditions");
         if (Tab("Conditions", "Conditions", null))
         {
             DrawConditions(game, graph);

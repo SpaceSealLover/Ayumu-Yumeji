@@ -268,7 +268,7 @@ public sealed partial class GameIndex
         {
             int kind = c.Arg(0), id = kind == 1 && c.Arg(1) == 10005 ? _event : c.Arg(1);
             bool here = _map != null && !_moved;
-            if (kind == 1 && (!here || id >= 10000)) return null;
+            if (kind == 1 && (!here || id > MapEvent.MostId)) return null;
             var key = (kind, id, here ? c.Arg(2) : -1, kind == 0 && shared.CallSelf.Contains(id) ? _event : 0);
             if (_callWrites.TryGetValue(key, out var known)) return known;
             CommandWrites? writes = null;

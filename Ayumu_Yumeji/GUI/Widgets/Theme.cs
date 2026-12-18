@@ -132,7 +132,7 @@ internal static class Theme
         c[(int)ImGuiCol.DragDropTarget] = AccentActive;
         // Hides ImGui's own focus frame, which sits 4 px off the item and under anything drawn later. MainWindow draws one instead.
         c[(int)ImGuiCol.NavCursor] = Rgba(0, 0, 0, 0f);
-        c[(int)ImGuiCol.NavWindowingHighlight] = Rgba(255, 255, 255, 0.7f);
+        c[(int)ImGuiCol.NavWindowingHighlight] = Rgba(255, 255, 255, 0f);
         c[(int)ImGuiCol.NavWindowingDimBg] = Rgba(20, 22, 28, 0.6f);
         c[(int)ImGuiCol.ModalWindowDimBg] = Rgba(10, 11, 14, 0.55f);
 

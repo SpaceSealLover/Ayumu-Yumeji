@@ -68,6 +68,13 @@ public static partial class CommandScript
 
     public static string Write(IReadOnlyList<EventCommand> commands, Encoding encoding)
     {
+        var text = new StringBuilder();
+        foreach (var (line, _) in Written(commands, encoding)) text.Append(line).Append('\n');
+        return text.ToString();
+    }
+
+    private static List<(string Text, int Command)> Written(IReadOnlyList<EventCommand> commands, Encoding encoding)
+    {
         var lines = new List<(string Text, int Command)>();
         var nesting = new Nesting();
         int count = commands.Count > 0 && commands[^1] is { Code: Cmd.EmptyLine, Indent: 0, RawText.Length: 0, Args.Length: 0 } ? commands.Count - 1 : commands.Count;
@@ -88,9 +95,7 @@ public static partial class CommandScript
             }
         }
         foreach (var (line, _, _) in nesting.Closing()) lines[line] = (Spelled(commands[lines[line].Command], encoding), lines[line].Command);
-        var text = new StringBuilder();
-        foreach (var (line, _) in lines) text.Append(line).Append('\n');
-        return text.ToString();
+        return lines;
     }
 
     public static ScriptRead Read(string text, Encoding encoding) => Run(new Reading(encoding, null, false), text, 1);

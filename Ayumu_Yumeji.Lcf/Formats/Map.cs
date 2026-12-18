@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Ayumu_Yumeji.Lcf;
 
@@ -83,6 +84,8 @@ public sealed class EventPage
     public static readonly string[] AnimationNames =
         ["Standing animation", "Walking animation", "Direction fix/inanimate", "Direction fix/animated", "Fixed graphic", "Spin"];
     public static readonly string[] SpeedNames = ["1: x8 slower", "2: x4 slower", "3: x2 slower", "4: Normal", "5: x2 faster", "6: x4 faster"];
+    public static readonly string[] DirectionNames = ["Up", "Right", "Down", "Left"];
+    public static readonly string[] PatternNames = ["Left", "Middle", "Right"];
 
     public string TriggerName => Trigger >= 0 && Trigger < TriggerNames.Length ? TriggerNames[Trigger] : Trigger.ToString();
     public string LayerName => Layer >= 0 && Layer < LayerNames.Length ? LayerNames[Layer] : Layer.ToString();
@@ -110,6 +113,10 @@ public sealed class EventPage
 
 public sealed class MapEvent
 {
+    public const int MostId = 9999;
+
+    public static string DefaultName(int id) => $"EV{id:0000}";
+
     public int Id { get; init; }
     public string Name { get; set; } = "";
     public int X { get; set; }
@@ -117,6 +124,8 @@ public sealed class MapEvent
     public List<EventPage> Pages { get; } = [];
     public ChunkList Raw { get; init; } = [];
     public bool Changed { get; internal set; }
+
+    public string NameFor(int id) => Regex.Replace(Name, $"(?<![A-Za-z0-9]){DefaultName(Id)}(?![0-9])", DefaultName(id));
 
     public MapEvent Clone(int id = 0)
     {
@@ -142,7 +151,7 @@ public sealed class Map
     public int Id { get; init; }
     public string Path { get; private set; } = "";
     public FileStamp Stamp { get; private set; } = FileStamp.None;
-    internal string? Under { get; private set; }
+    public string? Under { get; private set; }
     private LcfFile _file = null!;
     private Encoding _encoding = Encoding.UTF8;
     public ChunkList Raw => _file.Top;
@@ -190,19 +199,7 @@ public sealed class Map
         var from = _encoding;
         if (!Transcode.Same(from, to))
         {
-            foreach (var ev in Events.Values)
-            {
-                if (!Transcode.Fits(ev.Name, to)) lost?.Add(ev.Name);
-                foreach (var page in ev.Pages)
-                {
-                    page.Commands = Transcode.Commands(page.Commands, from, to, lost);
-                    if (!Transcode.Fits(page.CharSet, to)) lost?.Add(page.CharSet);
-                    var route = page.Route(from);
-                    if (!route.Steps.Exists(step => step.Text.Length > 0)) continue;
-                    foreach (var step in route.Steps) Transcode.Step(step, to, lost);
-                    page.SetRoute(route, to);
-                }
-            }
+            foreach (var ev in Events.Values) Reencode(ev, from, to, lost);
             if (!Transcode.Fits(ParallaxName, to)) lost?.Add(ParallaxName);
             _encoding = to;
             _settingsChanged = true;
@@ -210,12 +207,27 @@ public sealed class Map
         Rewrite();
     }
 
+    public static void Reencode(MapEvent ev, Encoding from, Encoding to, ICollection<string>? lost)
+    {
+        if (Transcode.Same(from, to)) return;
+        if (!Transcode.Fits(ev.Name, to)) lost?.Add(ev.Name);
+        foreach (var page in ev.Pages)
+        {
+            page.Commands = Transcode.Commands(page.Commands, from, to, lost);
+            if (!Transcode.Fits(page.CharSet, to)) lost?.Add(page.CharSet);
+            var route = page.Route(from);
+            if (!route.Steps.Exists(step => step.Text.Length > 0)) continue;
+            foreach (var step in route.Steps) Transcode.Step(step, to, lost);
+            page.SetRoute(route, to);
+        }
+    }
+
     public void Rewrite()
     {
         foreach (var ev in Events.Values) Touch(ev);
     }
 
-    internal void SaveTo(string path, string under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path));
+    internal void SaveTo(string path, string under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path, under));
 
     public static Map FromBytes(byte[] lcf, string path, int id, Encoding encoding, bool is2003 = false)
     {
@@ -327,7 +339,7 @@ public sealed class Map
     public MapEvent AddEvent(int x, int y)
     {
         int id = FreeId();
-        var ev = new MapEvent { Id = id, Name = $"EV{id:0000}", X = x, Y = y };
+        var ev = new MapEvent { Id = id, Name = MapEvent.DefaultName(id), X = x, Y = y };
         var page = EventPage.New();
         page.Number = 1;
         ev.Pages.Add(page);
@@ -370,18 +382,21 @@ public sealed class Map
     {
         var copy = ev.Clone();
         Commit(copy);
-        return LcfIO.ArrayBytes(new SortedDictionary<int, ChunkList> { [1] = copy.Raw });
+        return LcfIO.ArrayBytes(new SortedDictionary<int, ChunkList> { [Math.Max(1, ev.Id)] = copy.Raw });
     }
 
-    public MapEvent? AddFromBytes(byte[] data, int x, int y)
+    public MapEvent? AddFromBytes(byte[] data, int x, int y) => EventOf(data, _encoding) is { } ev ? AddCopy(ev, x, y, rename: false) : null;
+
+    public static MapEvent? EventOf(byte[] data, Encoding encoding)
     {
-        foreach (var (_, c) in LcfIO.ReadArray(data)) return AddCopy(ReadEvent(0, c, _encoding), x, y);
+        foreach (var (id, c) in LcfIO.ReadArray(data)) return ReadEvent(id, c, encoding);
         return null;
     }
 
-    public MapEvent AddCopy(MapEvent source, int x, int y)
+    public MapEvent AddCopy(MapEvent source, int x, int y, bool rename)
     {
         var ev = source.Clone(FreeId());
+        if (rename) ev.Name = source.NameFor(ev.Id);
         (ev.X, ev.Y) = (x, y);
         Events[ev.Id] = ev;
         Touch(ev);

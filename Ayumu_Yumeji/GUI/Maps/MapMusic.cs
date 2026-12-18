@@ -22,10 +22,6 @@ internal sealed class MapMusic
 
     public bool Heard => _player.Playing;
 
-    public (TimeSpan At, TimeSpan Length) Time => _player.Time;
-
-    public string Played => _player.Path;
-
     public void Update(Workspace work, Map? map, bool on)
     {
         if (map == null || work.Game is not { } game)

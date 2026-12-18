@@ -1,9 +1,16 @@
 namespace Ayumu_Yumeji.Lcf;
 
 public sealed record CommandContext(Database Database, Func<int, (int Width, int Height)?> MapSize, bool Commands2003, int Map = 0,
-                                    IReadOnlySet<int>? Events = null, Func<string, string, bool>? HasFile = null);
+                                    IReadOnlySet<int>? Events = null, Func<string, string, bool>? HasFile = null, bool ManiacLoops = false);
 
 public readonly record struct CommandProblem(int Line, bool Error, string Text);
+
+public readonly record struct LoopExit(int Own, int Plain, int Maniac)
+{
+    public int Target(bool maniac) => maniac ? Maniac : Plain;
+
+    public bool Misses(bool maniac) => Target(maniac) is >= 0 and var target && target != Own;
+}
 
 public static class CommandRules
 {
@@ -11,7 +18,12 @@ public static class CommandRules
     {
         var problems = new List<CommandProblem>();
         Structure(commands, problems);
-        for (int line = 0; line < commands.Count; line++) Check(commands[line], context, line, problems);
+        for (int line = 0; line < commands.Count; line++)
+        {
+            Check(commands[line], context, line, problems);
+            if (commands[line].Code == Cmd.BreakLoop && BreakExit(commands, line) is var exit && exit.Misses(context.ManiacLoops))
+                problems.Add(new CommandProblem(line, false, BreakText(exit, context.ManiacLoops)));
+        }
         problems.Sort((a, b) => a.Line.CompareTo(b.Line));
         return problems;
     }
@@ -77,7 +89,7 @@ public static class CommandRules
                     else if (context.Events is { } events && !events.Contains(value) && !CommandEdit.Extended(command.Code)) Warn($"This map has no event EV{value:0000}.");
                     break;
                 default:
-                    if (Table(param.Kind) is { } section && (value != 0 || param.Zero.Length == 0) && value != param.ZeroIs)
+                    if (RecordOf(param, value) is { } section)
                     {
                         if (value <= 0) Warn($"{label} is {value}, which is no {section.Label.ToLowerInvariant()} record.");
                         else if (!db.Table(section).ContainsKey(value)) Warn($"{section.Label} {value:0000} isn't in the database.");
@@ -98,6 +110,41 @@ public static class CommandRules
                     limits.Line(MeasureOf(command.Code, param, command.Args), param.Read(command.Args)) is { } line)
                     return line;
         return limits.Runs(RuntimeSupport.Of(command, is2003));
+    }
+
+    public static LoopExit BreakExit(IReadOnlyList<EventCommand> commands, int line) =>
+        new(OwnLoopEnd(commands, line), BreakTarget(commands, line, maniac: false), BreakTarget(commands, line, maniac: true));
+
+    public static string BreakText(LoopExit exit, bool maniac)
+    {
+        string target = (maniac ? "the Repeat above at line " : "the first Repeat above on its way, at line ") + (exit.Target(maniac) + 1);
+        return exit.Own < 0 ? $"Break loop isn't inside a loop, so it continues after {target}."
+                            : $"Break loop continues after {target}, not after its own loop's Repeat above at line {exit.Own + 1}. Use Label and Jump to label to leave this loop.";
+    }
+
+    public static int BreakTarget(IReadOnlyList<EventCommand> commands, int line, bool maniac)
+    {
+        int deepest = maniac ? commands[line].Indent - 1 : int.MaxValue;
+        for (int i = line + 1; i < commands.Count; i++)
+            if (commands[i].Code == Cmd.EndLoop && commands[i].Indent <= deepest) return i;
+        return -1;
+    }
+
+    private static int OwnLoopEnd(IReadOnlyList<EventCommand> commands, int line)
+    {
+        int need = commands[line].Indent;
+        for (int i = line - 1; i >= 0 && need > 0; i--)
+        {
+            if (commands[i].Indent >= need) continue;
+            if (commands[i].Code == Cmd.Loop)
+            {
+                for (int j = i + 1; j < commands.Count; j++)
+                    if (commands[j].Indent <= commands[i].Indent) return commands[j] is { Code: Cmd.EndLoop } end && end.Indent == commands[i].Indent ? j : -1;
+                return -1;
+            }
+            need = commands[i].Indent;
+        }
+        return -1;
     }
 
     private static bool Chooses(ParamDef param, IReadOnlyList<int> args, bool is2003) =>
@@ -126,7 +173,18 @@ public static class CommandRules
 
     private static bool Inside(int x, int y, int width, int height) => x >= 0 && y >= 0 && x < width && y < height;
 
-    private static DbSection? Table(ParamKind kind) => kind switch
+    private static DbSection? RecordOf(ParamDef param, int value) =>
+        Table(param.Kind) is { } section && (value != 0 || param.Zero.Length == 0) && value != param.ZeroIs ? section : null;
+
+    public static IEnumerable<(ParamKind Kind, int Id)> References(EventCommand command, bool is2003)
+    {
+        if (CommandForms.Of(command.Code, is2003) is not { } def) yield break;
+        foreach (var param in def.Params)
+            if ((!param.Only2003 || is2003) && param.Used(command.Args) && param.Read(command.Args) is > 0 and var id && (param.Kind == ParamKind.Place || RecordOf(param, id) != null))
+                yield return (param.Kind, id);
+    }
+
+    public static DbSection? Table(ParamKind kind) => kind switch
     {
         ParamKind.Item => DbSections.Items, ParamKind.Actor => DbSections.Actors, ParamKind.Skill => DbSections.Skills,
         ParamKind.State => DbSections.States, ParamKind.CommonEvent => DbSections.CommonEvents, ParamKind.Animation => DbSections.Animations,

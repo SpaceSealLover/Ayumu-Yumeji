@@ -195,6 +195,7 @@ internal sealed partial class MapsTab
                 dl.AddRectFilled(Vector2.Max(copy, origin), Vector2.Min(copyMax, origin + size), veil);
             }
         dl.ChannelsMerge();
+        if (settings.ShowMapBorder && (loopX || loopY)) MapCanvas.Border(dl, mapMin, mapMax, z);
         Sampling.Smooth(dl);
 
         float tile = 16f * z;
@@ -286,7 +287,7 @@ internal sealed partial class MapsTab
         bool selected = _selection != null;
         if (ImGui.MenuItem("Cut", "Ctrl+X", false, selected && !Locked)) CutTiles(map);
         if (ImGui.MenuItem("Copy", "Ctrl+C", false, selected)) CopyTiles();
-        if (ImGui.MenuItem("Paste", "Ctrl+V", false, _tileClip != null && !Locked)) PasteTiles(map, _tileMenuAt);
+        if (ImGui.MenuItem("Paste", "Ctrl+V", false, CopiedTiles != null && !Locked)) PasteTiles(map, _tileMenuAt);
         if (ImGui.MenuItem("Clear", "Del", false, selected && !Locked)) ClearTiles(map);
         if (ImGui.MenuItem("Select all", "Ctrl+A")) SelectAll(map);
         ImGui.EndPopup();

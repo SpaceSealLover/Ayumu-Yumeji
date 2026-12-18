@@ -30,9 +30,10 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
     private int _shownVersion;
     private float _listWidth;
     private Game? _game;
-    private (DbSection Section, List<ChunkList> Records)? _copied;
-    private int _copyCount = 1;
-    private bool _openRecordMenu, _openMultiCopy;
+    private bool _openRecordMenu;
+    private readonly HashSet<int> _chosen = [];
+    private int _anchor;
+    private DbSection? _chosenIn;
 
     public int Unsaved => work.Game is { Database.Dirty: true } ? 1 : 0;
 
@@ -51,8 +52,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         var database = game.Database;
         try
         {
-            string? backup = database.Save(work.Settings.SaveBackups, force);
-            work.Log.Log($"Saved {Path.GetFileName(game.Database.Path)}" + (backup != null ? $"; the old file is kept as {Path.GetFileName(backup)}." : "."));
+            work.LogSaved(database.Path, database.Save(work.Settings.SaveBackups, force));
             work.GameChanged();
             work.Reindex();
         }
@@ -106,7 +106,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             _picked.Clear();
             _rowsFor = (null, "", false, -1, -1, null);
             _namesFor = (null, -1);
-            _copied = null;
+            _chosen.Clear();
         }
         Watch(db);
         DrawOpen(game, db);
@@ -351,15 +351,22 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             if (to != at)
             {
                 _picked[key] = picked = _rows[to];
-                _focusPicked = true;
+                (_focusPicked, _anchor) = (true, picked);
+                _chosen.Clear();
             }
         }
 
-        bool many = _section != DbSections.Switches && _section != DbSections.Variables && _section != DbSections.StringVariables;
+        if (_chosenIn != _section || !_chosen.All(db.Table(_section).ContainsKey))
+        {
+            _chosen.Clear();
+            (_chosenIn, _anchor) = (_section, picked);
+        }
+        if (fresh) _chosen.IntersectWith(_rows);
+        picked = Chosen(picked);
         var io = ImGui.GetIO();
         bool free = !io.WantTextInput && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
         bool keys = ImGui.IsWindowFocused(ImGuiFocusedFlags.ChildWindows) && ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows) && free;
-        float footer = ImGui.GetFrameHeightWithSpacing() * (many ? 3f : 2f);
+        float footer = ImGui.GetFrameHeightWithSpacing() * 2f;
         int columns = 2 + (values ? 1 : 0) + (kind != null ? 1 : 0);
         if (ImGui.BeginTable(NumberedTable("##db_table", names.Length - 1), columns, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, -footer)))
         {
@@ -386,13 +393,17 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
                     ImGui.PushID(id);
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    if (RowSelectable(Id(id.ToString("0000"), ""), id == picked, framed: framed, overlap: true)) _picked[key] = picked = id;
+                    if (RowSelectable(Id(id.ToString("0000"), ""), _chosen.Count > 0 ? _chosen.Contains(id) : id == picked, framed: framed, overlap: true)) picked = ClickRecord(id);
                     if (_focusPicked && id == picked)
                     {
                         _focusPicked = false;
                         ImGuiP.FocusItem();
                     }
-                    if (ImGui.IsItemHovered() && ImGui.IsMouseReleased(ImGuiMouseButton.Right)) (_picked[key], picked, _openRecordMenu) = (id, id, true);
+                    if (ImGui.IsItemHovered() && ImGui.IsMouseReleased(ImGuiMouseButton.Right))
+                    {
+                        if (!_chosen.Contains(id)) _chosen.Clear();
+                        (_picked[key], picked, _openRecordMenu) = (id, id, true);
+                    }
                     ImGui.TableNextColumn();
                     if (framed) ImGui.AlignTextToFramePadding();
                     TextFitted(names[id]);
@@ -414,7 +425,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             EndGrid();
         }
 
-        DrawRecordTools(db, picked, many, keys);
+        DrawRecordTools(db, picked, keys);
 
         int count = db.Count(_section);
         ImGui.BeginDisabled(work.ReadOnly);
@@ -456,15 +467,55 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
 
     private enum RecordTool { None, Copy, Paste, Clear }
 
-    private void DrawRecordTools(Database db, int picked, bool many, bool keys)
+    private int ClickRecord(int id)
+    {
+        var io = ImGui.GetIO();
+        int was = _picked.GetValueOrDefault(_section.Key);
+        if (io.KeyShift && _rows.IndexOf(_anchor) is >= 0 and var from && _rows.IndexOf(id) is >= 0 and var to)
+        {
+            _chosen.Clear();
+            for (int row = Math.Min(from, to); row <= Math.Max(from, to); row++) _chosen.Add(_rows[row]);
+        }
+        else if (io.KeyCtrl)
+        {
+            if (_chosen.Count == 0 && _rows.Contains(was)) _chosen.Add(was);
+            if (!_chosen.Remove(id)) _chosen.Add(id);
+            _anchor = id;
+        }
+        else
+        {
+            _chosen.Clear();
+            _anchor = id;
+        }
+        return Chosen(id);
+    }
+
+    private int Chosen(int picked)
+    {
+        if (_chosen.Count == 1)
+        {
+            picked = _chosen.First();
+            _chosen.Clear();
+        }
+        else if (_chosen.Count > 1 && !_chosen.Contains(picked)) picked = _rows.FirstOrDefault(_chosen.Contains, _chosen.Min());
+        return _picked[_section.Key] = picked;
+    }
+
+    private IEnumerable<int> Selected(int picked) => _chosen.Count > 0 ? _chosen.Order() : [picked];
+
+    private RecordClip? Pasteable() => Clips.Held(RecordClip.Kind, RecordClip.Of) is { } clip && clip.Section == _section ? clip : null;
+
+    private void DrawRecordTools(Database db, int picked, bool keys)
     {
         var io = ImGui.GetIO();
         var table = db.Table(_section);
-        bool any = table.ContainsKey(picked), held = _copied is { } copied && copied.Section == _section;
+        var source = Pasteable();
+        bool any = table.ContainsKey(picked), held = source != null;
         var tool = RecordTool.None;
         if (keys && any)
         {
-            if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.C, false)) tool = RecordTool.Copy;
+            if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.A, false)) _chosen.UnionWith(_rows);
+            else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.C, false)) tool = RecordTool.Copy;
             else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.V, false)) tool = RecordTool.Paste;
             else if (ImGui.IsKeyPressed(ImGuiKey.Delete, false)) tool = RecordTool.Clear;
         }
@@ -472,21 +523,19 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         float inner = ImGui.GetStyle().ItemInnerSpacing.X, third = MathF.Floor((ImGui.GetContentRegionAvail().X - inner * 2f) / 3f);
         ImGui.BeginDisabled(!any);
         if (Glyphs.Button("Copy", Glyph.Copy, width: third)) tool = RecordTool.Copy;
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+C");
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Copies the selected records. Ctrl+click or Shift+click records to select several, or press Ctrl+A for all. Ctrl+C");
         ImGui.EndDisabled();
         ImGui.SameLine(0, inner);
         ImGui.BeginDisabled(!any || !held || work.ReadOnly);
         if (Glyphs.Button("Paste", Glyph.Paste, width: third)) tool = RecordTool.Paste;
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            WrappedTooltip("Replaces the selected record with the copied one. Several copied records replace the ones that follow too, adding records at the end if needed. Ctrl+V");
+            WrappedTooltip("Replaces the selected record, or the first of the selected ones, with the copied one. Several copied records replace the ones that follow too, " +
+                           "adding records at the end if needed. Records copied in another copy of the program paste here too. Ctrl+V");
         ImGui.EndDisabled();
         ImGui.SameLine(0, inner);
         ImGui.BeginDisabled(!any || work.ReadOnly);
         if (Glyphs.Button("Clear", Glyph.Clear, width: Fill)) tool = RecordTool.Clear;
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Resets every field to a new record's defaults. Del");
-        ImGui.EndDisabled();
-        ImGui.BeginDisabled(!any);
-        if (many && ImGui.Button("Multi-copy...", new Vector2(Fill, 0f))) _openMultiCopy = true;
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Resets every field of the selected records to a new record's defaults. Del");
         ImGui.EndDisabled();
 
         if (_openRecordMenu)
@@ -499,40 +548,16 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) tool = RecordTool.Copy;
             if (ImGui.MenuItem("Paste", "Ctrl+V", false, any && held && !work.ReadOnly)) tool = RecordTool.Paste;
             if (ImGui.MenuItem("Clear", "Del", false, any && !work.ReadOnly)) tool = RecordTool.Clear;
-            if (many)
-            {
-                ImGui.Separator();
-                if (ImGui.MenuItem("Multi-copy...", "", false, any)) _openMultiCopy = true;
-            }
             ImGui.EndPopup();
         }
 
-        if (tool == RecordTool.Copy) CopyRecords(db, picked, 1);
-        else if (tool == RecordTool.Paste && !work.ReadOnly) PasteRecords(db, picked);
+        if (tool == RecordTool.Copy) CopyRecords(db, picked);
+        else if (tool == RecordTool.Paste && !work.ReadOnly && source != null && work.Game is { } game) PasteRecords(game, db, Selected(picked).First(), source);
         else if (tool == RecordTool.Clear && any && !work.ReadOnly)
         {
-            table[picked] = [];
+            foreach (int id in Selected(picked)) table[id] = [];
             db.Touch(_section);
         }
-
-        int most = Math.Max(1, db.Count(_section) - picked + 1);
-        if (_openMultiCopy)
-        {
-            (_openMultiCopy, _copyCount) = (false, most);
-            ImGui.OpenPopup("Multi-copy");
-        }
-        if (!BeginDialog("Multi-copy")) return;
-        CountBox(_section.Label, "##items", ref _copyCount);
-        _copyCount = Math.Clamp(_copyCount, 1, most);
-        ImGui.Spacing();
-        if (Theme.PrimaryButton("OK", DialogButton) || EnterInBox())
-        {
-            CopyRecords(db, picked, _copyCount);
-            ImGui.CloseCurrentPopup();
-        }
-        ImGui.SameLine();
-        CancelButton();
-        ImGui.EndPopup();
     }
 
     private static ChunkList Copy(ChunkList record)
@@ -542,22 +567,31 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         return copy;
     }
 
-    private void CopyRecords(Database db, int first, int count)
+    private void CopyRecords(Database db, int picked)
     {
         var table = db.Table(_section);
-        int last = Math.Min(db.Count(_section), first + count - 1);
         var records = new List<ChunkList>();
-        for (int id = first; id <= last; id++) records.Add(table.TryGetValue(id, out var record) ? Copy(record) : []);
-        if (records.Count > 0) _copied = (_section, records);
+        foreach (int id in Selected(picked))
+            if (table.TryGetValue(id, out var record)) records.Add(record);
+        if (records.Count > 0) Clips.Put(new RecordClip(_section, db.Encoding.CodePage, db.Is2003, records).ToClip());
     }
 
-    private void PasteRecords(Database db, int first)
+    private void PasteRecords(Game game, Database db, int first, RecordClip clip)
     {
-        if (work.ReadOnly) return;
-        if (_copied is not { } copied || copied.Section != _section) return;
+        var (lost, lacks) = (new List<string>(), new List<string>());
+        if (clip.For(game, lost, lacks) is not { } records)
+        {
+            work.LogUnpasted("records");
+            return;
+        }
         var table = db.Table(_section);
-        for (int i = 0; i < copied.Records.Count && first + i <= DbSections.Most(_section); i++) table[first + i] = Copy(copied.Records[i]);
+        int last = Math.Min(first + records.Count, DbSections.Most(_section) + 1);
+        for (int id = first; id < last; id++) table[id] = records[id - first];
         db.Touch(_section);
+        _chosen.Clear();
+        if (last - first > 1) _chosen.UnionWith(Enumerable.Range(first, last - first));
+        (_picked[_section.Key], _anchor) = (first, first);
+        work.LogPasted(records.Count == 1 ? "record" : "records", lost, lacks);
     }
 
     private void DrawValue(SaveFile save, int id)

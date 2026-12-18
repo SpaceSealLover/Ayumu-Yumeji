@@ -75,15 +75,19 @@ public static class ResourceUses
     public static void InMap(Map map, Encoding encoding, Action<ResourceUse> found, Func<byte[], string>? decode = null)
     {
         if (map.HasParallax && !IsNone(map.ParallaxName)) found(new ResourceUse("Panorama", map.ParallaxName, null, $"Map {map.Id:0000}: background"));
-        foreach (var ev in map.Events.Values)
-            foreach (var page in ev.Pages)
-            {
-                var at = new CommandPlace(map.Id, ev.Id, page.Number, -1);
-                if (page.CharSet.Length > 0) found(new ResourceUse("CharSet", page.CharSet, at));
-                if (page.MoveType == 6)
-                    foreach (var step in page.Route(encoding).Steps) InStep(step, name => found(new ResourceUse(StepFolder(step), name, at)));
-                InCommands(page.Commands, encoding, (folder, name, line) => found(new ResourceUse(folder, name, at with { Line = line })), decode);
-            }
+        foreach (var ev in map.Events.Values) InEvent(ev, map.Id, encoding, found, decode);
+    }
+
+    public static void InEvent(MapEvent ev, int mapId, Encoding encoding, Action<ResourceUse> found, Func<byte[], string>? decode = null)
+    {
+        foreach (var page in ev.Pages)
+        {
+            var at = new CommandPlace(mapId, ev.Id, page.Number, -1);
+            if (page.CharSet.Length > 0) found(new ResourceUse("CharSet", page.CharSet, at));
+            if (page.MoveType == 6)
+                foreach (var step in page.Route(encoding).Steps) InStep(step, name => found(new ResourceUse(StepFolder(step), name, at)));
+            InCommands(page.Commands, encoding, (folder, name, line) => found(new ResourceUse(folder, name, at with { Line = line })), decode);
+        }
     }
 
     public static Dictionary<(string Folder, string Name), FileUses> InMaps(GameSnapshot game, CancellationToken cancel = default)
@@ -129,11 +133,13 @@ public static class ResourceUses
     public static IEnumerable<ResourceUse> InTree(TreeView tree)
     {
         foreach (var node in tree.Maps.Values.OrderBy(node => node.Id))
-        {
-            if (node.MusicType == 2 && !IsNone(node.Music)) yield return new ResourceUse("Music", node.Music, null, $"Map {node.Id:0000}: BGM");
-            if (node.BackgroundType == 2 && !IsNone(node.Background))
-                yield return new ResourceUse("Backdrop", node.Background, null, $"Map {node.Id:0000}: battle background");
-        }
+            foreach (var use in InMapSettings(node.Id, node.MusicType, node.Music, node.BackgroundType, node.Background)) yield return use;
+    }
+
+    public static IEnumerable<ResourceUse> InMapSettings(int id, int musicType, string music, int backgroundType, string background)
+    {
+        if (musicType == 2 && !IsNone(music)) yield return new ResourceUse("Music", music, null, $"Map {id:0000}: BGM");
+        if (backgroundType == 2 && !IsNone(background)) yield return new ResourceUse("Backdrop", background, null, $"Map {id:0000}: battle background");
     }
 
     public static IEnumerable<ResourceUse> InDatabase(IReadOnlyDictionary<int, ReadOnlyMemory<byte>?> parts, Encoding encoding, bool is2003)

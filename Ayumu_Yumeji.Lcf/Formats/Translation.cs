@@ -151,7 +151,8 @@ public sealed partial class PoFile
 {
     public string Path { get; private set; } = "";
     public string Name => System.IO.Path.GetFileName(Path);
-    internal string? Under { get; private set; }
+    public string? Under { get; private set; }
+    public FileStamp Stamp { get; private set; } = FileStamp.None;
     public List<PoEntry> Entries { get; } = [];
     private string _header = "";
     private string _newline = "\n", _trailing = "\n\n";
@@ -183,8 +184,9 @@ public sealed partial class PoFile
 
     public static PoFile Load(string path, bool plainNeedsNone = false)
     {
-        string text = File.ReadAllText(path, Encoding.UTF8);
-        var file = new PoFile { Path = path, _newline = text.Contains("\r\n") ? "\r\n" : "\n" };
+        using var reader = new StreamReader(new MemoryStream(FileStamp.Read(path, out var stamp)), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        string text = reader.ReadToEnd();
+        var file = new PoFile { Path = path, Stamp = stamp, _newline = text.Contains("\r\n") ? "\r\n" : "\n" };
         text = text.Replace("\r\n", "\n");
         file._trailing = text.EndsWith("\n\n", StringComparison.Ordinal) ? "\n\n" : "\n";
         foreach (string block in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
@@ -305,24 +307,25 @@ public sealed partial class PoFile
         return new UTF8Encoding(false).GetBytes(body);
     }
 
-    public void Save()
+    public void Save(bool force = false)
     {
         byte[] bytes = ToBytes();
+        FileStamp? expected = force ? null : Stamp;
         if (Under != null)
-            SafeWrite.Over(Path, Under, bytes, keep: 0, expected: null);
+            Stamp = SafeWrite.Over(Path, Under, bytes, keep: 0, expected).Stamp;
         else
         {
             string backup = Path + ".bak";
             if (File.Exists(Path) && !File.Exists(backup)) File.Copy(Path, backup);
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(Path))!);
-            SafeWrite.Write(Path, bytes, keep: 0);
+            Stamp = SafeWrite.Write(Path, bytes, keep: 0, expected).Stamp;
         }
         foreach (var entry in Entries)
             if (entry.Edited || entry.Raw.Length == 0) entry.Written();
         _lookup = null;
     }
 
-    internal void SaveTo(string path, string? under) => (Path, Under) = (path, under);
+    internal void SaveTo(string path, string? under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path, under));
 
     internal static string StaleName(string name) => System.IO.Path.ChangeExtension(name, ".stale.po");
 
@@ -500,9 +503,29 @@ public sealed class Translation
         }
     }
 
+    public int Rereads { get; private set; }
+
     public void Reread(string name)
     {
-        lock (_lock) _files.Remove(name);
+        lock (_lock)
+        {
+            _files.Remove(name);
+            Rereads++;
+        }
+    }
+
+    public List<(string Name, PoFile? File)> Loaded()
+    {
+        lock (_lock) return [.. _files.Select(pair => (pair.Key, pair.Value))];
+    }
+
+    public Dictionary<string, FileStamp> Stamps()
+    {
+        var stamps = new Dictionary<string, FileStamp>(StringComparer.OrdinalIgnoreCase);
+        foreach (string source in _sources.Where(Directory.Exists))
+            foreach (var file in new DirectoryInfo(source).EnumerateFiles("*.po"))
+                stamps.TryAdd(file.Name, new FileStamp(file.Length, file.LastWriteTimeUtc));
+        return stamps;
     }
 
     public string? Message(int mapId, string original) =>

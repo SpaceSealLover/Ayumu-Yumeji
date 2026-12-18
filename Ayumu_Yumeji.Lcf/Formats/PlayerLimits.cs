@@ -102,6 +102,8 @@ public sealed class RuntimeLimits
 
     public bool Maniac { get; private init; }
 
+    public bool ManiacLoops => (!Own || _own.Maniac > 0) && (!Easy || _easy.Maniac > 0);
+
     public bool Commands2003 { get; private init; }
 
     private bool Own => (Targets & Players.RpgRt) != 0;

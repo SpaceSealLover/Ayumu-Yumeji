@@ -68,7 +68,8 @@ internal sealed class ProblemsTab(Workspace work) : ITab
             var snapshot = GameSnapshot.Take(game);
             int[] debugRooms = [.. snapshot.MapFiles.Keys.Where(work.IsDebugRoom)];
             var graph = ReferenceEquals(work.GraphIndex, index) ? work.Graph : null;
-            _looking.Start((cancel, _) => GameProblems.Find(snapshot, index, graph, debugRooms, cancel));
+            bool maniacLoops = game.Runtime.ManiacLoops;
+            _looking.Start((cancel, _) => GameProblems.Find(snapshot, index, graph, debugRooms, maniacLoops, cancel));
         }
         ImGui.EndDisabled();
         ImGui.SameLine();

@@ -35,7 +35,6 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         _strokeOld.Clear();
         Deselect();
         _area = 0;
-        _mapClip = null;
         _places.Clear();
         _place = -1;
         _labels.Clear();
@@ -152,15 +151,17 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         float avail = ImGui.GetContentRegionAvail().X;
         if (settings.MapTreeWidth <= 0f) settings.MapTreeWidth = Math.Clamp(avail * 0.2f, Em(13f), Em(20f));
         if (settings.InspectorWidth <= 0f) settings.InspectorWidth = Math.Clamp(avail * 0.3f, Em(19f), Em(29.5f));
+        DrawToolbar(game);
+        DrawTabs(game);
         if (settings.SidePanes == "floating")
         {
             DrawMiddle(game, 0f, floating: true);
-            if (_treePane.Begin(ref settings.MapTreeFloat))
+            if (_treePane.Begin(ref settings.MapTreeFloat, settings.MapTreeStuck, ref settings.MapTreeWidth))
             {
                 DrawTree(game);
                 _treePane.End();
             }
-            if (_inspectorPane.Begin(ref settings.InspectorFloat))
+            if (_inspectorPane.Begin(ref settings.InspectorFloat, settings.InspectorStuck, ref settings.InspectorWidth))
             {
                 DrawInspector(game);
                 _inspectorPane.End();
@@ -206,8 +207,6 @@ internal sealed partial class MapsTab(Workspace work) : ITab
     {
         ImGui.BeginChild("##map_middle", new Vector2(width, 0), ImGuiChildFlags.None,
                          ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
-        DrawToolbar(game);
-        DrawTabs(game);
         if (floating) PlacePanes();
         DrawCanvas(game, floating ? [_treePane.Rect, _inspectorPane.Rect] : []);
         DrawClosePrompt(game);
@@ -218,8 +217,8 @@ internal sealed partial class MapsTab(Workspace work) : ITab
     {
         var settings = work.Settings;
         Vector2 min = ImGui.GetCursorScreenPos(), max = min + ImGui.GetContentRegionAvail();
-        _treePane.Place(ref settings.MapTreeFloat, min, max, new Vector2(Em(Least)), settings.MapTreeWidth);
-        _inspectorPane.Place(ref settings.InspectorFloat, min, max, new Vector2(LeastInspectorWidth(), Em(Least)), settings.InspectorWidth);
+        _treePane.Place(ref settings.MapTreeFloat, ref settings.MapTreeStuck, settings.MapTreeWidth, min, max, new Vector2(Em(Least)));
+        _inspectorPane.Place(ref settings.InspectorFloat, ref settings.InspectorStuck, settings.InspectorWidth, min, max, new Vector2(LeastInspectorWidth(), Em(Least)));
     }
 
     private Map? InMemory(int id) => !ReferenceEquals(_sceneGame, work.Game) ? null : Edited(id)?.Map;
@@ -298,6 +297,8 @@ internal sealed partial class MapsTab(Workspace work) : ITab
     private float _playtestWidth;
 
     private string _title = "", _facts = "";
+
+    public (string Title, string Facts)? Status => Map == null ? null : (_title, _facts);
     private string _zoomLabel = "";
     private float _zoomShown = -1f;
 
@@ -306,30 +307,6 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         var settings = work.Settings;
         var style = ImGui.GetStyle();
         var map = Map;
-        if (map == null) ColoredText(Gray, "No map open");
-        else
-        {
-            float across = ImGui.GetContentRegionAvail().X, start = ImGui.GetCursorPosX(), note = TextWidth(ReadOnlyHelp);
-            float line = TextWidth(_title) + style.ItemSpacing.X + TextWidth(_facts);
-            bool beside = line <= across, noteBeside = beside && line + style.ItemSpacing.X + note <= across;
-            ImGui.PushTextWrapPos(0f);
-            ImGui.TextUnformatted(_title);
-            if (beside) ImGui.SameLine();
-            ColoredText(Gray, _facts);
-            ImGui.PopTextWrapPos();
-            if (work.ReadOnly)
-            {
-                if (noteBeside)
-                {
-                    ImGui.SameLine(0f, 0f);
-                    ImGui.SetCursorPosX(start + across - note);
-                }
-                ImGui.PushTextWrapPos(noteBeside ? -1f : 0f);
-                ColoredText(Gray, ReadOnlyHelp);
-                ImGui.PopTextWrapPos();
-            }
-        }
-
         float gap = style.ItemSpacing.X, inner = style.ItemInnerSpacing.X, square = ImGui.GetFrameHeight();
         float zoomWidth = ButtonWidth("12.5%");
         float left = ImGui.GetCursorPosX(), room = ImGui.GetContentRegionAvail().X;
@@ -407,7 +384,10 @@ internal sealed partial class MapsTab(Workspace work) : ITab
             ImGui.Checkbox("Parallax background", ref settings.ShowParallax);
             ImGui.Checkbox("Copies around looping maps", ref settings.ShowLoopCopies);
             if (HelpHovered()) WrappedTooltip("Shows dimmed copies around a looping map so you can see where its edges meet. Drawing on a copy draws on the map.");
+            ImGui.SameLine(0, OptionGap);
             ImGui.BeginDisabled(!settings.ShowLoopCopies);
+            ImGui.Checkbox("Map border", ref settings.ShowMapBorder);
+            if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Draws a thin line around a looping map's edges, so you can see where the map ends among its copies.");
             float under = ImGui.GetFrameHeight() + style.ItemInnerSpacing.X;
             ImGui.Indent(under);
             float copiesLabel = LabelWidth("Copies each way", "Opacity");
@@ -504,7 +484,7 @@ internal sealed partial class MapsTab(Workspace work) : ITab
             else CopyEvents(map);
         }
         ImGui.SameLine(0, inner);
-        if (ClipButton("Paste", Glyph.Paste, nameClip, (onTiles ? _tileClip != null : _eventClip.Length > 0) && !Locked,
+        if (ClipButton("Paste", Glyph.Paste, nameClip, (onTiles ? CopiedTiles != null : CopiedEvents != null) && !Locked,
                 Helped(onTiles ? "Pastes the cut or copied tiles in the middle of the view, ready to drag into place. Ctrl+V"
                     : "Pastes the cut or copied events in the middle of the view. Ctrl+V")))
         {
@@ -661,9 +641,9 @@ internal sealed partial class MapsTab(Workspace work) : ITab
             if (DocOf(map) is { } saved)
             {
                 saved.MarkSaved();
-                if (!ReferenceEquals(saved, _doc)) Keep(saved);
+                Keep(saved);
             }
-            work.Log.Log($"Saved {Path.GetFileName(map.Path)}" + (backup != null ? $"; the old file is kept as {Path.GetFileName(backup)}." : "."));
+            work.LogSaved(map.Path, backup);
             return true;
         }
         catch (FileChangedException ex) when (!force)

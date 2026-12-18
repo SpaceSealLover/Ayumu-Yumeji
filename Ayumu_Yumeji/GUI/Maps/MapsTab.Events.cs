@@ -4,7 +4,7 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class MapsTab
 {
-    private MapEvent[] _eventClip = [];
+    private static EventClip? CopiedEvents => Clips.Held(EventClip.Kind, EventClip.Of);
 
     private static bool Free(Map map, int x, int y) => MapEdits.Free(map, x, y);
 
@@ -29,7 +29,7 @@ internal sealed partial class MapsTab
     private Doc? DocOf(Game game, int id)
     {
         if (_doc is { } open && open.Map.Id == id) return open;
-        if (_unsaved.TryGetValue(id, out var kept) || _kept.TryGetValue(id, out kept)) return kept;
+        if (_unsaved.TryGetValue(id, out var kept) || (_kept.TryGetValue(id, out kept) && UpToDate(kept))) return kept;
         try { return new Doc(game.LoadMap(id)); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException)
         {
@@ -78,18 +78,54 @@ internal sealed partial class MapsTab
         return true;
     }
 
+    private string? RenumberEvent(Map map, MapEvent ev, int to)
+    {
+        if (Locked || work.Game is not { } game || to == ev.Id) return null;
+        bool is2003 = game.Runtime.Commands2003;
+        if (MapEdits.RenumberProblem(map, to, is2003) is { } problem) return problem;
+        int from = ev.Id;
+        Record($"renumbering EV{from:0000} on map {map.Id:0000}", MapEdits.Renumber(map, ev, to, is2003, work.Settings.NamesFollowNumbers));
+        EventsChanged(map);
+        Choose(to);
+        Tell(MapEdits.CommonEventsUsing(game.Database, map.Id, from, is2003), from, gone: true);
+        Tell(MapEdits.CommonEventsUsing(game.Database, map.Id, to, is2003), to, gone: false);
+        if (MapEdits.MayUse(map, from) is { Count: > 0 } unsure)
+            work.Log.LogWarning($"{Listed(unsure)} on map {map.Id:0000} may still go by the old number {from}. Check the commands there that compare event numbers or call events by a variable.");
+        if (MapEdits.LimitsCrossed(map, from, to) is { Count: > 0 } limits)
+            work.Log.LogWarning($"{Listed(limits)} on map {map.Id:0000} {(limits.Count == 1 ? "compares" : "compare")} event numbers with a limit between " +
+                                $"{Math.Min(from, to)} and {Math.Max(from, to)}, so EV{to:0000} is now on the other side of it.");
+        return null;
+
+        static string Listed(List<int> events) => string.Join(", ", events.Select(MapEvent.DefaultName));
+
+        void Tell(List<int> commons, int id, bool gone)
+        {
+            if (commons.Count == 0) return;
+            bool one = commons.Count == 1;
+            work.Log.LogWarning($"{(one ? "Common event" : "Common events")} {string.Join(", ", commons.Select(ce => ce.ToString("0000")))} {(one ? "uses" : "use")} EV{id:0000}, " +
+                                $"so on map {map.Id:0000} {(one ? "it" : "they")} {(gone ? "no longer" : "now")} {(one ? "reaches" : "reach")} the renumbered event.");
+        }
+    }
+
     private static string Named(IReadOnlyList<MapEvent> events) => events.Count == 1 ? $"EV{events[0].Id:0000}" : Words.Counted(events.Count, "event");
 
     private static Dictionary<int, Doc> Docs(params Doc[] docs) => docs.ToDictionary(doc => doc.Map.Id);
 
     private void Scatter(Map map, int cx, int cy, int copies, int within)
     {
-        if (Locked) return;
-        if (_eventClip.Length == 0 || _scene?.Tiles is not { } tiles) return;
-        var changes = MapEdits.Scatter(map, _eventClip, cx, cy, copies, within, (x, y) => tiles.Passable(map.LowerAt(x, y), map.UpperAt(x, y)), Random.Shared);
+        if (Locked || work.Game is not { } game || CopiedEvents is not { } clip || _scene?.Tiles is not { } tiles) return;
+        var (lost, lacks) = (new List<string>(), new List<string>());
+        if (clip.For(game, lost, lacks) is not { } events)
+        {
+            work.LogUnpasted("events");
+            return;
+        }
+        var changes = MapEdits.Scatter(map, events, cx, cy, copies, within, (x, y) => tiles.Passable(map.LowerAt(x, y), map.UpperAt(x, y)), Random.Shared,
+                                       work.Settings.NamesFollowNumbers);
         if (changes.Count == 0) return;
         Record($"the copies on map {map.Id:0000}", changes);
         EventsChanged(map);
+        work.LogPasted(events.Length == 1 ? "event" : "events", lost, lacks);
     }
 
     private string[] Templates()
@@ -192,7 +228,7 @@ internal sealed partial class MapsTab
 
     private void CopyEvents(Map map)
     {
-        if (Chosen(map) is { Count: > 0 } chosen) _eventClip = MapEdits.Copy(chosen);
+        if (Chosen(map) is { Count: > 0 } chosen && work.Game is { } game) Clips.Put(EventClip.Copy(game, map, chosen));
     }
 
     private void CutEvents(Map map)
@@ -204,12 +240,19 @@ internal sealed partial class MapsTab
 
     private void PasteEvents(Map map, (int X, int Y)? at)
     {
-        if (Locked || _eventClip.Length == 0) return;
-        var (x, y) = PasteAt(map, at, _eventClip.Max(e => e.X) - _eventClip.Min(e => e.X) + 1, _eventClip.Max(e => e.Y) - _eventClip.Min(e => e.Y) + 1);
-        var changes = MapEdits.Paste(map, _eventClip, x, y);
+        if (Locked || work.Game is not { } game || CopiedEvents is not { } clip) return;
+        var copied = clip.Events;
+        var (x, y) = PasteAt(map, at, copied.Max(e => e.X) - copied.Min(e => e.X) + 1, copied.Max(e => e.Y) - copied.Min(e => e.Y) + 1);
+        var (lost, lacks) = (new List<string>(), new List<string>());
+        if (clip.For(game, lost, lacks) is not { } events)
+        {
+            work.LogUnpasted("events");
+            return;
+        }
+        var changes = MapEdits.Paste(map, events, x, y, work.Settings.NamesFollowNumbers);
         if (changes.Count == 0)
         {
-            work.Log.LogWarning(_eventClip.Length == 1 ? "Can't paste there: the square already has an event."
+            work.Log.LogWarning(events.Length == 1 ? "Can't paste there: the square already has an event."
                 : "Can't paste there: some of the squares already have events or are off the map.");
             return;
         }
@@ -217,6 +260,7 @@ internal sealed partial class MapsTab
         EventsChanged(map);
         Select(changes[0].Id);
         foreach (var change in changes) _chosen.Add(change.Id);
+        work.LogPasted(events.Length == 1 ? "event" : "events", lost, lacks);
     }
 
     private void DeleteEvents(Map map, IReadOnlyList<MapEvent> events)

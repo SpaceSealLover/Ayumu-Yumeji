@@ -46,6 +46,23 @@ internal static class MapCanvas
         dl.PopClipRect();
     }
 
+    private static readonly uint BorderLight = Rgba(255, 207, 0, 150), BorderDark = Rgba(0, 0, 0, 120);
+
+    public static void Border(ImDrawListPtr dl, Vector2 mapMin, Vector2 mapMax, float z)
+    {
+        float line = MathF.Max(1f, MathF.Round(z));
+        Ring(dl, mapMin, mapMax, line, BorderLight);
+        Ring(dl, mapMin - new Vector2(line), mapMax + new Vector2(line), line, BorderDark);
+    }
+
+    private static void Ring(ImDrawListPtr dl, Vector2 min, Vector2 max, float width, uint color)
+    {
+        dl.AddRectFilled(min - new Vector2(width), new Vector2(max.X + width, min.Y), color);
+        dl.AddRectFilled(new Vector2(min.X - width, max.Y), max + new Vector2(width), color);
+        dl.AddRectFilled(new Vector2(min.X - width, min.Y), new Vector2(min.X, max.Y), color);
+        dl.AddRectFilled(new Vector2(max.X, min.Y), new Vector2(max.X + width, max.Y), color);
+    }
+
     public static void Sprite(ImDrawListPtr dl, MapScene scene, MapEvent ev, EventPage page, Vector2 topLeft, float z, long ticks, int alpha,
                               Vector2 viewMin, Vector2 viewMax)
     {

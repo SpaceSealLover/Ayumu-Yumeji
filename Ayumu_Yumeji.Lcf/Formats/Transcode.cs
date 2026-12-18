@@ -58,6 +58,23 @@ public static class Transcode
         catch (EncoderFallbackException) { return false; }
     }
 
+    public static ChunkList Record(ChunkList record, string structName, Encoding from, Encoding to, ICollection<string>? lost) =>
+        Same(from, to) ? new ChunkList(record) : Struct(record, LcfSchema.Struct(structName), from, to, lost, dropUnfit: false);
+
+    public static ChunkList TreeFields(ChunkList fields, Encoding from, Encoding to, ICollection<string>? lost)
+    {
+        var moved = new ChunkList(fields);
+        if (Same(from, to)) return moved;
+        if (moved.Get(0x0C) is { } music)
+        {
+            var named = LcfIO.ReadStruct(music);
+            if (named.Get(1) is { } name) named.Set(1, Text(name, from, to, lost));
+            moved.Set(0x0C, LcfIO.StructBytes(named));
+        }
+        if (moved.Get(0x16) is { } backdrop) moved.Set(0x16, Text(backdrop, from, to, lost));
+        return moved;
+    }
+
     public static ReadOnlyMemory<byte>? DatabasePart(DbSection section, ReadOnlyMemory<byte>? bytes, Encoding from, Encoding to, ICollection<string>? lost, bool rewrite = false, bool dropUnfit = false)
     {
         if (bytes == null || (Same(from, to) && !rewrite)) return bytes;

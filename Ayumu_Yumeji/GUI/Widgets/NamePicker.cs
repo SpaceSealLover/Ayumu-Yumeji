@@ -11,7 +11,7 @@ internal static class NamePicker
     private static string _filter = "", _applied = "\0";
     private static readonly List<int> Rows = [];
     private static bool _scroll;
-    private static int _shown = -1;
+    private static int _shown = -1, _focused = -1;
 
     private static bool Begin(string id, string preview)
     {
@@ -24,14 +24,14 @@ internal static class NamePicker
         return true;
     }
 
-    private static int List(int count, Func<int, string> label, int current, Func<int, Texture?>? picture = null, int first = 1, int most = 0)
+    private static int List(int count, Func<int, string> label, int current, Func<int, Texture?>? picture = null, int first = 1, int most = 0, int around = -1)
     {
         var style = ImGui.GetStyle();
         float rowHeight = ImGui.GetTextLineHeightWithSpacing();
         float width = picture == null ? MathF.Max(ImGui.GetContentRegionAvail().X, Em(20f)) : Em(20f);
         float pictureWidth = Em(28.5f);
         ImGui.SetNextItemWidth(picture == null ? width : width + style.ItemSpacing.X + pictureWidth);
-        if (ImGui.IsWindowAppearing()) _shown = current;
+        if (ImGui.IsWindowAppearing()) (_shown, _focused) = (current, -1);
         InputHint("##filter", "Filter by name or number", ref _filter, 128);
         bool entered = EnterPressed();
         bool intoRows = ImGui.IsItemFocused() && ImGui.GetCurrentContext().NavMoveDir == ImGuiDir.Down;
@@ -50,16 +50,13 @@ internal static class NamePicker
         int picked = entered && filter.Length > 0 && Rows.Count > 0 ? Rows[0] : -1;
         float height = rowHeight * (picture == null ? Math.Clamp(Rows.Count, 1, 14) : 14);
         ImGui.BeginChild("##rows", new Vector2(width, height));
-        if (_scroll)
-        {
-            _scroll = false;
-            int at = Rows.IndexOf(current);
-            if (at > 0) ImGui.SetScrollY(MathF.Max(0f, (at - 4) * rowHeight));
-        }
+        if (_scroll && Rows.IndexOf(around >= 0 ? around : current) is >= 0 and int centered) CenterRow(centered, rowHeight);
+        _scroll = false;
         if (Rows.Count == 0) ColoredText(Gray, "Nothing matches.");
+        int jump = TypedRow(Rows.Count, row => Typed(label(Rows[row])), _focused);
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(Rows.Count, rowHeight);
-        int target = intoRows && Rows.Count > 0 ? Math.Max(0, Rows.IndexOf(current)) : -1;
+        int target = intoRows && Rows.Count > 0 ? Math.Max(0, Rows.IndexOf(current)) : jump;
         if (target >= 0) clipper.IncludeItemByIndex(target);
         while (clipper.Step())
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
@@ -67,11 +64,8 @@ internal static class NamePicker
                 int i = Rows[row];
                 ImGui.PushID(i);
                 if (ImGui.Selectable("##row", i == current)) picked = i;
-                if (row == target)
-                {
-                    ImGuiP.FocusItem();
-                    ImGui.SetNavCursorVisible(true);
-                }
+                if (row == target) FocusRow();
+                if (ImGui.IsItemFocused()) _focused = row;
                 if (ImGui.IsItemHovered() || ImGui.IsItemFocused()) _shown = i;
                 ImGui.SameLine(0, 0);
                 TextFitted(label(i));
@@ -97,6 +91,9 @@ internal static class NamePicker
         return picked;
     }
 
+    private static string Typed(string label) =>
+        label.Length >= 6 && label[4] == ':' && label[5] == ' ' && !label.AsSpan(0, 4).ContainsAnyExceptInRange('0', '9') ? label[6..] : label;
+
     public static int PickedAt { get; private set; } = -10;
 
     public static int Inside(int count, Func<int, string> label, int current, Func<int, Texture?>? picture = null)
@@ -110,10 +107,10 @@ internal static class NamePicker
     }
 
     public static int Pick(string id, string preview, int count, Func<int, string> label, int current, Func<int, Texture?>? picture = null,
-                           int first = 1, int most = 0)
+                           int first = 1, int most = 0, int around = -1)
     {
         if (!Begin(id, preview)) return -1;
-        int picked = List(count, label, current, picture, first, most);
+        int picked = List(count, label, current, picture, first, most, around);
         ImGui.EndCombo();
         return picked;
     }

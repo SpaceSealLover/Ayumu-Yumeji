@@ -10,7 +10,7 @@ public sealed partial class Game
     public Encoding IniEncoding { get; private init; } = Encoding.UTF8;
     public bool IsEasyRpg { get; private init; }
     public Database Database { get; private set; } = null!;
-    public MapTree Tree { get; private init; } = null!;
+    public MapTree Tree { get; private set; } = null!;
     public string Title { get; private set; } = "";
     public bool FullPackage { get; private init; }
     public bool ReadOnly
@@ -89,10 +89,7 @@ public sealed partial class Game
         };
         game.ReadOnly = readOnly;
         game._mapFiles.Layers = layers;
-        foreach (string place in layers.Reverse())
-            foreach (string file in Directory.EnumerateFiles(place, easy ? "*.emu" : "*.lmu"))
-                if (MapFileName().Match(Path.GetFileName(file)) is { Success: true } m)
-                    game._mapFiles.Set(int.Parse(m.Groups[1].Value), file);
+        game.FindMapFiles();
         if (deltas.Count > 0)
         {
             string name = Path.GetFileName(game.Database.Path);
@@ -102,6 +99,15 @@ public sealed partial class Game
         }
         game.Tree.Taken = id => game.FileOf(game.FileNameOf(id)) != null;
         return game;
+    }
+
+    private void FindMapFiles()
+    {
+        var found = new Dictionary<int, string>();
+        foreach (string place in Layers.Reverse())
+            foreach (string file in Directory.EnumerateFiles(place, IsEasyRpg ? "*.emu" : "*.lmu"))
+                if (MapFileName().Match(Path.GetFileName(file)) is { Success: true } m) found.TryAdd(int.Parse(m.Groups[1].Value), file);
+        _mapFiles.Found(found);
     }
 
     public string? FileOf(string relative) => Resolve(relative, 0);
@@ -142,9 +148,10 @@ public sealed partial class Game
 
     private sealed class MapPaths : IReadOnlyDictionary<int, string>
     {
-        private readonly Dictionary<int, string> _paths = [];
+        private Dictionary<int, string> _paths = [];
         public IReadOnlyList<string> Layers { get; set; } = [];
 
+        public void Found(Dictionary<int, string> paths) => _paths = paths;
         public void Set(int map, string path) => _paths.TryAdd(map, path);
         public void Put(int map, string path) => _paths[map] = path;
         public void Remove(int map) => _paths.Remove(map);
@@ -247,7 +254,7 @@ public sealed partial class Game
         var stamp = FileStamp.None;
         var ini = IniText.Of(File.Exists(path) ? FileStamp.Read(path, out stamp) : []);
         edit(ini);
-        SafeWrite.Over(target, Delta == null ? null : Under(name), ini.ToBytes(), keep, path == target ? stamp : FileStamp.None);
+        SafeWrite.Over(target, Delta == null ? null : Under(name), ini.ToBytes(), keep, stamp);
         _runtime = null;
     }
 
@@ -295,6 +302,16 @@ public sealed partial class Game
         database.ReadOnly = ReadOnly;
         if (under != null) database.SaveTo(path, under);
         Database = database;
+    }
+
+    public void ReloadTree()
+    {
+        var tree = MapTree.Load(Tree.ReadPath, Encoding, Database.Is2003);
+        if (Tree.Under is { } under) tree.SaveTo(Tree.Path, under);
+        tree.ReadOnly = ReadOnly;
+        tree.Taken = Tree.Taken;
+        Tree = tree;
+        FindMapFiles();
     }
 
     public MapInfo CreateMap(int parent, string name, int chipset, int width, int height, int keep, ushort lower = 0, bool force = false) =>

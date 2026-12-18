@@ -49,7 +49,8 @@ internal sealed partial class CommandListView
         float gap = style.ItemSpacing.X, inner = style.ItemInnerSpacing.X, pad = style.FramePadding.X * 2f, count = ImGui.CalcTextSize("999").X + pad;
         Span<float> widths =
         [
-            TextWidth(Messages) + pad, TextWidth("Open...") + pad, TextWidth("Save...") + pad, TextWidth("Repeat") + inner + count, DialogButton.X, DialogButton.X,
+            TextWidth(Messages) + pad, TextWidth("Open...") + pad, TextWidth("Save...") + pad, TextWidth("Replace...") + pad, TextWidth("Repeat") + inner + count,
+            DialogButton.X, DialogButton.X,
         ];
         int rows = OptionRow.Lines(widths, gap);
         float body = MathF.Max(ImGui.GetFrameHeight() * 3f, ImGui.GetContentRegionAvail().Y - rows * ImGui.GetFrameHeightWithSpacing());
@@ -80,6 +81,9 @@ internal sealed partial class CommandListView
             Save(chosen, settings, game.Encoding);
         if (HelpHovered()) WrappedTooltip("Saves this text as a file that TkoolBridge can open too.");
         Step(ref row, one, widths[3], first: false);
+        if (ImGui.Button("Replace...")) AskReplace(ReplaceTarget.Memo);
+        if (HelpHovered()) WrappedTooltip("Changes text, or one kind of number such as variables, all through the text.");
+        Step(ref row, one, widths[4], first: false);
         const string repeats = "How many times the text is written. i counts them from 0, so Variable(0, 10 + i, 10 + i, 0, 0, 1, 0) sets variables 10, 11, 12 " +
                                "and so on, and #{i + 1} puts 1, 2, 3 into text.";
         ImGui.AlignTextToFramePadding();
@@ -89,7 +93,7 @@ internal sealed partial class CommandListView
         ImGui.SetNextItemWidth(count);
         if (ImGui.InputInt("##repeat", ref settings.ScriptRepeat, 0, 0)) settings.ScriptRepeat = Math.Clamp(settings.ScriptRepeat, 1, MostRepeat);
         if (HelpHovered()) WrappedTooltip(repeats);
-        Step(ref row, one, widths[4], first: false);
+        Step(ref row, one, widths[5], first: false);
         bool nothing = _generated.Length <= 1;
         ImGui.BeginDisabled(nothing || _made.Blocks);
         if (Theme.PrimaryButton("Add", DialogButton))
@@ -100,11 +104,12 @@ internal sealed partial class CommandListView
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             WrappedTooltip(nothing ? "There is nothing to add yet." : _made.Blocks ? "The problems in red have to be fixed first." : "Adds these commands to the list at the chosen line.");
-        Step(ref row, one, widths[5], first: false);
+        Step(ref row, one, widths[6], first: false);
         bool escape = ImGui.IsKeyPressed(ImGuiKey.Escape, false) && ImGui.IsWindowFocused(ImGuiFocusedFlags.ChildWindows | ImGuiFocusedFlags.NoPopupHierarchy);
         if (ImGui.Button("Close", DialogButton) || escape) ImGui.CloseCurrentPopup();
         if (HelpHovered()) WrappedTooltip("Closes this window and keeps the text for next time.");
         DrawQuestion();
+        DrawReplace(settings, game);
         ImGui.EndPopup();
     }
 

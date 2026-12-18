@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Hexa.NET.ImGui;
 
 using Ayumu_Yumeji.Config;
@@ -145,10 +146,14 @@ internal sealed partial class MainWindow
             return;
         }
         bool Asked(ITab tab) => _work.UnsavedTab == null || tab.Title == _work.UnsavedTab;
-        _unsavedFiles.Clear();
-        foreach (var tab in _tabs)
-            if (Asked(tab)) _unsavedFiles.AddRange(tab.UnsavedFiles);
+        FillUnsaved(Asked);
         int count = _unsavedFiles.Count;
+        if (count == 0)
+        {
+            Go();
+            ImGui.EndPopup();
+            return;
+        }
         ImGui.TextUnformatted(count == 1 ? "1 file has unsaved changes:" : $"{count} files have unsaved changes:");
         UI.DialogList(_unsavedFiles);
         if (_saveFailed) UI.ColoredText(UI.Red, "Some files could not be saved. The log says why.");
@@ -184,31 +189,59 @@ internal sealed partial class MainWindow
         ImGui.EndPopup();
     }
 
+    private void FillUnsaved(Func<ITab, bool> asked)
+    {
+        _unsavedFiles.Clear();
+        foreach (var tab in _tabs)
+            if (asked(tab)) _unsavedFiles.AddRange(tab.UnsavedFiles);
+    }
+
     private const string ChangedPopup = "File changed";
+    private readonly List<string> _changedFiles = [];
 
     private void DrawChanged()
     {
-        if (_work.Changed.Count == 0) return;
+        var changes = _work.Changed;
+        if (changes.Count == 0) return;
         if (!ImGui.IsPopupOpen(ChangedPopup)) ImGui.OpenPopup(ChangedPopup);
         if (!UI.BeginDialog(ChangedPopup)) return;
-        var (change, overwrite) = _work.Changed.Peek();
-        ImGui.TextUnformatted(change.Message);
-        ImGui.TextUnformatted(change.Deleted ? "Save it again?" : "Save over it?");
-        if (!change.Deleted && _settings.SaveBackups > 0) UI.ColoredText(UI.Gray, "The other program's version is kept as a backup.");
+        int over = 0;
+        bool backed = _settings.SaveBackups > 0;
+        _changedFiles.Clear();
+        foreach (var (change, _, kept) in changes)
+        {
+            string name = Path.GetFileName(change.FilePath);
+            _changedFiles.Add(change.Deleted ? $"{name} (deleted)" : name);
+            if (change.Deleted) continue;
+            over++;
+            backed &= kept;
+        }
+        bool one = changes.Count == 1, deleted = over < changes.Count;
+        if (one) ImGui.TextUnformatted(changes.Peek().Change.Message);
+        else
+        {
+            ImGui.TextUnformatted($"{changes.Count} files were {(over == 0 ? "deleted" : deleted ? "changed or deleted" : "changed")} by another program after they were opened here:");
+            UI.DialogList(_changedFiles);
+        }
+        ImGui.TextUnformatted(over == 0 ? (one ? "Save it again?" : "Save them again?") : !deleted ? (one ? "Save over it?" : "Save over them?") : "Save them anyway?");
+        if (backed && over > 0) UI.ColoredText(UI.Gray, over == 1 ? "The other program's version is kept as a backup." : "The other program's versions are kept as backups.");
         ImGui.Spacing();
-        Action? then = null;
+        Action[]? then = null;
         bool answered = false;
-        if (Theme.DangerButton(change.Deleted ? "Save" : "Save over it", UI.DialogButton)) (then, answered) = (overwrite, true);
+        string save = over == 0 ? "Save" : !deleted ? (one ? "Save over it" : "Save over them") : "Save anyway";
+        if (Theme.DangerButton(save, new Vector2(MathF.Max(UI.DialogButton.X, UI.ButtonWidth(save)), 0f)))
+            (then, answered) = ([.. changes.Select(change => change.Overwrite)], true);
         ImGui.SameLine();
         answered |= UI.CancelButton();
         ImGui.SetItemDefaultFocus();
         if (answered)
         {
-            _work.Changed.Dequeue();
+            changes.Clear();
             ImGui.CloseCurrentPopup();
         }
         ImGui.EndPopup();
-        then?.Invoke();
+        if (then != null)
+            foreach (var overwrite in then) overwrite();
     }
 
     private static bool SameFolder(string? a, string b) =>
@@ -246,9 +279,25 @@ internal sealed partial class MainWindow
         if (player.Update(ImGui.GetTime()) is { } why) _runtime.Log.LogError($"Could not play {Path.GetFileName(heard)}: {why}");
     }
 
+    private bool _refocused;
+    private long _lookedAt;
+
+    internal void Refocused() => _refocused = true;
+
+    private bool LooksOutside()
+    {
+        long now = Environment.TickCount64;
+        if (ImGui.IsAnyItemActive() || ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopupId | ImGuiPopupFlags.AnyPopupLevel) ||
+            !(_refocused || (now - _lookedAt >= LookEveryMs && !ImGui.IsAnyMouseDown()))) return false;
+        (_refocused, _lookedAt) = (false, now);
+        return true;
+    }
+
+    private const long LookEveryMs = 1000;
+
     public void Draw()
     {
-        _work.Frame();
+        _work.Frame(LooksOutside());
         foreach (var tab in _tabs) tab.Frame();
         DrainLog();
         Texture.Collect();
@@ -309,13 +358,57 @@ internal sealed partial class MainWindow
         _jumpTo.Draw(_work);
         ImGui.End();
         DrawFocusFrame();
+        DrawSwitcher();
         SaveStateWhenChanged();
+    }
+
+    private string ShownTitle => _settingsOpen ? SettingsTab : _explorerOpen ? _explorer.Title : _tabs[_activeTab].Title;
+
+    private const float SwitcherListDelay = 0.15f;
+
+    private unsafe void DrawSwitcher()
+    {
+        var context = ImGui.GetCurrentContext();
+        var list = ImGui.GetForegroundDrawList();
+        var shown = context.NavWindowingTargetAnim;
+        if (!shown.IsNull && shown.Active && context.NavWindowingHighlightAlpha > 0f)
+            list.AddOutline(shown.Pos, shown.Pos + shown.Size, ImGui.GetColorU32(Theme.Focus with { W = context.NavWindowingHighlightAlpha }), 2f, shown.WindowRounding);
+        var target = context.NavWindowingTarget;
+        if (target.IsNull) return;
+        var overlay = ImGuiP.FindWindowByName("##NavWindowingOverlay");
+        if (!overlay.IsNull) overlay.HiddenFramesForRenderOnly = 2;
+        if (context.NavWindowingTimer < SwitcherListDelay) return;
+        var rows = new List<(string Label, bool Picked)>();
+        var order = context.WindowsFocusOrder;
+        for (int i = order.Size - 1; i >= 0; i--)
+        {
+            var window = order[i];
+            if (!ImGuiP.IsWindowNavFocusable(window)) continue;
+            string name = Marshal.PtrToStringUTF8((nint)window.Name) ?? "";
+            if (name.IndexOf("##", StringComparison.Ordinal) is >= 0 and int hidden) name = name[..hidden];
+            rows.Add((name.Length > 0 ? name : ShownTitle, window.Handle == target.Handle));
+        }
+        if (rows.Count == 0) return;
+        var style = ImGui.GetStyle();
+        float line = ImGui.GetTextLineHeightWithSpacing(), pad = style.WindowPadding.X, inner = style.FramePadding.X, gap = style.ItemSpacing.Y;
+        Vector2 size = new(MathF.Round(rows.Max(row => ImGui.CalcTextSize(row.Label).X) + (pad + inner) * 2f), MathF.Round(rows.Count * line + pad * 2f - gap));
+        var viewport = ImGui.GetMainViewport();
+        Vector2 center = viewport.Pos + viewport.Size * 0.5f, min = new(MathF.Round(center.X - size.X * 0.5f), MathF.Round(center.Y - size.Y * 0.5f)), max = min + size;
+        list.AddRectFilled(min, max, ImGui.GetColorU32(ImGuiCol.PopupBg), style.PopupRounding);
+        list.AddOutline(min, max, ImGui.GetColorU32(ImGuiCol.Border), 1f, style.PopupRounding);
+        float top = min.Y + pad - gap * 0.5f;
+        foreach (var (label, picked) in rows)
+        {
+            if (picked) list.AddRectFilled(new Vector2(min.X + 1f, MathF.Round(top)), new Vector2(max.X - 1f, MathF.Round(top + line)), ImGui.GetColorU32(ImGuiCol.Header));
+            list.AddText(new Vector2(min.X + pad + inner, MathF.Round(top + gap * 0.5f)), ImGui.GetColorU32(ImGuiCol.Text), label);
+            top += line;
+        }
     }
 
     private static void DrawFocusFrame()
     {
         var context = ImGui.GetCurrentContext();
-        if (!context.NavCursorVisible) return;
+        if (!context.NavCursorVisible || !context.NavWindowingTarget.IsNull) return;
         var window = context.NavWindow;
         if (window.IsNull) return;
         var list = ImGui.GetForegroundDrawList();
@@ -467,7 +560,6 @@ internal sealed partial class MainWindow
         string tune = Line(_work.Sounds, ref _musicShown), effect = Line(_work.Effects, ref _effectShown);
         string played = tune.Length > 0 && effect.Length > 0 ? $"{tune}  {effect}" : tune + effect;
         string heard = music ? _mapMusic.Name : "";
-        if (heard.Length > 0 && _mapMusic.Heard) heard = Timed(Path.GetFileName(_mapMusic.Played), _mapMusic.Time);
 
         float sliderW = UI.Em(16f);
         float musicW = !volume ? 0f : sliderW + (playing ? SongWidth(played) : 0f) +
@@ -483,8 +575,19 @@ internal sealed partial class MainWindow
         else
         {
             ImGui.TextUnformatted(game.Title);
-            ImGui.SameLine();
-            UI.TextFitted(UI.Gray, game.Delta is { } delta ? $"{game.Folder} + {delta}" : game.Folder, after);
+            if (game.ReadOnly)
+            {
+                ImGui.SameLine();
+                UI.ColoredText(UI.Gray, "(read-only)");
+            }
+            ImGui.SameLine(0, apart);
+            if (OnMaps && _maps.Status is { } open)
+            {
+                ImGui.TextUnformatted(open.Title);
+                ImGui.SameLine();
+                UI.TextFitted(UI.Gray, open.Facts, after);
+            }
+            else UI.TextFitted(UI.Gray, game.Delta is { } delta ? $"{game.Folder} + {delta}" : game.Folder, after);
         }
         if (save != null)
         {
@@ -495,6 +598,13 @@ internal sealed partial class MainWindow
         {
             ImGui.SameLine(0, apart);
             UI.ColoredText(UI.Yellow, _unsavedText);
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
+            {
+                FillUnsaved(static _ => true);
+                ImGui.BeginTooltip();
+                UI.NameLines(_unsavedFiles);
+                ImGui.EndTooltip();
+            }
         }
         if (playing)
         {

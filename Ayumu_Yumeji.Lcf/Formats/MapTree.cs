@@ -32,10 +32,11 @@ public sealed class MapTree
 {
     public string Path { get; private set; } = "";
     public FileStamp Stamp { get; private set; } = FileStamp.None;
-    internal string? Under { get; private set; }
+    public string? Under { get; private set; }
     internal Func<int, bool>? Taken { get; set; }
 
-    internal void SaveTo(string path, string under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path));
+    internal void SaveTo(string path, string under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path, under));
+    internal string ReadPath => FileStamp.ReadFrom(Path, Under);
     public bool ReadOnly { get; internal set; }
     private Encoding _encoding = Encoding.UTF8;
     private bool _is2003;
@@ -108,20 +109,29 @@ public sealed class MapTree
         return tree;
     }
 
-    private void Read(MapInfo info)
+    public static MapInfo Info(ChunkList fields, Encoding encoding)
+    {
+        var info = new MapInfo { Type = fields.Int(4), Raw = fields };
+        Read(info, encoding);
+        return info;
+    }
+
+    private void Read(MapInfo info) => Read(info, _encoding);
+
+    private static void Read(MapInfo info, Encoding encoding)
     {
         var c = info.Raw;
-        info.Name = c.Str(1, _encoding);
+        info.Name = c.Str(1, encoding);
         info.Parent = c.Int(2);
         info.MusicType = c.Int(0x0B);
         var music = LcfIO.ReadStruct(c.Get(0x0C));
-        info.Music = music.Str(1, _encoding);
+        info.Music = music.Str(1, encoding);
         (info.MusicVolume, info.MusicTempo, info.MusicBalance) = (music.Int(3, 100), music.Int(4, 100), music.Int(5, 50));
         info.Teleport = c.Int(0x1F);
         info.Escape = c.Int(0x20);
         info.Save = c.Int(0x21);
         info.BackgroundType = c.Int(0x15);
-        info.Background = c.Str(0x16, _encoding);
+        info.Background = c.Str(0x16, encoding);
         info.Encounters = c.Get(0x29) is { Length: > 1 } met ? [.. LcfIO.ReadArray(met).Values.Select(e => e.Int(1))] : [];
         info.EncounterSteps = c.Int(0x2C, DefaultSteps);
         info.Area = LcfIO.Numbers<int>(c.Get(0x33)) is [int left, int top, int right, int bottom] ? (left, top, right, bottom) : default;

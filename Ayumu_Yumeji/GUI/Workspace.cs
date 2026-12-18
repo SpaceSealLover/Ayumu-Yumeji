@@ -136,13 +136,97 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     public Func<int, Map?>? MapInMemory;
 
-    public readonly Queue<(FileChangedException Change, Action Overwrite)> Changed = new();
+    public readonly Queue<(FileChangedException Change, Action Overwrite, bool Backed)> Changed = new();
 
-    public void AskOverwrite(FileChangedException changed, Action overwrite)
+    public void AskOverwrite(FileChangedException changed, Action overwrite, bool backed = true)
     {
-        foreach (var (waiting, _) in Changed)
+        Log.LogWarning($"{changed.Message} It wasn't saved.");
+        foreach (var (waiting, _, _) in Changed)
             if (string.Equals(waiting.FilePath, changed.FilePath, StringComparison.OrdinalIgnoreCase)) return;
-        Changed.Enqueue((changed, overwrite));
+        Changed.Enqueue((changed, overwrite, backed));
+    }
+
+    public bool Looking { get; private set; }
+
+    private readonly Dictionary<string, (FileStamp Stamp, bool Dirty)> _told = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool ChangedOutside(string path, FileStamp stamp, FileStamp now, bool dirty)
+    {
+        if (now == stamp || (_told.TryGetValue(path, out var told) && told == (now, dirty))) return false;
+        _told[path] = (now, dirty);
+        if (now.Exists && !dirty) return true;
+        string name = Path.GetFileName(path);
+        Log.LogWarning(now.Exists ? $"{name} was changed by another program, and it has unsaved changes here. Saving it will ask whether to save over the other program's version."
+                                  : $"{name} was deleted by another program.");
+        return false;
+    }
+
+    public void LogPasted(string what, ICollection<string> lost, IReadOnlyList<string> lacks)
+    {
+        if (lost.Count > 0) Log.LogWarning($"Some pasted text can't be written in this game's code page: {string.Join(", ", lost.Distinct().Take(8))}.");
+        if (lacks.Count == 0) return;
+        string listed = string.Join(", ", lacks.Take(12)) + (lacks.Count > 12 ? $" and {lacks.Count - 12} more" : "");
+        Log.LogWarning($"The pasted {what} {(what.EndsWith('s') ? "use" : "uses")} {listed}, which this game doesn't have.");
+    }
+
+    public void LogUnpasted(string what) => Log.LogError($"The copied {what} can't be read, so nothing was pasted.");
+
+    public void LogSaved(string path, string? backup) =>
+        Log.Log($"Saved {Path.GetFileName(path)}" + (backup != null ? $"; the old file is kept as {Path.GetFileName(backup)}." : "."));
+
+    public void LogReloaded(string path) => Log.Log($"{Path.GetFileName(path)} was changed by another program, so it was reloaded.");
+
+    private void FollowOutside(Game game)
+    {
+        var (db, tree) = (game.Database, game.Tree);
+        bool read = ChangedOutside(db.Path, db.Stamp, FileStamp.Of(db.Path, db.Under), db.Dirty) && Reloaded(game, game.ReloadDatabase, db.Path);
+        read |= ChangedOutside(tree.Path, tree.Stamp, FileStamp.Of(tree.Path, tree.Under), tree.Dirty) && Reloaded(game, game.ReloadTree, tree.Path);
+        if (read) Reindex([]);
+        if (Translation is { } language) FollowTranslation(language);
+        if (Save is not { } save || !ChangedOutside(save.Path, save.Stamp, FileStamp.Of(save.Path), save.Dirty) || ReadSave(save.Path) is not { } fresh) return;
+        Save = fresh;
+        SaveVersion++;
+        LogReloaded(save.Path);
+    }
+
+    public void FollowTranslation(Translation language)
+    {
+        var loaded = language.Loaded();
+        if (loaded.Count == 0) return;
+        var stamps = language.Stamps();
+        bool reread = false;
+        foreach (var (name, po) in loaded)
+        {
+            var now = stamps.GetValueOrDefault(name, FileStamp.None);
+            if (po == null ? !now.Exists : now == po.Stamp || !ChangedOutside(po.Path, po.Stamp, now, po.Dirty)) continue;
+            language.Reread(name);
+            LogReloaded(po?.Path ?? language.PathOf(name));
+            reread = true;
+        }
+        if (reread) TranslationVersion++;
+    }
+
+    private bool Reloaded(Game game, Action read, string path)
+    {
+        if (!ReadAgain(game, read, path)) return false;
+        LogReloaded(path);
+        return true;
+    }
+
+    private bool ReadAgain(Game game, Action read, string path)
+    {
+        try
+        {
+            read();
+            MakeText(game);
+            GameVersion++;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or IndexOutOfRangeException or ArgumentException)
+        {
+            Log.LogError($"Could not read {Path.GetFileName(path)} again: {ex.Message}");
+            return false;
+        }
     }
 
     public bool ReadOnly => Game?.ReadOnly == true;
@@ -157,11 +241,15 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     public bool IndexBuilding => _indexer.Running;
 
-    public void Frame()
+    public void Frame(bool look)
     {
+        Looking = look && Game != null;
+        if (Looking) FollowOutside(Game!);
         if (_indexer.TryTake(out var index, out var error)) IndexBuilt(index, error);
         else if (_indexer.Progress is var (done, total)) ShowProgress(_indexer, done, total, "Reading maps");
-        if (Game is { } game && Index is { } indexed) MakeGraph(game, indexed);
+        if (Game is not { } game || Index is not { } indexed) return;
+        if (!_indexer.Running && indexed.ManiacLoops != game.Runtime.ManiacLoops) Reindex([]);
+        MakeGraph(game, indexed);
     }
 
     private readonly Background<MapGraph> _grapher = new();
@@ -290,6 +378,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         GameKey = "";
         _readAll = true;
         _changedMaps.Clear();
+        _told.Clear();
         Asks.Clear();
         Text = null;
         Index = null;
@@ -305,18 +394,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     public void ReloadDatabase()
     {
-        if (Game is not { } game) return;
-        try
-        {
-            game.ReloadDatabase();
-            MakeText(game);
-            GameVersion++;
-            Log.Log("Reverted the database to its saved file.");
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-        {
-            Log.LogError($"Could not read {Path.GetFileName(game.Database.Path)} again: {ex.Message}");
-        }
+        if (Game is { } game && ReadAgain(game, game.ReloadDatabase, game.Database.Path)) Log.Log("Reverted the database to its saved file.");
     }
 
     public void GameChanged() => GameVersion++;
@@ -335,7 +413,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         if (!game.Tree.Dirty) return;
         try
         {
-            game.Tree.Save(Settings.SaveBackups, force);
+            LogSaved(game.Tree.Path, game.Tree.Save(Settings.SaveBackups, force));
             GameChanged();
         }
         catch (FileChangedException ex) when (!force)
@@ -497,20 +575,22 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     public bool OpenSave(string path)
     {
-        if (Game == null) return false;
-        try
-        {
-            Save = SaveFile.Load(path, Game.Encoding);
-            Settings.SaveFile = path;
-            SaveVersion++;
-            Log.Log($"Opened {LogText.White(Path.GetFileName(path))}: {Term(Save.HeroName)} level {Save.HeroLevel}, " +
-                    $"{Save.Switches.Count(on => on)} switches on, on map {Save.MapId:0000} at ({Save.X}, {Save.Y}).");
-            return true;
-        }
+        if (Game == null || ReadSave(path) is not { } save) return false;
+        Save = save;
+        Settings.SaveFile = path;
+        SaveVersion++;
+        Log.Log($"Opened {LogText.White(Path.GetFileName(path))}: {Term(save.HeroName)} level {save.HeroLevel}, " +
+                $"{save.Switches.Count(on => on)} switches on, on map {save.MapId:0000} at ({save.X}, {save.Y}).");
+        return true;
+    }
+
+    private SaveFile? ReadSave(string path)
+    {
+        try { return SaveFile.Load(path, Game!.Encoding); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or IndexOutOfRangeException)
         {
             Log.LogError($"Could not open {Path.GetFileName(path)}: {ex.Message}");
-            return false;
+            return null;
         }
     }
 
@@ -527,9 +607,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         try
         {
             if (ReadOnly) throw new ReadOnlyGameException();
-            string? backup = save.Write(path, Settings.SaveBackups, force);
-            Log.Log($"Saved {LogText.White(Path.GetFileName(path))}" +
-                    (backup != null ? $"; the old file is kept as {Path.GetFileName(backup)}." : "."));
+            LogSaved(path, save.Write(path, Settings.SaveBackups, force));
             SaveVersion++;
             return true;
         }

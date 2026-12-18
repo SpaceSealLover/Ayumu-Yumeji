@@ -18,7 +18,6 @@ internal sealed partial class DatabaseTab
     private (long Path, int Member, Vector2 Grip, int X, int Y) _troopDrag;
     private (Game? Game, string Name) _troopBackdrop;
     private (Game? Game, int Version, string Name) _troopBackdropOwn;
-    private ChunkList? _troopPageCopied;
     private readonly ButtonStrip _troopPageStrip = new();
     private readonly List<string> _troopPageLabels = [];
     private (int Count, int Last) _troopPagesListed;
@@ -678,13 +677,14 @@ internal sealed partial class DatabaseTab
             changed = true;
         }
         ImGui.SameLine(0, inner);
-        if (ImGui.SmallButton("Copy")) _troopPageCopied = TroopPageCopy(pages.GetValueOrDefault(picked) ?? first ?? []);
+        if (ImGui.SmallButton("Copy") && work.Game is { } game) Clips.Put(TroopPageClip.Copy(game, pages.GetValueOrDefault(picked) ?? first ?? []));
         ImGui.SameLine(0, inner);
-        ImGui.BeginDisabled(_troopPageCopied == null || work.ReadOnly);
-        if (ImGui.SmallButton("Paste"))
+        var copied = Clips.Held(TroopPageClip.Kind, TroopPageClip.Of);
+        ImGui.BeginDisabled(copied == null || work.ReadOnly);
+        if (ImGui.SmallButton("Paste") && copied != null && PastedTroopPage(copied) is { } pasted)
         {
             if (first != null) pages[1] = first;
-            picked = TroopInsertPage(pages, picked, TroopPageCopy(_troopPageCopied!));
+            picked = TroopInsertPage(pages, picked, pasted);
             changed = true;
         }
         ImGui.EndDisabled();
@@ -729,6 +729,19 @@ internal sealed partial class DatabaseTab
     }
 
     // Copies every field's bytes. A page sharing them with the original would be read as the same struct and change with it.
+    private ChunkList? PastedTroopPage(TroopPageClip clip)
+    {
+        if (work.Game is not { } game) return null;
+        var (lost, lacks) = (new List<string>(), new List<string>());
+        if (clip.For(game, lost, lacks) is not { } page)
+        {
+            work.LogUnpasted("troop page");
+            return null;
+        }
+        work.LogPasted("troop page", lost, lacks);
+        return TroopPageCopy(page);
+    }
+
     private static ChunkList TroopPageCopy(ChunkList page)
     {
         var copy = new ChunkList();

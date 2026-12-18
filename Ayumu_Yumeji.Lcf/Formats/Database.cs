@@ -69,10 +69,10 @@ public sealed class Database
     private Encoding _encoding = Encoding.UTF8;
     public string Path { get; private set; } = "";
     public FileStamp Stamp { get; private set; } = FileStamp.None;
-    internal string? Under { get; private set; }
-    internal string ReadPath => Under == null || File.Exists(Path) ? Path : Under;
+    public string? Under { get; private set; }
+    internal string ReadPath => FileStamp.ReadFrom(Path, Under);
 
-    internal void SaveTo(string path, string under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path));
+    internal void SaveTo(string path, string under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path, under));
     public bool ReadOnly { get; internal set; }
     public ChunkList Raw => _file.Top;
     public Encoding Encoding => _encoding;

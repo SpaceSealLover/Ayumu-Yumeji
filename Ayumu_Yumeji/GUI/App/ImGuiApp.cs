@@ -107,6 +107,18 @@ internal static unsafe class ImGuiApp
         log.Log($"Graphics: {Text(GLStringName.Renderer)} ({Text(GLStringName.Vendor)}), OpenGL {Text(GLStringName.Version)}{marked}.");
     }
 
+    private static readonly nint LinkTip = Marshal.StringToCoTaskMemUTF8("%s"), CopyLink = Marshal.StringToCoTaskMemUTF8("Copy link###CopyLink");
+
+    private static void LinkWords()
+    {
+        Span<ImGuiLocEntry> words =
+        [
+            new() { Key = ImGuiLocKey.OpenLinkS, Text = (byte*)LinkTip },
+            new() { Key = ImGuiLocKey.CopyLink, Text = (byte*)CopyLink },
+        ];
+        ImGuiP.LocalizeRegisterEntries(ref words[0], words.Length);
+    }
+
     private static void SetupFonts(ImGuiIOPtr io, ILogger log)
     {
         string? fontPath = FindFont();
@@ -271,6 +283,7 @@ internal static unsafe class ImGuiApp
             io.ConfigFlags |= ImGuiConfigFlags.NavEnableKeyboard;
 
             io.IniFilename = null;
+            LinkWords();
 
             SetupFonts(io, log);
 
@@ -375,6 +388,9 @@ internal static unsafe class ImGuiApp
                         case SDLEventType.WindowMoved:
                         case SDLEventType.WindowResized:
                             if (sdlEvent.Window.WindowID == windowId) displayChanged = true;
+                            break;
+                        case SDLEventType.WindowFocusGained:
+                            if (sdlEvent.Window.WindowID == windowId) main.Refocused();
                             break;
                         case SDLEventType.DisplayAdded:
                         case SDLEventType.DisplayRemoved:

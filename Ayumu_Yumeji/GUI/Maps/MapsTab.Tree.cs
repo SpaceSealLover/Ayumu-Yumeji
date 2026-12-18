@@ -276,7 +276,7 @@ internal sealed partial class MapsTab
             if (info.IsMap)
             {
                 if (ImGui.MenuItem("Copy")) CopyMap(game, info);
-                if (ImGui.MenuItem("Paste", "", false, _mapClip != null && !Locked)) PasteMap(game, info.Id);
+                if (ImGui.MenuItem("Paste", "", false, CopiedMap != null && !Locked)) PasteMap(game, info.Id);
             }
             if (ImGui.MenuItem("Delete...", "", false, !Locked)) (_deleteNode, _openDelete) = (info.Id, true);
             if (info.IsMap)
@@ -288,7 +288,7 @@ internal sealed partial class MapsTab
                 ExplorerMenu(info.Id, game.MapFiles.ContainsKey(info.Id));
             }
         }
-        else if (ImGui.MenuItem("Paste", "", false, _mapClip != null && !Locked)) PasteMap(game, 0);
+        else if (ImGui.MenuItem("Paste", "", false, CopiedMap != null && !Locked)) PasteMap(game, 0);
         ImGui.EndPopup();
     }
 
@@ -306,8 +306,7 @@ internal sealed partial class MapsTab
         ImGui.EndMenu();
     }
 
-    private sealed record MapCopy(byte[] File, ChunkList Fields, string Name, int Id);
-    private MapCopy? _mapClip;
+    private static MapClip? CopiedMap => Clips.Held(MapClip.Kind, MapClip.Of);
 
     private void CopyMap(Game game, MapInfo info)
     {
@@ -322,7 +321,7 @@ internal sealed partial class MapsTab
                 if (doc.Undo is [.., EventEdit typed]) typed.Open = false;
             }
             else file = game.ReadMapBytes(info.Id);
-            _mapClip = new MapCopy(file, new ChunkList(info.Raw), info.Name, info.Id);
+            Clips.Put(MapClip.Copy(game, info, file));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -332,12 +331,18 @@ internal sealed partial class MapsTab
 
     private void PasteMap(Game game, int parent, bool force = false)
     {
-        if (Locked) return;
-        if (_mapClip is not { } copy) return;
+        if (Locked || CopiedMap is not { } clip) return;
+        var (lost, lacks) = (new List<string>(), new List<string>());
+        if (clip.For(game, lost, lacks) is not { } copy)
+        {
+            work.LogUnpasted("map");
+            return;
+        }
         try
         {
             var info = game.PasteMap(parent, copy.Name, copy.File, copy.Fields, work.Settings.SaveBackups, force);
-            work.Log.Log($"Made map {info.Id:0000} {info.Name} as a copy of map {copy.Id:0000}.");
+            work.Log.Log($"Made map {info.Id:0000} {info.Name} as a copy of map {clip.Id:0000}.");
+            work.LogPasted("map", lost, lacks);
             TreeChanged();
             work.GameChanged();
             work.Reindex([info.Id]);

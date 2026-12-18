@@ -14,6 +14,8 @@ internal sealed partial class CommandListView
 
     public Func<IReadOnlyList<(int Id, string Name)>>? Events;
 
+    public int Own;
+
     private readonly GraphicPicker _graphics = new();
     private readonly PlacePicker _places = new();
     private readonly TilePicker _tiles = new();
@@ -1031,6 +1033,13 @@ internal sealed partial class CommandListView
     private static readonly string[] Targets = ["Player", "Boat", "Ship", "Airship", "This event"];
     private readonly Dictionary<int, string> _eventLabels = [];
 
+    private static int RowOf(IReadOnlyList<(int Id, string Name)> events, int id)
+    {
+        for (int i = 0; i < events.Count; i++)
+            if (events[i].Id == id) return i;
+        return -1;
+    }
+
     private string EventLabel(IReadOnlyList<(int Id, string Name)>? events, int id)
     {
         if (_eventLabels.TryGetValue(id, out string? label)) return label;
@@ -1046,24 +1055,23 @@ internal sealed partial class CommandListView
         var events = Events?.Invoke();
         float inner = ImGui.GetStyle().ItemInnerSpacing.X;
         bool special = value is >= 10001 and <= 10005, typed = events == null && !special;
+        int first = vehicles ? 0 : 4;
         ImGui.SetNextItemWidth(typed ? width - NumberWidth - inner : width);
-        if (ImGui.BeginCombo("##v", special ? Targets[value - 10001] : typed ? "Event ID" : EventLabel(events, value)))
+        if (events != null)
         {
-            for (int i = vehicles ? 0 : 4; i < Targets.Length; i++)
+            int targets = Targets.Length - first, at = RowOf(events, value), own = RowOf(events, Own);
+            int current = special ? (value - 10001 >= first ? value - 10001 - first : -1) : at < 0 ? -1 : targets + at;
+            int picked = NamePicker.Pick("##v", special ? Targets[value - 10001] : EventLabel(events, value), targets + events.Count,
+                                         i => i < targets ? Targets[first + i] : EventLabel(events, events[i - targets].Id), current,
+                                         around: at < 0 && own >= 0 ? targets + own : -1);
+            if (picked >= 0) value = picked < targets ? 10001 + first + picked : events[picked - targets].Id;
+            return;
+        }
+        if (ImGui.BeginCombo("##v", special ? Targets[value - 10001] : "Event ID"))
+        {
+            for (int i = first; i < Targets.Length; i++)
                 if (ImGui.Selectable(Targets[i], value == 10001 + i)) value = 10001 + i;
-            if (events == null)
-            {
-                if (ImGui.Selectable("Event ID", !special) && special) value = 1;
-            }
-            else
-                foreach (var (id, _) in events)
-                {
-                    ImGui.PushID(id);
-                    if (ImGui.Selectable("##event", value == id)) value = id;
-                    ImGui.SameLine(0, 0);
-                    ImGui.TextUnformatted(EventLabel(events, id));
-                    ImGui.PopID();
-                }
+            if (ImGui.Selectable("Event ID", !special) && special) value = 1;
             ImGui.EndCombo();
         }
         if (!typed) return;

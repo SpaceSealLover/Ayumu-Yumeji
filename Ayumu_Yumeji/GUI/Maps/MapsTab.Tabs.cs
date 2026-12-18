@@ -92,7 +92,7 @@ internal sealed partial class MapsTab
     private Doc? Fetch(Game game, int id)
     {
         if (_unsaved.TryGetValue(id, out var doc)) return doc;
-        if (_kept.Remove(id, out doc) && FileStamp.Of(doc.Map.Path) == doc.Map.Stamp) return doc;
+        if (_kept.Remove(id, out doc) && UpToDate(doc)) return doc;
         try { return new Doc(game.LoadMap(id)); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException)
         {

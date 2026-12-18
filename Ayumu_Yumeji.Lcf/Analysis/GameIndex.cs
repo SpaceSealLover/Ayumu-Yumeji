@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 
 namespace Ayumu_Yumeji.Lcf;
 
+public readonly record struct LoopBreak(CommandPlace At, LoopExit Exit);
+
 public readonly record struct CommandPlace(int Map, int Event, int Page, int Line)
 {
     public bool InCommonEvent => Map == 0;
@@ -36,6 +38,7 @@ public sealed record TextPart(byte[] Bytes, TextEntry[] Entries)
 public sealed partial class GameIndex
 {
     public int MapCount { get; private set; }
+    public bool ManiacLoops => _kept?.ManiacLoops == true;
     public int EventCount { get; private set; }
     public int CommandCount { get; private set; }
     public List<int> Failed { get; } = [];
@@ -53,6 +56,7 @@ public sealed partial class GameIndex
     public List<RangeUse> StringRanges { get; } = [];
     public List<MapLink> Links { get; } = [];
     public List<CommandPlace> VariableLinks { get; } = [];
+    public List<LoopBreak> LoopBreaks { get; } = [];
     public List<VariableTeleport> VariableTeleports { get; } = [];
     public List<CalledTeleport> CalledTeleports { get; } = [];
     public Guard[] Guards { get; private set; } = [Guard.None];
@@ -69,16 +73,16 @@ public sealed partial class GameIndex
 
     private sealed record Shared(Dictionary<int, CommandWrites> Commons, CommandWrites Parallel, List<(int Switch, CommandWrites Writes)> Switched,
                                  HashSet<int> CallSelf, CommandWrites Every, IReadOnlyDictionary<int, CommonEvent> Events, Func<int, Map?> Arrive,
-                                 AnalysisLimits Limits)
+                                 AnalysisLimits Limits, bool ManiacLoops)
     {
-        public static Shared Of(IReadOnlyDictionary<int, CommonEvent> events, AnalysisLimits limits, Func<int, Map?>? arrive = null)
+        public static Shared Of(IReadOnlyDictionary<int, CommonEvent> events, AnalysisLimits limits, Func<int, Map?>? arrive = null, bool maniacLoops = false)
         {
             var (commons, parallel, switched) = CommandWrites.Summaries(events);
             var callSelf = commons.Where(c => c.Value.MapCalls.Any(call => call.Event == CommandWrites.ThisEvent)).Select(c => c.Key).ToHashSet();
             var every = new CommandWrites();
             every.Add(parallel);
             foreach (var (_, writes) in switched) every.Add(writes);
-            return new Shared(commons, parallel, switched, callSelf, every, events, arrive ?? (_ => null), limits);
+            return new Shared(commons, parallel, switched, callSelf, every, events, arrive ?? (_ => null), limits, maniacLoops);
         }
 
         public readonly ConcurrentDictionary<int, CommandWrites?> Arrivals = new();
@@ -93,6 +97,7 @@ public sealed partial class GameIndex
         public readonly List<RangeUse> SwitchRanges = [], VariableRanges = [], StringRanges = [];
         public readonly List<MapLink> Links = [];
         public readonly List<CommandPlace> VariableLinks = [];
+        public readonly List<LoopBreak> LoopBreaks = [];
         public readonly List<VariableTeleport> VariableTeleports = [];
         public readonly List<CalledTeleport> Called = [];
         public readonly GuardTable Guards = new();
@@ -116,6 +121,7 @@ public sealed partial class GameIndex
             InOrder(StringRanges, (a, b) => Compare(a.At, b.At));
             InOrder(Links, (a, b) => (a.FromMap, a.Event, a.Page, a.Line).CompareTo((b.FromMap, b.Event, b.Page, b.Line)));
             InOrder(VariableLinks, Compare);
+            InOrder(LoopBreaks, (a, b) => Compare(a.At, b.At));
             InOrder(Texts, (a, b) => Compare(a.At, b.At));
         }
 
@@ -145,6 +151,7 @@ public sealed partial class GameIndex
             SwitchRanges.AddRange(from.SwitchRanges);
             VariableRanges.AddRange(from.VariableRanges);
             StringRanges.AddRange(from.StringRanges);
+            LoopBreaks.AddRange(from.LoopBreaks);
             int offset = (int)Text.Length;
             from.Text.WriteTo(Text);
             Texts.AddRange(from.Texts.Select(entry => entry with { Offset = entry.Offset + offset }));
@@ -278,6 +285,7 @@ public sealed partial class GameIndex
                     VariableTeleports.Add(new VariableTeleport(at, variable, maps, toX, toY, GuardId(maps != null && maps.Single(out int one) ? one : 0, Picks(c.PartyMapVariable))));
                 }
                 else if (root && c.Code == Cmd.CallEvent) Call(c, at, 1);
+                if (c.Code == Cmd.BreakLoop && CommandRules.BreakExit(commands, line) is var exit && exit.Misses(false)) LoopBreaks.Add(new LoopBreak(at, exit));
                 foreach (var uses in CommandExpressions.Of(c)) Expression(uses, at);
                 Track(c, at);
             }
@@ -652,7 +660,7 @@ public sealed partial class GameIndex
     public static GameIndex Build(GameSnapshot game, Action<int, int>? progress = null, CancellationToken cancel = default)
     {
         var limits = AnalysisLimits.Current;
-        var shared = Shared.Of(game.Database.CommonEvents, limits, id => Small(game, id, limits.ArrivalBytes));
+        var shared = Shared.Of(game.Database.CommonEvents, limits, id => Small(game, id, limits.ArrivalBytes), game.ManiacLoops);
         var common = Common(game.Database.CommonEvents, game.Database.Troops, game.Encoding, game.Is2003, shared);
         int[] ids = [.. game.MapFiles.Keys.Order()];
         var parts = Read(game, ids, shared, progress, cancel);
@@ -667,7 +675,7 @@ public sealed partial class GameIndex
         var limits = AnalysisLimits.Current;
         var was = before?._kept;
         if (was == null || !ReferenceEquals(game.Database.CommonEvents, was.Events) || !SameBytes(game.Database.Troops, was.Troops)
-            || !game.Encoding.Equals(was.Encoding) || game.Is2003 != was.Is2003 || !limits.Equals(was.Limits))
+            || !game.Encoding.Equals(was.Encoding) || game.Is2003 != was.Is2003 || !limits.Equals(was.Limits) || game.ManiacLoops != was.ManiacLoops)
             return Build(game, progress, cancel);
         var touched = new HashSet<int>(changed);
         foreach (var (id, path) in game.MapFiles)
@@ -681,7 +689,7 @@ public sealed partial class GameIndex
             if (info.Arrived.Length > 0 && game.MapFiles.ContainsKey(info.Map) && info.Arrived.Any(touched.Contains)) again.Add(info.Map);
         if (again.Count * 4 > game.MapFiles.Count) return Build(game, progress, cancel);
 
-        var shared = Shared.Of(game.Database.CommonEvents, limits, id => Small(game, id, limits.ArrivalBytes));
+        var shared = Shared.Of(game.Database.CommonEvents, limits, id => Small(game, id, limits.ArrivalBytes), game.ManiacLoops);
         var position = new Dictionary<int, int>();
         for (int i = 1; i < was.Parts.Length; i++) position[was.Parts[i].Map] = i;
         int[] ids = [.. game.MapFiles.Keys.Order()];
@@ -694,7 +702,7 @@ public sealed partial class GameIndex
     }
 
     private static Kept Basis(GameSnapshot game, AnalysisLimits limits) =>
-        new(game.MapFiles, game.Database.CommonEvents, game.Database.Troops, game.Encoding, game.Is2003, limits, []);
+        new(game.MapFiles, game.Database.CommonEvents, game.Database.Troops, game.Encoding, game.Is2003, limits, game.ManiacLoops, []);
 
     private static bool SameBytes(ReadOnlyMemory<byte>? a, ReadOnlyMemory<byte>? b) => a.HasValue == b.HasValue && (!a.HasValue || a.Value.Equals(b!.Value));
 
@@ -803,7 +811,7 @@ public sealed partial class GameIndex
                                    int Events, int Commands, Guard[] Guards, int[] Arrived, int[] PointMaps, int[] BattleCalls);
 
     private sealed record Kept(Dictionary<int, string> Files, IReadOnlyDictionary<int, CommonEvent> Events, ReadOnlyMemory<byte>? Troops,
-                               System.Text.Encoding Encoding, bool Is2003, AnalysisLimits Limits, PartInfo[] Parts);
+                               System.Text.Encoding Encoding, bool Is2003, AnalysisLimits Limits, bool ManiacLoops, PartInfo[] Parts);
 
     private readonly record struct Slot(int Map, Part? Fresh, int Old);
 
@@ -900,6 +908,7 @@ public sealed partial class GameIndex
                                         (a, b) => (a.FromMap, a.Event, a.Page, a.Line).CompareTo((b.FromMap, b.Event, b.Page, b.Line)),
                                         remap == null ? null : l => FixGuard(l, remap)));
         index.VariableLinks.AddRange(JoinSorted(before?.VariableLinks, l => l.Map, gone, Cat(p => p.VariableLinks), Compare, null));
+        index.LoopBreaks.AddRange(JoinSorted(before?.LoopBreaks, b => b.At.Part, gone, Cat(p => p.LoopBreaks), (a, b) => Compare(a.At, b.At), null));
 
         void Chain<T>(List<T> to, Func<Part, List<T>> pick, List<T>? was, int[] start, Func<PartInfo, int> count, Func<T, int[], T>? fix)
         {

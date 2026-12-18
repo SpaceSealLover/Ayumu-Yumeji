@@ -15,6 +15,40 @@ public static class MapEdits
         return !map.Events.Values.Any(e => taken.Contains((e.X, e.Y)) && gone?.Contains(e) != true);
     }
 
+    public static string? RenumberProblem(Map map, int to, bool is2003) =>
+        to < 1 || to > MapEvent.MostId ? $"Event numbers go from 1 to {MapEvent.MostId}."
+        : map.Events.ContainsKey(to) ? $"EV{to:0000} already exists."
+        : map.Events.Values.Any(other => other.Pages.Any(page => EventNumbers.Uses(page.Commands, map.Id, to, is2003))) ? $"Commands on this map already refer to EV{to:0000}." : null;
+
+    public static List<int> CommonEventsUsing(Database db, int map, int id, bool is2003) =>
+        [.. db.CommonEvents.Values.Where(ce => EventNumbers.Uses(ce.Commands, map, id, is2003)).Select(ce => ce.Id)];
+
+    public static List<int> MayUse(Map map, int id) => [.. map.Events.Values.Where(ev => ev.Pages.Exists(page => EventNumbers.MayUse(page.Commands, id))).Select(ev => ev.Id)];
+
+    public static List<int> LimitsCrossed(Map map, int from, int to) =>
+        [.. map.Events.Values.Where(ev => ev.Pages.Exists(page => EventNumbers.CrossesLimit(page.Commands, from, to))).Select(ev => ev.Id)];
+
+    public static List<EventChange> Renumber(Map map, MapEvent ev, int to, bool is2003, bool rename)
+    {
+        int from = ev.Id;
+        var changes = new List<EventChange> { new(map, from, ev.Clone(), null) };
+        var moved = ev.Clone(to);
+        if (rename) moved.Name = ev.NameFor(to);
+        map.Restore(from, null);
+        map.Restore(to, moved);
+        foreach (var other in map.Events.Values)
+        {
+            var before = other.Clone();
+            bool changed = false;
+            foreach (var page in other.Pages)
+                if (EventNumbers.Renumbered(page.Commands, map.Id, from, to, is2003) is { } list) (page.Commands, changed) = (list, true);
+            if (changed) map.Touch(other);
+            if (other.Id == to) changes.Add(new(map, to, null, other.Clone()));
+            else if (changed) changes.Add(new(map, other.Id, before, other.Clone()));
+        }
+        return changes;
+    }
+
     public static bool Fits(Map map, IReadOnlyCollection<MapEvent> events, int dx, int dy) =>
         Free(map, [.. events.Select(e => (e.X + dx, e.Y + dy))], events);
 
@@ -84,12 +118,12 @@ public static class MapEdits
 
     public static bool Pastes(Map map, IReadOnlyCollection<MapEvent> copied, int x, int y) => copied.Count > 0 && Free(map, Placed(copied, x, y));
 
-    public static List<EventChange> Paste(Map map, IReadOnlyList<MapEvent> copied, int x, int y)
+    public static List<EventChange> Paste(Map map, IReadOnlyList<MapEvent> copied, int x, int y, bool rename)
     {
         if (!Pastes(map, copied, x, y)) return [];
         var squares = Placed(copied, x, y);
         var changes = new List<EventChange>();
-        for (int i = 0; i < copied.Count; i++) changes.Add(Added(map, map.AddCopy(copied[i], squares[i].X, squares[i].Y)));
+        for (int i = 0; i < copied.Count; i++) changes.Add(Added(map, map.AddCopy(copied[i], squares[i].X, squares[i].Y, rename)));
         return changes;
     }
 
@@ -179,7 +213,8 @@ public static class MapEdits
         return changes;
     }
 
-    public static List<EventChange> Scatter(Map map, IReadOnlyList<MapEvent> copied, int cx, int cy, int copies, int within, Func<int, int, bool> standable, Random random)
+    public static List<EventChange> Scatter(Map map, IReadOnlyList<MapEvent> copied, int cx, int cy, int copies, int within, Func<int, int, bool> standable, Random random,
+                                            bool rename)
     {
         var room = new List<(int X, int Y)>();
         for (int y = Math.Max(0, cy - within); y <= Math.Min(map.Height - 1, cy + within); y++)
@@ -192,7 +227,7 @@ public static class MapEdits
             var (x, y) = room[at];
             (room[at], room[^1]) = (room[^1], room[at]);
             room.RemoveAt(room.Count - 1);
-            changes.Add(Added(map, map.AddCopy(copied[random.Next(copied.Count)], x, y)));
+            changes.Add(Added(map, map.AddCopy(copied[random.Next(copied.Count)], x, y, rename)));
         }
         return changes;
     }
@@ -333,7 +368,7 @@ public static class MapEdits
     public static EventChange? PlaceTemplate(Map map, byte[] template, int x, int y)
     {
         if (!Free(map, x, y) || map.AddFromBytes(template, x, y) is not { } ev) return null;
-        if (ev.Name.Length == 6 && ev.Name.StartsWith("EV", StringComparison.Ordinal) && ev.Name[2..].All(char.IsAsciiDigit)) ev.Name = $"EV{ev.Id:0000}";
+        if (ev.Name.Length == 6 && ev.Name.StartsWith("EV", StringComparison.Ordinal) && ev.Name[2..].All(char.IsAsciiDigit)) ev.Name = MapEvent.DefaultName(ev.Id);
         return Added(map, ev);
     }
 }

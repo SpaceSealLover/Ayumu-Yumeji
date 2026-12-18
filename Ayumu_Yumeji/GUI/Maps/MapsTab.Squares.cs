@@ -35,16 +35,17 @@ internal sealed partial class MapsTab
         foreach (var ev in here)
             if (ev != onSquare && ImGui.MenuItem($"Select {EventLabel(ev)}##select{ev.Id}")) Select(ev.Id);
 
-        string chosen = onSquare != null && _chosen.Count > 1 ? Words.Counted(_chosen.Count, "event") : "event", copied = _eventClip.Length > 1 ? Words.Counted(_eventClip.Length, "event") : "event";
+        var clipped = CopiedEvents?.Events ?? [];
+        string chosen = onSquare != null && _chosen.Count > 1 ? Words.Counted(_chosen.Count, "event") : "event", copied = clipped.Length > 1 ? Words.Counted(clipped.Length, "event") : "event";
         if (ImGui.MenuItem("New event", "", false, free && !Locked)) NewEvent(map, x, y);
         if (ImGui.MenuItem($"Cut {chosen}###cut_events", "Ctrl+X", false, onSquare != null && !Locked)) CutEvents(map);
         if (ImGui.MenuItem($"Copy {chosen}###copy_events", "Ctrl+C", false, onSquare != null)) CopyEvents(map);
-        if (ImGui.MenuItem($"Paste {copied}###paste_events", "Ctrl+V", false, !Locked && MapEdits.Pastes(map, _eventClip, x, y))) PasteEvents(map, (x, y));
-        if (ImGui.MenuItem(_eventClip.Length > 1 ? "Scatter copies of the copied events...###scatter" : "Scatter copies of the copied event...###scatter", "", false,
-                _eventClip.Length > 0 && !Locked))
+        if (ImGui.MenuItem($"Paste {copied}###paste_events", "Ctrl+V", false, !Locked && MapEdits.Pastes(map, clipped, x, y))) PasteEvents(map, (x, y));
+        if (ImGui.MenuItem(clipped.Length > 1 ? "Scatter copies of the copied events...###scatter" : "Scatter copies of the copied event...###scatter", "", false,
+                clipped.Length > 0 && !Locked))
             (_scatterAt, _openScatter) = ((x, y), true);
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            WrappedTooltip(_eventClip.Length > 1 ? "Places copies of the copied events on random free squares around this one. Each copy is one of them, picked at random."
+            WrappedTooltip(clipped.Length > 1 ? "Places copies of the copied events on random free squares around this one. Each copy is one of them, picked at random."
                 : "Places copies of the copied event on random free squares around this one.");
         var templates = Templates();
         if (ImGui.BeginMenu("Place a template", free && templates.Length > 0 && !Locked))

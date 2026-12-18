@@ -513,24 +513,45 @@ internal sealed partial class MapsTab
 
     private void Revert(Game game)
     {
-        if (_doc is not { } doc) return;
+        if (Reread(game) is { } id) work.Log.Log($"Map {id:0000} was reverted to its saved file.");
+    }
+
+    private int? Reread(Game game)
+    {
+        if (_doc is not { } doc) return null;
         int id = doc.Map.Id;
         Map map;
         try { map = game.LoadMap(id); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException)
         {
             work.Log.LogError($"Could not read map {id:0000} again: {ex.Message}");
-            return;
+            return null;
         }
         _unsaved.Remove(id);
+        _kept.Remove(id);
         TakeBackStarts(game, doc);
         Deselect();
         _doc = new Doc(map);
         _stroking = false;
         _strokeOld.Clear();
         Rebuild(game, map);
-        work.Log.Log($"Map {id:0000} was reverted to its saved file.");
+        return id;
     }
+
+    public void Frame()
+    {
+        ApplyLeftHead();
+        if (!work.Looking || work.Game is not { } game || !ReferenceEquals(_sceneGame, game)) return;
+        foreach (var doc in _unsaved.Values)
+            if (!ReferenceEquals(doc, _doc)) work.ChangedOutside(doc.Map.Path, doc.Map.Stamp, FileStamp.Of(doc.Map.Path, doc.Map.Under), dirty: true);
+        if (_doc is not { } open || !work.ChangedOutside(open.Map.Path, open.Map.Stamp, FileStamp.Of(open.Map.Path, open.Map.Under), open.Map.Dirty)) return;
+        string path = open.Map.Path;
+        if (Reread(game) is not { } id) return;
+        work.LogReloaded(path);
+        work.Reindex([id]);
+    }
+
+    private static bool UpToDate(Doc doc) => FileStamp.Of(doc.Map.Path, doc.Map.Under) == doc.Map.Stamp;
 
     private void Rebuild(Game game, Map map)
     {

@@ -120,7 +120,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
         if (floating)
         {
             Vector2 min = ImGui.GetCursorScreenPos();
-            _floatingPane.Place(ref settings.ExplorerPaneFloat, min, min + ImGui.GetContentRegionAvail(), new Vector2(pane, Em(8f)), settings.ExplorerPaneWidth);
+            _floatingPane.Place(ref settings.ExplorerPaneFloat, ref settings.ExplorerPaneStuck, settings.ExplorerPaneWidth, min, min + ImGui.GetContentRegionAvail(), new Vector2(pane, Em(8f)));
         }
         DrawCanvas(graph, floating ? [_floatingPane.Rect] : []);
         ImGui.EndChild();
@@ -133,7 +133,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
             DrawTabs(game, graph);
             ImGui.EndChild();
         }
-        else if (_floatingPane.Begin(ref settings.ExplorerPaneFloat))
+        else if (_floatingPane.Begin(ref settings.ExplorerPaneFloat, settings.ExplorerPaneStuck, ref settings.ExplorerPaneWidth))
         {
             DrawTabs(game, graph);
             _floatingPane.End();

@@ -45,20 +45,19 @@ public sealed partial class GameIndex
         private EventCommand[] _list = [];
         private Flow? _flow;
 
-        private Flow Flows() => _flow ??= new Flow(_list);
+        private Flow Flows() => _flow ??= new Flow(_list, shared.ManiacLoops);
 
         private sealed class Flow
         {
             public readonly Dictionary<int, int> Labels = [], LoopEnds = [], LoopStarts = [];
             public readonly HashSet<int> Back = [];
             public readonly Dictionary<int, Snapshot> Ahead = [];
-            private readonly int[] _ends;
+            private readonly EventCommand[] _list;
+            private readonly bool _maniac;
 
-            public Flow(EventCommand[] list)
+            public Flow(EventCommand[] list, bool maniac)
             {
-                _ends = new int[list.Length + 1];
-                _ends[list.Length] = -1;
-                for (int i = list.Length - 1; i >= 0; i--) _ends[i] = list[i].Code == Cmd.EndLoop ? i : _ends[i + 1];
+                (_list, _maniac) = (list, maniac);
                 for (int i = 0; i < list.Length; i++)
                     if (list[i].Code == Cmd.Label) Labels.TryAdd(list[i].Arg(0), i);
                     else if (list[i].Code == Cmd.EndLoop)
@@ -73,8 +72,7 @@ public sealed partial class GameIndex
                     if (list[i].Code == Cmd.JumpToLabel && Labels.TryGetValue(list[i].Arg(0), out int label) && label <= i) Back.Add(label);
             }
 
-            // Break Loop continues after the next Repeat Above, whichever loop that is. -1 means the event ends there.
-            public int AfterBreak(int line) => _ends[Math.Min(line + 1, _ends.Length - 1)] is int end and >= 0 ? end + 1 : -1;
+            public int AfterBreak(int line) => CommandRules.BreakTarget(_list, line, _maniac) is >= 0 and var end ? end + 1 : -1;
         }
 
         private sealed record Snapshot(Dictionary<int, (Numbers? Maps, int Variable)> Held, Run[] Runs);

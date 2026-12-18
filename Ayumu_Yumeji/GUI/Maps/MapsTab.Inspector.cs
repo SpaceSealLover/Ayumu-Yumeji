@@ -20,11 +20,14 @@ internal sealed partial class MapsTab
     private readonly CommandListView _commands = new();
     private string _eventFilter = "", _eventFilterApplied = "\0";
     private List<MapEvent>? _eventRows;
-    private int _eventMost;
+    private int _eventMost, _chosenMost;
+    private readonly List<MapEvent> _chosenRows = [];
     private int _markLine = -1;
     private MapEvent? _headEvent, _pagesOf;
     private (int X, int Y) _headAt;
-    private string _headName = "", _headPlace = "";
+    private string _headName = "", _headProblem = "";
+    private int _headNumber, _headX, _headY, _headEditFrame;
+    private (Map Map, MapEvent Event, int Number, int X, int Y)? _headEdit;
     private EventPage? _pagesActive, _pagesShown;
     private readonly List<string> _pageLabels = [];
     private readonly ButtonStrip _pageStrip = new();
@@ -91,6 +94,7 @@ internal sealed partial class MapsTab
             return;
         }
         Names(game);
+        float bar = ImGui.GetContentRegionAvail().X;
         if (!ImGui.BeginTabBar("##inspector_tabs")) return;
         string? asked = _tabAsked;
         _tabAsked = null;
@@ -119,13 +123,15 @@ internal sealed partial class MapsTab
             ImGui.EndTabItem();
         }
         var area = PickedArea(game, map);
-        if (Tab(area != null ? "Area###map_pane" : "Map###map_pane", MapTab, asked))
+        string mapLabel = area != null ? "Area###map_pane" : "Map###map_pane";
+        if (Tab(mapLabel, MapTab, asked))
         {
             shown = MapTab;
             if (area != null) DrawAreaInfo(game, map, area);
             else DrawMapInfo(game, map);
             ImGui.EndTabItem();
         }
+        TabGap(bar, EventTab, _eventsLabel, TilesTab, mapLabel, ConditionsTab);
         if (Tab(ConditionsTab, ConditionsTab, asked))
         {
             shown = ConditionsTab;
@@ -139,6 +145,34 @@ internal sealed partial class MapsTab
         else if (shown is EventTab or EventsTab && _layer != EditLayer.Events) SetLayer(EditLayer.Events);
     }
 
+    private static bool HeadNumber(ref OptionRow row, string label, string id, ref int value, ref bool active)
+    {
+        float inner = ImGui.GetStyle().ItemInnerSpacing.X;
+        row.Place(TextWidth(label) + inner + ShortNumberWidth);
+        ImGui.AlignTextToFramePadding();
+        ColoredText(Gray, label);
+        ImGui.SameLine(0, inner);
+        ImGui.SetNextItemWidth(ShortNumberWidth);
+        ImGui.InputInt(id, ref value, 0, 0);
+        active |= ImGui.IsItemActive();
+        return ImGui.IsItemDeactivatedAfterEdit();
+    }
+
+    private string ApplyHead(Map map, MapEvent ev, int number, int x, int y)
+    {
+        if ((x, y) != (ev.X, ev.Y) && !MoveEvents(map, [ev], x - ev.X, y - ev.Y)) return $"({x}, {y}) is taken or outside the map.";
+        return RenumberEvent(map, ev, number) ?? "";
+    }
+
+    private void ApplyLeftHead()
+    {
+        if (_headEdit is not { } edit || _headEditFrame >= ImGui.GetFrameCount() - 1) return;
+        _headEdit = null;
+        var (map, ev, number, x, y) = edit;
+        if (ReferenceEquals(_doc?.Map, map) && map.Events.TryGetValue(ev.Id, out var now) && ReferenceEquals(now, ev) && ApplyHead(map, ev, number, x, y) is { Length: > 0 } problem)
+            work.Log.LogWarning($"EV{ev.Id:0000} on map {map.Id:0000}: {problem}");
+    }
+
     private static EventPage? PageNumbered(MapEvent ev, int number)
     {
         foreach (var page in ev.Pages)
@@ -148,6 +182,11 @@ internal sealed partial class MapsTab
 
     private void DrawEvent(Game game, Map map)
     {
+        if (_chosen.Count > 1)
+        {
+            DrawChosen(map);
+            return;
+        }
         if (!map.Events.TryGetValue(_selected, out var ev))
         {
             ImGui.PushTextWrapPos(0f);
@@ -161,25 +200,39 @@ internal sealed partial class MapsTab
         if (_headEvent != ev || _headAt != (ev.X, ev.Y))
         {
             (_headEvent, _headAt) = (ev, (ev.X, ev.Y));
-            _headName = ev.Name;
-            _headPlace = $"EV{ev.Id:0000} at ({ev.X}, {ev.Y})";
+            (_headName, _headProblem) = (ev.Name, "");
         }
-        float beside = style.ItemSpacing.X + TextWidth(_headPlace) + style.ItemSpacing.X + ButtonWidth("Center");
+        if (!ReferenceEquals(_headEdit?.Event, ev)) (_headNumber, _headX, _headY) = (ev.Id, ev.X, ev.Y);
+        float inner = style.ItemInnerSpacing.X, gap = style.ItemSpacing.X;
+        float beside = gap + TextWidth("EV") + TextWidth("X") + TextWidth("Y") + inner * 3f + ShortNumberWidth * 3f + gap * 3f + ButtonWidth("Center");
         bool oneLine = ImGui.GetContentRegionAvail().X - beside >= Em(11f);
         ImGui.SetNextItemWidth(oneLine ? -beside : Fill);
         ImGui.BeginDisabled(Locked);
+        ImGui.PushID(ev.Id);
         if (InputHint("##event_name", "Name", ref _headName, 256) && _headName != ev.Name)
         {
             var before = ev.Clone();
             ev.Name = _headName;
             Commit(map, ev, before);
         }
-        ImGui.EndDisabled();
         if (oneLine) ImGui.SameLine();
-        ImGui.AlignTextToFramePadding();
-        ColoredText(Gray, _headPlace);
-        ImGui.SameLine();
+        var row = new OptionRow(gap);
+        bool typing = false;
+        bool applied = HeadNumber(ref row, "EV", "##event_number", ref _headNumber, ref typing) | HeadNumber(ref row, "X", "##event_x", ref _headX, ref typing) |
+                       HeadNumber(ref row, "Y", "##event_y", ref _headY, ref typing);
+        ImGui.PopID();
+        ImGui.EndDisabled();
+        if (applied) _headProblem = ApplyHead(map, ev, _headNumber, _headX, _headY);
+        _headEdit = typing ? (map, ev, _headNumber, _headX, _headY) : null;
+        if (typing) _headEditFrame = ImGui.GetFrameCount();
+        row.Right(ButtonWidth("Center"));
         if (ImGui.Button("Center")) CenterOn(ev);
+        if (_headProblem.Length > 0)
+        {
+            ImGui.PushTextWrapPos(0f);
+            ColoredText(Yellow, _headProblem);
+            ImGui.PopTextWrapPos();
+        }
 
         if (ev.Pages.Count == 0)
         {
@@ -192,7 +245,6 @@ internal sealed partial class MapsTab
         var active = PageRules.Active(ev, work.Pages, game.Database.Is2003);
         var page = PageNumbered(ev, _selectedPage) ?? active ?? ev.Pages[0];
 
-        float inner = style.ItemInnerSpacing.X;
         static float PageButtons(bool named) =>
             Glyphs.Width("New page", Glyph.Add, named) + Glyphs.Width("Copy page", Glyph.Copy, named) + Glyphs.Width("Paste page", Glyph.Paste, named) +
             Glyphs.Width("Delete page", Glyph.Delete, named) + ImGui.GetStyle().ItemInnerSpacing.X * 3f;
@@ -239,15 +291,11 @@ internal sealed partial class MapsTab
         if (Glyphs.Button("New page", Glyph.Add, name: named, small: true)) AddPage(map, ev, page, copy: false);
         ImGui.EndDisabled();
         buttons.Place(Glyphs.Width("Copy page", Glyph.Copy, named));
-        if (Glyphs.Button("Copy page", Glyph.Copy, name: named, small: true)) _pageClip = page.Clone();
+        if (Glyphs.Button("Copy page", Glyph.Copy, name: named, small: true) && work.Game is { } source) Clips.Put(EventClip.CopyPage(source, map, page));
         buttons.Place(Glyphs.Width("Paste page", Glyph.Paste, named));
-        ImGui.BeginDisabled(Locked || _pageClip == null);
-        if (Glyphs.Button("Paste page", Glyph.Paste, name: named, small: true) && _pageClip != null)
-        {
-            var before = ev.Clone();
-            _selectedPage = map.AddPage(ev, page, _pageClip.Clone()).Number;
-            Commit(map, ev, before, merge: false);
-        }
+        var copiedPage = Clips.Held(EventClip.PageKind, EventClip.Of);
+        ImGui.BeginDisabled(Locked || copiedPage == null);
+        if (Glyphs.Button("Paste page", Glyph.Paste, name: named, small: true) && copiedPage != null) PastePage(map, ev, page, copiedPage);
         ImGui.EndDisabled();
         buttons.Place(Glyphs.Width("Delete page", Glyph.Delete, named));
         ImGui.BeginDisabled(Locked || ev.Pages.Count <= 1);
@@ -297,6 +345,7 @@ internal sealed partial class MapsTab
         _commands.Changed ??= ApplyCommands;
         _commands.Events ??= EventNames;
         _commandsOn = (map, ev, page);
+        _commands.Own = ev.Id;
         _commands.Set(page.Commands, text, work, map.Id);
         if (work.Asks.Take(out CommandAsk asked)) _commands.Edit(asked.Line);
         if (_markLine >= 0)
@@ -381,7 +430,20 @@ internal sealed partial class MapsTab
     private static readonly string[] Frequencies = ["1", "2", "3", "4", "5", "6", "7", "8"];
     private static readonly string[] ScrollTypes = ["No loop", "Loop vertically", "Loop horizontally", "Both loop"];
 
-    private static EventPage? _pageClip;
+    private void PastePage(Map map, MapEvent ev, EventPage after, EventClip clip)
+    {
+        if (work.Game is not { } game) return;
+        var (lost, lacks) = (new List<string>(), new List<string>());
+        if (clip.For(game, lost, lacks) is not [{ Pages: [var pasted, ..] }, ..])
+        {
+            work.LogUnpasted("page");
+            return;
+        }
+        var before = ev.Clone();
+        _selectedPage = map.AddPage(ev, after, pasted).Number;
+        Commit(map, ev, before, merge: false);
+        work.LogPasted("page", lost, lacks);
+    }
 
     private static void Trailing(string text)
     {
@@ -467,7 +529,7 @@ internal sealed partial class MapsTab
         int trigger = page.Trigger, layer = page.Layer, animation = page.AnimationType, moveType = page.MoveType,
             speed = Math.Clamp(page.MoveSpeed, 1, 6) - 1, frequency = Math.Clamp(page.MoveFrequency, 1, 8) - 1;
         bool noOverlap = page.NoOverlap, set = false;
-        if (BeginFacts("##page_form"))
+        if (BeginFacts("##page_form", PageLabel))
         {
             FactName("Movement type", framed: true);
             ImGui.SetNextItemWidth(Fill);
@@ -682,6 +744,7 @@ internal sealed partial class MapsTab
             Commit(map, ev, before, merge: false);
             return;
         }
+        DrawFrameChoice(map, ev, page);
         if (scene.Sheet(page.CharSet) is not { } sheet)
         {
             ColoredText(Gray, $"CharSet\\{page.CharSet} is missing or can't be read.");
@@ -720,6 +783,33 @@ internal sealed partial class MapsTab
         }
     }
 
+    private void DrawFrameChoice(Map map, MapEvent ev, EventPage page)
+    {
+        int direction = Math.Clamp(page.Direction, 0, 3), step = Math.Clamp(page.Pattern, 0, 2);
+        ImGui.BeginDisabled(Locked);
+        if (BeginFacts("##frame_form", PageLabel))
+        {
+            FactName("Direction", framed: true);
+            ImGui.SetNextItemWidth(Fill);
+            bool turned = Pick("##direction", ref direction, EventPage.DirectionNames);
+            FactName("Pattern", framed: true);
+            ImGui.SetNextItemWidth(Fill);
+            turned |= Pick("##pattern", ref step, EventPage.PatternNames);
+            EndFacts();
+            if (turned && !Locked)
+            {
+                var before = ev.Clone();
+                (page.Direction, page.Pattern) = (direction, step);
+                Commit(map, ev, before, merge: false);
+            }
+        }
+        ImGui.EndDisabled();
+    }
+
+    private static readonly string[] PageLabels = ["Movement type", "Frequency", "Trigger", "Priority", "Animation type", "Movement speed", "Direction", "Pattern"];
+
+    private static float PageLabel => PageLabels.Max(TextWidth);
+
     private static void Frame(ImDrawListPtr dl, Vector2 min, Vector2 size, uint color)
     {
         Vector2 max = min + size;
@@ -745,11 +835,31 @@ internal sealed partial class MapsTab
                 e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) || e.Id.ToString("0000").Contains(filter, StringComparison.Ordinal))];
             _eventMost = map.Events.Count == 0 ? 0 : map.Events.Keys.Max();
         }
-        var rows = _eventRows;
-        if (!ImGui.BeginTable(NumberedTable("##event_table", _eventMost), 4, Grid | ImGuiTableFlags.ScrollY)) return;
+        DrawEventTable(map, _eventRows, fresh, NumberedTable("##event_table", _eventMost), _eventMost);
+    }
+
+    private void DrawChosen(Map map)
+    {
+        bool fresh = _chosenRows.Count != _chosen.Count ||
+                     !_chosenRows.TrueForAll(ev => _chosen.Contains(ev.Id) && map.Events.TryGetValue(ev.Id, out var now) && ReferenceEquals(now, ev));
+        if (fresh)
+        {
+            _chosenRows.Clear();
+            _chosenRows.AddRange(Chosen(map));
+            _chosenMost = _chosenRows.Count == 0 ? 0 : _chosenRows.Max(ev => ev.Id);
+        }
+        ImGui.PushTextWrapPos(0f);
+        ColoredText(Gray, $"{_chosen.Count} events selected");
+        ImGui.PopTextWrapPos();
+        DrawEventTable(map, _chosenRows, fresh, NumberedTable("##chosen_table", _chosenMost), _chosenMost);
+    }
+
+    private void DrawEventTable(Map map, List<MapEvent> rows, bool fresh, string id, int most)
+    {
+        if (!ImGui.BeginTable(id, 4, Grid | ImGuiTableFlags.ScrollY)) return;
         ImGui.TableSetupScrollFreeze(0, 1);
         string side = (FileLimits.MapSide - 1).ToString();
-        NumberColumn("No.", _eventMost);
+        NumberColumn("No.", most);
         ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch);
         TextColumn("At", TextWidth(Id(side, ", ", side)));
         TextColumn("Pages", TextWidth("00"));
@@ -1069,19 +1179,27 @@ internal sealed partial class MapsTab
     }
 
     private (int Node, int Line) _encounterPicked = (0, -1);
-    private int _encounterClip;
+    private static EncounterClip? CopiedEncounter => Clips.Held(EncounterClip.Kind, EncounterClip.Of);
+
+    private void CopyEncounter(int troop)
+    {
+        if (work.Game is { } game) Clips.Put(EncounterClip.Copy(game, troop));
+    }
 
     private void CutEncounter(IReadOnlyList<int> met, int line, out List<int> to)
     {
-        _encounterClip = met[line];
+        CopyEncounter(met[line]);
         to = [.. met];
         to.RemoveAt(line);
     }
 
-    private List<int> PastedEncounter(IReadOnlyList<int> met, int line)
+    private List<int>? PastedEncounter(IReadOnlyList<int> met, int line)
     {
+        if (work.Game is not { } game || CopiedEncounter is not { } clip) return null;
+        var lacks = new List<string>();
         List<int> to = [.. met];
-        to.Insert(line, _encounterClip);
+        to.Insert(line, clip.For(game, lacks));
+        work.LogPasted("encounter", [], lacks);
         return to;
     }
 
@@ -1114,8 +1232,8 @@ internal sealed partial class MapsTab
             if (ImGui.BeginPopupContextItem("##encounter_menu"))
             {
                 if (ImGui.MenuItem("Cut", "Ctrl+X")) CutEncounter(met, i, out to);
-                if (ImGui.MenuItem("Copy", "Ctrl+C")) _encounterClip = troop;
-                if (ImGui.MenuItem("Paste", "Ctrl+V", false, _encounterClip > 0)) to = PastedEncounter(met, i);
+                if (ImGui.MenuItem("Copy", "Ctrl+C")) CopyEncounter(troop);
+                if (ImGui.MenuItem("Paste", "Ctrl+V", false, CopiedEncounter != null)) to = PastedEncounter(met, i);
                 ImGui.EndPopup();
             }
             ImGui.SameLine(0, inner);
@@ -1135,7 +1253,7 @@ internal sealed partial class MapsTab
         if (ImGui.BeginPopupContextItem("##encounter_end_menu"))
         {
             _encounterPicked = (info.Id, -1);
-            if (ImGui.MenuItem("Paste", "Ctrl+V", false, _encounterClip > 0)) to = PastedEncounter(met, met.Count);
+            if (ImGui.MenuItem("Paste", "Ctrl+V", false, CopiedEncounter != null)) to = PastedEncounter(met, met.Count);
             ImGui.EndPopup();
         }
         var io = ImGui.GetIO();
@@ -1145,8 +1263,8 @@ internal sealed partial class MapsTab
             int line = _encounterPicked.Line;
             bool onLine = line >= 0 && line < met.Count;
             if (onLine && ImGui.IsKeyPressed(ImGuiKey.X, false)) CutEncounter(met, line, out to);
-            else if (onLine && ImGui.IsKeyPressed(ImGuiKey.C, false)) _encounterClip = met[line];
-            else if (ImGui.IsKeyPressed(ImGuiKey.V, false) && _encounterClip > 0) to = PastedEncounter(met, onLine ? line : met.Count);
+            else if (onLine && ImGui.IsKeyPressed(ImGuiKey.C, false)) CopyEncounter(met[line]);
+            else if (ImGui.IsKeyPressed(ImGuiKey.V, false) && CopiedEncounter != null) to = PastedEncounter(met, onLine ? line : met.Count);
         }
         if (ImGui.BeginPopup("##add_troop"))
         {

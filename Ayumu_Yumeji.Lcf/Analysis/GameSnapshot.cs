@@ -67,13 +67,14 @@ public sealed class GameSnapshot
     public string? RtpFolder { get; }
     public Encoding Encoding { get; }
     public bool Is2003 { get; }
+    public bool ManiacLoops { get; }
     public Dictionary<int, string> MapFiles { get; }
     public TreeView Tree { get; }
     public DatabaseView Database { get; }
 
     private GameSnapshot(Game game)
     {
-        (Folder, Layers, RtpFolder, Encoding, Is2003) = (game.Folder, game.Layers, game.RtpFolder, game.Encoding, game.Database.Is2003);
+        (Folder, Layers, RtpFolder, Encoding, Is2003, ManiacLoops) = (game.Folder, game.Layers, game.RtpFolder, game.Encoding, game.Database.Is2003, game.Runtime.ManiacLoops);
         MapFiles = new Dictionary<int, string>(game.MapFiles);
         Tree = new TreeView(game.Tree);
         Database = new DatabaseView(game.Database);

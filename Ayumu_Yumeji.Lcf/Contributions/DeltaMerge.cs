@@ -398,8 +398,8 @@ public sealed class DeltaMerge
     {
         if (_game.ReadOnly) throw new ReadOnlyGameException();
         Number();
-        foreach (var (path, stamp) in new[] { (_game.Database.Path, _game.Database.Stamp), (_game.Tree.Path, _game.Tree.Stamp) })
-            if (FileStamp.Of(path) != stamp) throw new FileChangedException(path, deleted: stamp.Exists && !File.Exists(path));
+        foreach (var (path, under, stamp) in new[] { (_game.Database.Path, _game.Database.Under, _game.Database.Stamp), (_game.Tree.Path, _game.Tree.Under, _game.Tree.Stamp) })
+            if (FileStamp.Of(path, under) is var now && now != stamp) throw new FileChangedException(path, deleted: stamp.Exists && !now.Exists);
         static bool Doing(DeltaItem item) => item.Action is DeltaAction.Take or DeltaAction.Renumber or DeltaAction.Update;
         if (_items.Concat(_settled).Where(i => Doing(i) && i.Change.Part != DeltaChange.FilePart).GroupBy(i => (Group(i.Change) ?? i.Change.Part, i.To))
                   .FirstOrDefault(g => g.Count() > 1) is { } twice)
@@ -501,9 +501,9 @@ internal sealed partial class Renumbering(Dictionary<string, Dictionary<int, int
         ParamKind.CommonEvent => "common", ParamKind.Place => "map", _ => null,
     };
 
-    private static string Group(ExpressionKind kind) => kind switch
+    private static string? Group(ExpressionKind kind) => kind switch
     {
-        ExpressionKind.Variable => "variables", ExpressionKind.Switch => "switches", ExpressionKind.Actor => "actors", _ => "items",
+        ExpressionKind.Variable => "variables", ExpressionKind.Switch => "switches", ExpressionKind.Actor => "actors", ExpressionKind.Item => "items", _ => null,
     };
 
     private static string? Group(string of) => of switch
@@ -564,7 +564,7 @@ internal sealed partial class Renumbering(Dictionary<string, Dictionary<int, int
         return copy == null && ReferenceEquals(text, c.RawText) ? c : new EventCommand(c.Code, c.Indent, text, copy ?? args);
     }
 
-    private int Expression(ExpressionKind kind, int id) => Get(Group(kind), id);
+    private int Expression(ExpressionKind kind, int id) => Group(kind) is { } group ? Get(group, id) : id;
 
     private string? Decoded(byte[] raw)
     {
@@ -752,7 +752,7 @@ internal sealed partial class Renumbering(Dictionary<string, Dictionary<int, int
             Switches.UnionWith(uses.ReadSwitches);
             Switches.UnionWith(uses.WriteSwitches);
             foreach (var kind in uses.ByNumber)
-                _all.TryAdd(Group(kind), $"The delta reaches {Plural(Group(kind))} through a number worked out in an expression");
+                if (Group(kind) is { } group) _all.TryAdd(group, $"The delta reaches {Plural(group)} through a number worked out in an expression");
         }
 
         public void Scan(EventCommand[] list)

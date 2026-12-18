@@ -7,14 +7,77 @@ public enum ScriptReplace { Text, Switches, Variables, Pictures, Labels, Actors,
 
 public static partial class CommandScript
 {
-    public static string Replace(string text, ScriptReplace kind, string find, string with, bool is2003, out int count, out string problem)
+    public static EventCommand[]? ReplaceIn(IReadOnlyList<EventCommand> commands, Func<int, bool> chosen, ScriptReplace kind, string find, string with,
+                                            Encoding encoding, bool is2003, out string problem)
+    {
+        if (kind == ScriptReplace.Text) return ReplaceText(commands, chosen, find, with, encoding, out problem);
+        var owners = new List<int>();
+        var text = new StringBuilder();
+        foreach (var (line, command) in Written(commands, encoding))
+            foreach (string piece in line.Split('\n'))
+            {
+                owners.Add(command);
+                text.Append(piece).Append('\n');
+            }
+        string written = text.ToString(), replaced = Replace(written, kind, find, with, is2003, out _, out problem, line => line < owners.Count && chosen(owners[line]));
+        if (problem.Length > 0) return null;
+        var (read, before) = (Read(replaced, encoding), Read(written, encoding).Problems);
+        bool kept = read.Problems.All(before.Contains) && read.Commands.Length == commands.Count;
+        for (int i = 0; kept && i < read.Commands.Length; i++)
+        {
+            var (now, was) = (read.Commands[i], commands[i]);
+            kept = chosen(i) ? now.Code == was.Code && now.Indent == was.Indent && now.RawText.AsSpan().SequenceEqual(was.RawText) : now.Same(was);
+        }
+        if (kept) return read.Commands;
+        problem = "That would change more than numbers in the chosen commands.";
+        return null;
+    }
+
+    private static EventCommand[]? ReplaceText(IReadOnlyList<EventCommand> commands, Func<int, bool> chosen, string find, string with, Encoding encoding, out string problem)
+    {
+        problem = "";
+        if (find.Length == 0) return null;
+        var replaced = commands.ToArray();
+        int count = 0;
+        for (int i = 0; i < replaced.Length; i++)
+        {
+            var command = replaced[i];
+            if (!chosen(i) || command.RawText.Length == 0 || !Survives(command.RawText, encoding)) continue;
+            string text = encoding.GetString(command.RawText);
+            int found = Matches(text, find);
+            if (found == 0) continue;
+            string changed = text.Replace(find, with, StringComparison.Ordinal);
+            byte[] raw = encoding.GetBytes(changed);
+            if (encoding.GetString(raw) != changed)
+            {
+                problem = $"With has characters that the game's code page ({encoding.CodePage}) can't store.";
+                return null;
+            }
+            replaced[i] = new EventCommand(command.Code, command.Indent, raw, command.Args);
+            count += found;
+        }
+        if (count > 0) return replaced;
+        problem = "Nothing matched.";
+        return null;
+    }
+
+    private static int Matches(string text, string find) => (text.Length - text.Replace(find, "", StringComparison.Ordinal).Length) / find.Length;
+
+    public static string Replace(string text, ScriptReplace kind, string find, string with, bool is2003, out int count, out string problem, Func<int, bool>? inside = null)
     {
         (count, problem) = (0, "");
+        string[] lines = text.Split('\n');
         if (kind == ScriptReplace.Text)
         {
             if (find.Length == 0) return text;
-            count = (text.Length - text.Replace(find, "", StringComparison.Ordinal).Length) / find.Length;
-            return text.Replace(find, with, StringComparison.Ordinal);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (inside?.Invoke(i) == false || !lines[i].Contains(find, StringComparison.Ordinal)) continue;
+                count += Matches(lines[i], find);
+                lines[i] = lines[i].Replace(find, with, StringComparison.Ordinal);
+            }
+            if (count == 0) problem = "Nothing matched.";
+            return string.Join('\n', lines);
         }
         if (Finding().Match(Squeezed(find)) is not { Success: true } finding)
         {
@@ -31,9 +94,9 @@ public static partial class CommandScript
             problem = name.Length > 0 ? $"Replace with takes numbers, + - * / %, brackets and {name}." : "Replace with takes numbers, + - * / % and brackets.";
             return text;
         }
-        string[] lines = text.Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {
+            if (inside?.Invoke(i) == false) continue;
             var (named, _, spans) = Pieces(lines[i]);
             bool step = named.Equals(Step, StringComparison.OrdinalIgnoreCase);
             if (!CodeOf.TryGetValue(named, out int code) && !step) continue;

@@ -64,7 +64,7 @@ dotnet build Ayumu_Yumeji.sln -c Release
 
 - [EasyRPG](https://easyrpg.org/): [liblcf](https://github.com/EasyRPG/liblcf) for how the RPG Maker files are laid out, [EasyRPG Player](https://easyrpg.org/player/) for playtesting, and [EasyRPG Editor](https://easyrpg.org/editor/), whose project files it opens and makes.
 - The Maniac Patch by BingShan and [jetrotal's command reference](https://jetrotal.github.io/CSA/), for how the Maniac Patch's commands are laid out.
-- TkoolBridge by すっぴぃ, whose TKcode the "As TKcode" view reads and writes.
+- [TkoolBridge](http://suppy.bob.buttobi.net/tool/tb.html) by すっぴぃ, whose TKcode the "As TKcode" view reads and writes.
 - [Yume 2kki Explorer](https://explorer.yume.wiki/) ([source](https://github.com/Flashfyre/Yume-2kki-Explorer)), which the Explorer is modelled on.
 - The screenshots show [Yume 2kki](https://wikiwiki.jp/yumenikki-g3/), [.flow](https://lolrust.site/game/dotflow/) and [OFF](http://gaarabis.free.fr/?catid=1).
 

@@ -14,6 +14,10 @@ public readonly record struct FileStamp(long Length, DateTime WrittenUtc)
         return info.Exists ? new FileStamp(info.Length, info.LastWriteTimeUtc) : None;
     }
 
+    public static FileStamp Of(string path, string? under) => Of(ReadFrom(path, under));
+
+    public static string ReadFrom(string path, string? under) => under == null || File.Exists(path) ? path : under;
+
     public static byte[] Read(string path, out FileStamp stamp)
     {
         using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -92,11 +96,11 @@ public static class SafeWrite
     public static Written Over(string path, string? under, byte[] bytes, int keep, FileStamp? expected)
     {
         if (under == null) return Write(path, bytes, keep, expected);
-        if (expected is { } was && FileStamp.Of(path) is var now && now != was) throw new FileChangedException(path, deleted: was.Exists && !now.Exists);
+        if (expected is { } was && FileStamp.Of(path, under) is var now && now != was) throw new FileChangedException(path, deleted: was.Exists && !now.Exists);
         if (Same(under, bytes))
         {
             if (File.Exists(path)) File.Delete(path);
-            return new Written(null, FileStamp.None);
+            return new Written(null, FileStamp.Of(under));
         }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         return Write(path, bytes, keep: 0);

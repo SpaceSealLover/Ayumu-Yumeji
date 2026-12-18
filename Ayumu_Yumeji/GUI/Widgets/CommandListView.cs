@@ -10,7 +10,7 @@ internal sealed partial class CommandListView
 {
     private EventCommand[] _commands = [];
     private string[] _lines = [], _numbers = [];
-    private string?[] _unrun = [];
+    private string?[] _unrun = [], _warnings = [];
     private CommandKind[] _kinds = [];
     private CommandText? _text;
     private int _menuLine = -1;
@@ -32,8 +32,6 @@ internal sealed partial class CommandListView
 
     private bool _locked;
 
-    private static EventCommand[]? _clip;
-
     private int _editHead = -1, _editCode, _editOriginal;
     private string _editText = "";
     private readonly List<int> _editArgs = [];
@@ -52,7 +50,8 @@ internal sealed partial class CommandListView
             : work.Index?.MapSizes.TryGetValue(id, out var size) == true ? (size.Width, size.Height)
             : game.HasMap(id) ? (int.MaxValue, int.MaxValue) : null;
         var events = mapId > 0 && work.MapInMemory?.Invoke(mapId) is { } map ? new HashSet<int>(map.Events.Keys) : null;
-        return new CommandContext(game.Database, Size, game.Runtime.Commands2003, mapId, events, (folder, name) => game.MediaPath(folder, name) != null);
+        return new CommandContext(game.Database, Size, game.Runtime.Commands2003, mapId, events, (folder, name) => game.MediaPath(folder, name) != null,
+                                  game.Runtime.ManiacLoops);
     }
 
     private int _translationVersion = -1;
@@ -62,13 +61,19 @@ internal sealed partial class CommandListView
     {
         var runtime = work.Game?.Runtime;
         if (ReferenceEquals(commands, _commands) && ReferenceEquals(text, _text) && _translationVersion == work.TranslationVersion && ReferenceEquals(runtime, _runtime)) return;
-        bool same = ReferenceEquals(commands, _commands);
+        bool same = ReferenceEquals(commands, _commands) || ReferenceEquals(commands, _replacedWith);
+        _replacedWith = null;
         (_commands, _text, _translationVersion, _runtime) = (commands, text, work.TranslationVersion, runtime);
         _lines = text.Describe(commands, mapId, Battle);
         _kinds = new CommandKind[commands.Length];
         if (_numbers.Length != commands.Length) _numbers = [.. Enumerable.Range(1, commands.Length).Select(n => n.ToString())];
-        _unrun = new string?[commands.Length];
-        for (int i = 0; i < commands.Length; i++) (_kinds[i], _unrun[i]) = (CommandText.Kind(commands[i].Code), runtime?.Runs(RuntimeSupport.Of(commands[i], runtime.Commands2003)));
+        (_unrun, _warnings) = (new string?[commands.Length], new string?[commands.Length]);
+        bool maniac = runtime?.ManiacLoops ?? false;
+        for (int i = 0; i < commands.Length; i++)
+        {
+            (_kinds[i], _unrun[i]) = (CommandText.Kind(commands[i].Code), runtime?.Runs(RuntimeSupport.Of(commands[i], runtime.Commands2003)));
+            if (commands[i].Code == Cmd.BreakLoop && CommandRules.BreakExit(commands, i) is var exit && exit.Misses(maniac)) _warnings[i] = CommandRules.BreakText(exit, maniac);
+        }
         if (!same)
         {
             _mark = -1;
@@ -300,8 +305,8 @@ internal sealed partial class CommandListView
                 if (editable && c.Code is Cmd.EmptyLine or Cmd.End) ColoredText(PrefixGray, "@>");
                 else
                 {
-                    ColoredText(_unrun[i] != null ? Theme.Beyond : Color(_kinds[i]), _lines[i]);
-                    if (_unrun[i] is { } note && HelpHovered()) WrappedTooltip(note);
+                    ColoredText(_warnings[i] != null ? Yellow : _unrun[i] != null ? Theme.Beyond : Color(_kinds[i]), _lines[i]);
+                    if ((_warnings[i] ?? _unrun[i]) is { } note && ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip)) WrappedTooltip(note);
                 }
                 ImGui.PopID();
             }
@@ -315,6 +320,12 @@ internal sealed partial class CommandListView
             _focusedFrame = now;
         }
         DrawMenu(work, mapId);
+        if (_openReplace && work.Game != null)
+        {
+            _openReplace = false;
+            AskReplace(ReplaceTarget.Commands);
+        }
+        if (work.Game is { } open) DrawReplace(work.Settings, open);
         DrawEditor(work);
         DrawAdd(work);
         DrawGenerator(work);
@@ -384,16 +395,17 @@ internal sealed partial class CommandListView
         var io = ImGui.GetIO();
         bool picked = _picked >= 0 && _picked < _commands.Length, enter = !stepped && EnterKey();
         if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.A, false)) ChooseAll();
-        else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.C, false)) CopyChosen();
+        else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.C, false)) CopyChosen(work);
         else if (MenuKey() && picked) (_menuLine, _openMenu) = (_picked, true);
         else if (Changed == null)
         {
             if (enter && picked && Follows(_commands[_picked])) Follow(_commands[_picked], work, mapId);
         }
         else if (ImGui.IsKeyPressed(ImGuiKey.Delete, false)) DeleteChosen();
+        else if (io.KeyCtrl && !_locked && ImGui.IsKeyPressed(ImGuiKey.H, false) && Tops().Count > 0) _openReplace = true;
         else if (io.KeyCtrl && !_locked && ImGui.IsKeyPressed(ImGuiKey.X, false))
         {
-            CopyChosen();
+            CopyChosen(work);
             DeleteChosen();
         }
         else if (!picked) return;
@@ -403,17 +415,19 @@ internal sealed partial class CommandListView
             if (CommandEdit.Movable(_commands, _picked)) BeginEdit(work, _picked);
             else AskAdd(_picked);
         }
-        else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.V, false)) Paste(_picked);
+        else if (io.KeyCtrl && ImGui.IsKeyPressed(ImGuiKey.V, false)) Paste(work, _picked);
     }
 
-    private void CopyChosen()
+    private void CopyChosen(Workspace work)
     {
         var tops = Tops();
-        if (tops.Count == 0) return;
+        if (tops.Count == 0 || work.Game is not { } game) return;
         var block = new List<EventCommand>();
         foreach (int head in tops) block.AddRange(CommandEdit.Whole(_commands, head));
-        _clip = [.. block];
+        Clips.Put(CommandClip.Copy(game, block));
     }
+
+    private static CommandClip? Copied => Clips.Held(CommandClip.Kind, CommandClip.Of);
 
     private void DeleteChosen()
     {
@@ -425,11 +439,18 @@ internal sealed partial class CommandListView
         Changed(list);
     }
 
-    private void Paste(int line)
+    private void Paste(Workspace work, int line)
     {
-        if (_clip == null || Changed == null || _locked || line < 0 || line >= _commands.Length) return;
-        (_picked, _takeKeys) = (CommandEdit.InsertPoint(_commands, line) + _clip.Length, true);
-        Changed(CommandEdit.Insert(_commands, line, _clip));
+        if (Changed == null || _locked || line < 0 || line >= _commands.Length || work.Game is not { } game || Copied is not { } clip) return;
+        var (lost, lacks) = (new List<string>(), new List<string>());
+        if (clip.For(game, lost, lacks) is not { } pasted)
+        {
+            work.LogUnpasted("commands");
+            return;
+        }
+        (_picked, _takeKeys) = (CommandEdit.InsertPoint(_commands, line) + pasted.Length, true);
+        Changed(CommandEdit.Insert(_commands, line, pasted));
+        work.LogPasted("commands", lost, lacks);
     }
 
     private static void Follow(EventCommand c, Workspace work, int mapId)
@@ -442,7 +463,7 @@ internal sealed partial class CommandListView
         {
             work.OpenRecord(DbSections.CommonEvents, c.Arg(1));
         }
-        else if (c.Code == Cmd.CallEvent && c.Arg(0) == 1 && mapId != 0 && c.Arg(1) < 10000)
+        else if (c.Code == Cmd.CallEvent && c.Arg(0) == 1 && mapId != 0 && c.Arg(1) <= MapEvent.MostId)
         {
             work.OpenMap(new MapTarget(mapId, -1, -1, c.Arg(1)));
         }
@@ -466,17 +487,18 @@ internal sealed partial class CommandListView
                 if (ImGui.MenuItem("Add command above...", "Ins", false, !_locked)) AskAdd(_menuLine);
                 if (ImGui.MenuItem("Cut", "Ctrl+X", false, any && !_locked))
                 {
-                    CopyChosen();
+                    CopyChosen(work);
                     DeleteChosen();
                 }
-                if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) CopyChosen();
-                if (ImGui.MenuItem("Paste above", "Ctrl+V", false, _clip != null && !_locked)) Paste(_menuLine);
+                if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) CopyChosen(work);
+                if (ImGui.MenuItem("Paste above", "Ctrl+V", false, Copied != null && !_locked)) Paste(work, _menuLine);
                 if (ImGui.MenuItem("Delete", "Del", false, any && !_locked)) DeleteChosen();
+                if (ImGui.MenuItem("Replace...", "Ctrl+H", false, any && !_locked)) _openReplace = true;
                 ImGui.Separator();
             }
             else
             {
-                if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) CopyChosen();
+                if (ImGui.MenuItem("Copy", "Ctrl+C", false, any)) CopyChosen(work);
                 ImGui.Separator();
             }
             if (ImGui.MenuItem("Copy line as text")) ImGui.SetClipboardText(_lines[_menuLine]);

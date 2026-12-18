@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using Hexa.NET.ImGui;
 
 namespace Ayumu_Yumeji.GUI;
@@ -83,6 +85,19 @@ internal static class UI
 
     public static bool Tab(string label, string name, string? asked) =>
         ImGui.BeginTabItem(label, ref Unsafe.NullRef<bool>(), asked == name ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None);
+
+    public static void TabGap(float bar, params string[] labels)
+    {
+        var style = ImGui.GetStyle();
+        float used = 0f;
+        foreach (string label in labels)
+        {
+            Vector2 size = default;
+            ImGuiP.TabItemCalcSize(ref size, label, false);
+            used += MathF.Max(size.X, style.TabMinWidthBase) + style.ItemInnerSpacing.X;
+        }
+        if (bar > used) ImGuiP.TabItemSpacing("##tab_gap", ImGuiTabItemFlags.None, bar - used);
+    }
 
     public static void NumberColumn(string label, int most) => TextColumn(label, TextWidth(most.ToString("0000")));
 
@@ -659,9 +674,60 @@ internal static class UI
     public static void DialogList(IReadOnlyList<string> names)
     {
         ImGui.Indent();
+        NameLines(names);
+        ImGui.Unindent();
+    }
+
+    public static unsafe int TypedRow(int count, Func<int, string> name, int from)
+    {
+        if (count == 0 || ImGui.IsAnyItemActive() || !ImGui.IsWindowFocused()) return -1;
+        ref var ime = ref ImGui.GetCurrentContext().PlatformImeData;
+        (ime.WantVisible, ime.WantTextInput, ime.InputPos, ime.InputLineHeight, ime.ViewportId) = (1, 1, ImGui.GetWindowPos(), ImGui.GetTextLineHeight(), ImGui.GetMainViewport().ID);
+        var request = ImGuiP.GetTypingSelectRequest(ImGuiTypingSelectFlags.AllowBackspace | ImGuiTypingSelectFlags.AllowSingleCharMode);
+        if (request.IsNull || !request.SelectRequest) return -1;
+        var text = new List<byte>(count * 16);
+        int[] starts = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            starts[i] = text.Count;
+            text.AddRange(Encoding.UTF8.GetBytes(name(i)));
+            text.Add(0);
+        }
+        byte[] bytes = [.. text];
+        fixed (byte* names = bytes)
+        fixed (int* at = starts)
+        {
+            var typed = new TypedNames(names, at);
+            var lookup = (delegate*<ImGuiTypingSelectRequest*, int, delegate*<void*, int, byte*>, void*, int, byte*>)(void*)(delegate* unmanaged[Cdecl]<void*, int, byte*>)&TypedName;
+            return ImGuiP.TypingSelectFindMatch(request, count, lookup, &typed, from);
+        }
+    }
+
+    private readonly unsafe struct TypedNames(byte* names, int* starts)
+    {
+        public readonly byte* Names = names;
+        public readonly int* Starts = starts;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe byte* TypedName(void* typed, int index) => ((TypedNames*)typed)->Names + ((TypedNames*)typed)->Starts[index];
+
+    public static void CenterRow(int row, float rowHeight)
+    {
+        int shown = (int)((ImGui.GetWindowHeight() - ImGui.GetCursorStartPos().Y * 2f) / rowHeight);
+        ImGui.SetScrollY(MathF.Max(0f, (row - shown / 2) * rowHeight));
+    }
+
+    public static void FocusRow()
+    {
+        ImGuiP.FocusItem();
+        ImGui.SetNavCursorVisible(true);
+    }
+
+    public static void NameLines(IReadOnlyList<string> names)
+    {
         for (int i = 0; i < Math.Min(names.Count, MostListed); i++) ImGui.TextUnformatted(names[i]);
         if (names.Count > MostListed) ImGui.TextUnformatted($"and {names.Count - MostListed} more");
-        ImGui.Unindent();
     }
 
     public static bool CancelButton()

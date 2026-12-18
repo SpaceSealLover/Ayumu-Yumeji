@@ -8,8 +8,6 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class MapsTab
 {
-    private sealed record TileBlock(int Width, int Height, ushort[] Lower, ushort[] Upper);
-
     private sealed class Selection(int x, int y, TileBlock tiles)
     {
         public int X = x, Y = y;
@@ -21,7 +19,7 @@ internal sealed partial class MapsTab
     }
 
     private Selection? _selection;
-    private TileBlock? _tileClip;
+    private static TileBlock? CopiedTiles => Clips.Held(TileBlock.Kind, TileBlock.Of);
     private bool _selecting, _selMoving;
     private (int X, int Y) _selFrom;
     private readonly HashSet<int> _chosen = [];
@@ -172,8 +170,8 @@ internal sealed partial class MapsTab
 
     private void CopyTiles()
     {
-        if (_selection is not { } area) return;
-        _tileClip = area.Tiles;
+        if (_selection is not { } area || work.Game is not { } game) return;
+        Clips.Put(area.Tiles.ToClip(game));
         Deselect();
     }
 
@@ -188,15 +186,15 @@ internal sealed partial class MapsTab
     private void CutTiles(Map map)
     {
         if (Locked) return;
-        if (_selection is not { } area) return;
-        _tileClip = area.Tiles;
+        if (_selection is not { } area || work.Game is not { } game) return;
+        Clips.Put(area.Tiles.ToClip(game));
         ClearTiles(map);
     }
 
     private void PasteTiles(Map map, (int X, int Y)? at = null)
     {
         if (Locked) return;
-        if (_tileClip is not { } tiles || _layer == EditLayer.Events) return;
+        if (CopiedTiles is not { } tiles || _layer == EditLayer.Events) return;
         SetTool(Tool.Select);
         Deselect();
         var (x, y) = PasteAt(map, at, tiles.Width, tiles.Height);

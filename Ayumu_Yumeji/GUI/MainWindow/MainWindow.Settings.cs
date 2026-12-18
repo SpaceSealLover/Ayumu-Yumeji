@@ -10,7 +10,7 @@ internal sealed partial class MainWindow
 {
     private string _settingsSection = "";
 
-    private static readonly string[] SettingsSections = ["Interface", "Game files", "Performance", "Log", "Experimental", "About"];
+    private static readonly string[] SettingsSections = ["Interface", "Game files", "Performance", "Experimental", "Log", "Help", "About"];
 
     internal static readonly (string Key, string Name, string Help)[] Experiments =
     [
@@ -60,8 +60,9 @@ internal sealed partial class MainWindow
             case "Interface": DrawInterfaceSettings(width); break;
             case "Game files": DrawFileSettings(width); break;
             case "Performance": DrawPerformanceSettings(width); break;
-            case "Log": DrawLogSettings(width); break;
             case "Experimental": DrawExperimentalSettings(width); break;
+            case "Log": DrawLogSettings(width); break;
+            case "Help": DrawHelp(width); break;
             default: DrawAbout(width); break;
         }
         ImGui.EndChild();
@@ -86,7 +87,8 @@ internal sealed partial class MainWindow
         FormLabel("Side panes", label);
         Pick("##side_panes", ref _settings.SidePanes, PaneNames, PaneKeys, combo);
         HelpMarker("Docked keeps the Editor's Map Tree and Properties and the Explorer's Details at the sides. " +
-                   "Floating puts them in windows over the map that you can move and resize.");
+                   "Floating puts them in windows over the map that stick to its sides. Drag one away to move it freely at its own size, " +
+                   "and drag it back to its side to stick it there again.");
         EndCard();
     }
 
@@ -112,6 +114,11 @@ internal sealed partial class MainWindow
         FormLabel("Deleted files", SettingsLabelCol);
         ImGui.Checkbox("Keep in the game folder", ref _settings.KeepDeleted);
         HelpMarker("When on, deleting a map or a resource file keeps the file in the game folder with \".deleted\" added to its name. When off, the file is deleted.");
+
+        FormLabel("Event names", SettingsLabelCol);
+        ImGui.Checkbox("Follow the event's number", ref _settings.NamesFollowNumbers);
+        HelpMarker("When on, an event that is renumbered or pasted gets its new number in its name too, so EV0001 becomes EV0007 and EV0001 door becomes EV0007 door. " +
+                   "Names without the event's own number stay as they are.");
 
         RtpRow("2000 RTP", ref _settings.RtpFolder2000, is2003: false);
         RtpRow("2003 RTP", ref _settings.RtpFolder2003, is2003: true);
@@ -211,14 +218,4 @@ internal sealed partial class MainWindow
     }
 
     private static string Flag(string name, string id) => char.ToUpperInvariant(name[0]) + name[1..] + id;
-
-    private static void DrawAbout(float width)
-    {
-        BeginCard("##set_about", width, "About");
-        ImGui.TextUnformatted(AppInfo.NameAndVersion);
-        ColoredText(Gray, "A viewer and editor for RPG Maker 2000 and 2003 games and their saves.");
-        ImGui.Spacing();
-        ColoredText(Gray, "Settings are saved in settings.toml next to the program.");
-        EndCard();
-    }
 }

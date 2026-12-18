@@ -64,16 +64,8 @@ public sealed class MapImport
         var (from, to) = (_other.Encoding, _game.Encoding);
         foreach (var node in _nodes)
         {
-            var fields = new ChunkList(_other.Tree.Maps[node.From].Raw);
-            if (fields.Get(0x0C) is { } music)
-            {
-                var named = LcfIO.ReadStruct(music);
-                if (named.Get(1) is { } name) named.Set(1, Transcode.Text(name, from, to, lost));
-                fields.Set(0x0C, LcfIO.StructBytes(named));
-            }
-            if (fields.Get(0x16) is { } backdrop) fields.Set(0x16, Transcode.Text(backdrop, from, to, lost));
             if (!Transcode.Fits(node.Name, to)) lost.Add(node.Name);
-            _fields[node.From] = fields;
+            _fields[node.From] = Transcode.TreeFields(_other.Tree.Maps[node.From].Raw, from, to, lost);
             if (node.IsArea) continue;
             try
             {
@@ -138,11 +130,7 @@ public sealed class MapImport
                 _warnings.Add($"Tileset {id:0000} is {theirs.Name} (ChipSet\\{theirs.File}) in the other copy and {mine.Name} (ChipSet\\{mine.File}) here.");
         }
         foreach (var node in _nodes)
-            if (_other.Tree.Maps[node.From] is { } info)
-            {
-                if (info.MusicType == 2 && !ResourceUses.IsNone(info.Music)) uses.Add(new ResourceUse("Music", info.Music, null));
-                if (info.BackgroundType == 2 && info.Background.Length > 0) uses.Add(new ResourceUse("Backdrop", info.Background, null));
-            }
+            if (_other.Tree.Maps[node.From] is { } info) uses.AddRange(ResourceUses.InMapSettings(info.Id, info.MusicType, info.Music, info.BackgroundType, info.Background));
         Needs(uses);
         var (db, theirDb) = (_game.Database, _other.Database);
         Named("Switch", switches, db.SwitchName, theirDb.SwitchName);

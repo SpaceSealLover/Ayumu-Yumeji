@@ -124,7 +124,7 @@ internal sealed class CommandWrites
                     break;
                 case Cmd.CallEvent:
                     if (c.Arg(0) == 0) writes.Calls.Add(c.Arg(1));
-                    else if (c.Arg(0) == 1 && (c.Arg(1) < 10000 || c.Arg(1) == ThisEvent)) writes.MapCalls.Add((c.Arg(1), c.Arg(2)));
+                    else if (c.Arg(0) == 1 && (c.Arg(1) <= MapEvent.MostId || c.Arg(1) == ThisEvent)) writes.MapCalls.Add((c.Arg(1), c.Arg(2)));
                     else writes.Any = true;
                     break;
                 case Cmd.EnemyEncounter or Cmd.LoadGame or Cmd.CallCommand:

@@ -28,6 +28,7 @@ internal sealed partial class AppSettings
     public string SidePanes = "floating";
     public int SaveBackups = 5;
     public bool KeepDeleted;
+    public bool NamesFollowNumbers;
     public int Volume = 100;
     public bool LoopMusic = true;
     public List<string> LogLevels = [.. LogLevel.Default];
@@ -37,6 +38,7 @@ internal sealed partial class AppSettings
     public float MapTreeWidth;
     public float InspectorWidth;
     public PanePlace MapTreeFloat, InspectorFloat;
+    public bool MapTreeStuck = true, InspectorStuck = true;
     public string ActiveTab = "";
     public string SettingsSection = "";
 
@@ -45,7 +47,7 @@ internal sealed partial class AppSettings
     public float MapZoom = 2f;
     public bool ShowUpper = true, ShowEvents = true, ShowParallax = true;
     public bool ShowGrid, ShowPassability, ShowEventIds;
-    public bool ShowLinks = true, ShowLinkLines = true, ShowLinkPreviews = true, ShowLoopCopies = true;
+    public bool ShowLinks = true, ShowLinkLines = true, ShowLinkPreviews = true, ShowLoopCopies = true, ShowMapBorder = true;
     public int LoopCopyRings = 1;
     public float LoopCopyOpacity = 0.55f;
     public bool RandomTiles;
@@ -211,6 +213,7 @@ internal sealed partial class AppSettings
             Choice("side_panes", s => ref s.SidePanes, "docked", "floating"),
             Whole("save_backups", s => ref s.SaveBackups, 0, 99),
             Flag("keep_deleted", s => ref s.KeepDeleted),
+            Flag("names_follow_numbers", s => ref s.NamesFollowNumbers),
             Whole("volume", s => ref s.Volume, 0, 100),
             Flag("loop_music", s => ref s.LoopMusic),
             new("log_levels", (s, t) =>
@@ -231,8 +234,10 @@ internal sealed partial class AppSettings
             Real("bottom_panel_height", s => ref s.BottomPanelHeight),
             Real("map_tree_width", s => ref s.MapTreeWidth),
             Real("inspector_width", s => ref s.InspectorWidth),
-            Place("map_tree_float", s => ref s.MapTreeFloat),
-            Place("inspector_float", s => ref s.InspectorFloat),
+            Place("map_tree_free", s => ref s.MapTreeFloat),
+            Place("inspector_free", s => ref s.InspectorFloat),
+            Flag("map_tree_stuck", s => ref s.MapTreeStuck),
+            Flag("inspector_stuck", s => ref s.InspectorStuck),
             Text("active_tab", s => ref s.ActiveTab),
             Text("settings_section", s => ref s.SettingsSection),
         ]),
@@ -253,6 +258,7 @@ internal sealed partial class AppSettings
             Flag("loop_copies", s => ref s.ShowLoopCopies),
             Whole("loop_copy_rings", s => ref s.LoopCopyRings, 1, 99),
             Real("loop_copy_opacity", s => ref s.LoopCopyOpacity, 0.1f, 1f),
+            Flag("map_border", s => ref s.ShowMapBorder),
             Flag("random_tiles", s => ref s.RandomTiles),
             Flag("link_dots", s => ref s.LinkDots),
             Flag("animate", s => ref s.AnimateTiles),

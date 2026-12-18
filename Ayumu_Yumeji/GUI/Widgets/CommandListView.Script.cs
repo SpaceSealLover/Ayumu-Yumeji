@@ -19,7 +19,23 @@ internal sealed partial class CommandListView
     private bool _asText;
     private string _script = "", _written = "", _replaceProblem = "";
     private string? _reportFor;
-    private EventCommand[]? _scriptOf, _applied;
+    private EventCommand[]? _scriptOf, _applied, _replacedWith;
+
+    private enum ReplaceTarget { Script, Commands, Memo }
+
+    private ReplaceTarget _replaceIn;
+    private readonly HashSet<int> _replaceLines = [];
+    private bool _openReplace;
+
+    private void AskReplace(ReplaceTarget target)
+    {
+        (_replaceIn, _replaceProblem) = (target, "");
+        _replaceLines.Clear();
+        if (target == ReplaceTarget.Commands)
+            foreach (int head in Tops())
+                for (int line = head; line < CommandEdit.End(_commands, head); line++) _replaceLines.Add(line);
+        ImGui.OpenPopup(ReplaceTitle);
+    }
 
     private void DrawAsText(string id, Workspace work, Game game, int mapId, bool editable, float height)
     {
@@ -45,11 +61,7 @@ internal sealed partial class CommandListView
         bool one = Begin(ref row, rows, widths);
         ImGui.BeginDisabled(!editable);
         Step(ref row, one, widths[0], first: true);
-        if (ImGui.Button("Replace..."))
-        {
-            _replaceProblem = "";
-            ImGui.OpenPopup(ReplaceTitle);
-        }
+        if (ImGui.Button("Replace...")) AskReplace(ReplaceTarget.Script);
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Changes text, or one kind of number such as variables, all through the text.");
         ImGui.EndDisabled();
         Step(ref row, one, widths[1], first: false);
@@ -65,7 +77,7 @@ internal sealed partial class CommandListView
         ImGui.EndDisabled();
 
         if (_report.Any) _report.Draw(report - style.ItemSpacing.Y, _box);
-        DrawReplace(work.Settings, is2003);
+        DrawReplace(work.Settings, game);
         ImGui.PopID();
     }
 
@@ -109,15 +121,17 @@ internal sealed partial class CommandListView
         Changed?.Invoke(read.Commands);
     }
 
-    private void DrawReplace(AppSettings settings, bool is2003)
+    private void DrawReplace(AppSettings settings, Game game)
     {
         if (!BeginDialog(ReplaceTitle)) return;
+        bool is2003 = game.Runtime.Commands2003;
         float label = LabelWidth("Replace", "Find", "With"), field = Em(16f);
         bool text = settings.ScriptReplace == ReplaceKeys[0];
         FormLabel("Replace", label);
         Pick("##kind", ref settings.ScriptReplace, ReplaceNames, ReplaceKeys, field);
         if (HelpHovered())
-            WrappedTooltip("Text changes any text as typed. The others change only that kind of number, wherever a command uses one. " +
+            WrappedTooltip((_replaceIn == ReplaceTarget.Commands ? "Text changes the chosen commands' own text, such as messages, choices and file names. " : "Text changes any text as typed. ") +
+                           "The others change only that kind of number, wherever a command uses one. " +
                            "Find takes a number, or a small letter such as a for any number, with limits such as 20 < a < 100. With takes a number or a sum with that letter, such as a + 100.");
         FormLabel("Find", label);
         ImGui.SetNextItemWidth(field);
@@ -138,12 +152,21 @@ internal sealed partial class CommandListView
         if (Theme.PrimaryButton("Replace", DialogButton) || enter)
         {
             var kind = (ScriptReplace)Math.Max(0, Array.IndexOf(ReplaceKeys, settings.ScriptReplace));
-            string replaced = CommandScript.Replace(_script, kind, settings.ScriptFind, settings.ScriptWith, is2003, out _, out _replaceProblem);
-            if (_replaceProblem.Length == 0)
+            if (_replaceIn == ReplaceTarget.Commands)
             {
-                _script = replaced;
-                ImGui.CloseCurrentPopup();
+                if (CommandScript.ReplaceIn(_commands, _replaceLines.Contains, kind, settings.ScriptFind, settings.ScriptWith, game.Encoding, is2003, out _replaceProblem) is { } list)
+                {
+                    _replacedWith = list;
+                    Changed?.Invoke(list);
+                }
             }
+            else
+            {
+                string replaced = CommandScript.Replace(_replaceIn == ReplaceTarget.Memo ? _memo : _script, kind, settings.ScriptFind, settings.ScriptWith, is2003, out _, out _replaceProblem);
+                if (_replaceProblem.Length == 0 && _replaceIn == ReplaceTarget.Memo) _memo = replaced;
+                else if (_replaceProblem.Length == 0) _script = replaced;
+            }
+            if (_replaceProblem.Length == 0) ImGui.CloseCurrentPopup();
         }
         ImGui.SameLine();
         CancelButton();

@@ -6,7 +6,7 @@ public enum ProblemKind
 {
     MissingMap, OffMap, MissingFile,
     DeadEnd, Blocked, LandsOnTeleport,
-    OneWay, BlockedChangeable, UnusedSwitch, UnusedVariable,
+    OneWay, BlockedChangeable, UnusedSwitch, UnusedVariable, BreakLoop,
 }
 
 public readonly record struct GameProblem(ProblemKind Kind, Func<Func<int, string>, string> What, CommandPlace? At = null, int Switch = 0, int Variable = 0, string Where = "");
@@ -17,13 +17,13 @@ public static class GameProblems
     [
         "Teleport to a missing map", "Teleport off the map", "Missing file",
         "Dead end", "Teleport onto a blocked square", "Teleport onto an Event touch teleport",
-        "One-way teleport", "Teleport onto a blocked square", "Unused switch", "Unused variable",
+        "One-way teleport", "Teleport onto a blocked square", "Unused switch", "Unused variable", "Break loop jumps elsewhere",
     ];
 
     private static readonly string[] KindKeys =
     [
         "missing_map", "off_map", "missing_file", "dead_end", "blocked", "lands_on_teleport",
-        "one_way", "blocked_changeable", "unused_switch", "unused_variable",
+        "one_way", "blocked_changeable", "unused_switch", "unused_variable", "break_loop",
     ];
 
     private static readonly string[] GroupNames = ["Broken", "Probably broken", "May be intentional"];
@@ -37,13 +37,16 @@ public static class GameProblems
     public static ProblemGroup Group(ProblemKind kind) => kind switch
     {
         ProblemKind.MissingMap or ProblemKind.OffMap or ProblemKind.MissingFile => ProblemGroup.Broken,
-        ProblemKind.DeadEnd or ProblemKind.Blocked or ProblemKind.LandsOnTeleport => ProblemGroup.ProbablyBroken,
+        ProblemKind.DeadEnd or ProblemKind.Blocked or ProblemKind.LandsOnTeleport or ProblemKind.BreakLoop => ProblemGroup.ProbablyBroken,
         _ => ProblemGroup.MayBeIntentional,
     };
 
-    public static List<GameProblem> Find(GameSnapshot game, GameIndex index, MapGraph? graph, IEnumerable<int> debugRooms, CancellationToken cancel = default)
+    public static List<GameProblem> Find(GameSnapshot game, GameIndex index, MapGraph? graph, IEnumerable<int> debugRooms, bool maniacLoops,
+                                         CancellationToken cancel = default)
     {
         var problems = new List<GameProblem>();
+        foreach (var (at, exit) in index.LoopBreaks)
+            if (exit.Misses(maniacLoops)) problems.Add(new GameProblem(ProblemKind.BreakLoop, _ => CommandRules.BreakText(exit, maniacLoops), at));
         Teleports(game, index, graph ?? MapGraph.Build(game, index, cancel), debugRooms, problems, cancel);
         cancel.ThrowIfCancellationRequested();
         MissingFiles(game, problems, cancel);

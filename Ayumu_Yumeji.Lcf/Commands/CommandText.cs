@@ -10,7 +10,6 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
     private static readonly string[] Operators = ["=", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^=", "<<=", ">>="];
     private static readonly string[] BinarySigns = ["+", "-", "*", "/", "%", "|", "&", "^", "<<", ">>"];
     private static readonly string[] Compares = ["==", ">=", "<=", ">", "<", "!="];
-    private static readonly string[] Directions = ["Up", "Right", "Down", "Left"];
     private static readonly string[] Vehicles = ["Boat", "Ship", "Airship"];
     private static readonly string[] ActorFields =
         ["Level", "Experience", "HP", "MP", "Maximum HP", "Maximum MP", "Attack", "Defense", "Mind", "Agility",
@@ -327,7 +326,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.InnStay: return "Stay";
             case Cmd.InnNoStay: return "Leave";
 
-            case Cmd.Teleport: return Line(Place(A(0), A(1), A(2)) + (A(3) is >= 1 and <= 4 ? ", " + Directions[A(3) - 1] : ""));
+            case Cmd.Teleport: return Line(Place(A(0), A(1), A(2)) + (A(3) is >= 1 and <= 4 ? ", " + EventPage.DirectionNames[A(3) - 1] : ""));
             case Cmd.MemorizeLocation or Cmd.RecallLocation: return Line($"{Variable(A(0))}, {Variable(A(1))}, {Variable(A(2))}");
             case Cmd.EnterExitVehicle: return name;
             case Cmd.SetVehicleLocation:
@@ -347,7 +346,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
                 {
                     0 => "Fix",
                     1 => "Unfix",
-                    2 => $"{At(Directions, A(1))} {A(2)}, Speed {A(3)}{Wait(A(4))}",
+                    2 => $"{At(EventPage.DirectionNames, A(1))} {A(2)}, Speed {A(3)}{Wait(A(4))}",
                     _ => $"Return to origin, Speed {A(3)}{Wait(A(4))}",
                 });
             case Cmd.Weather: return Line(At(Weathers, A(0)) + (A(0) != 0 ? ", " + At(Powers, A(1)) : ""));
@@ -605,7 +604,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
                     _ => $"{who}, {A(2)}, {A(3)}",
                 };
             }
-            case 6: return A(4) == 1 ? $"{Picked(A(3), A(1), EventName)} exists" : $"{Picked(A(3), A(1), EventName)} is facing {At(Directions, A(2))}";
+            case 6: return A(4) == 1 ? $"{Picked(A(3), A(1), EventName)} exists" : $"{Picked(A(3), A(1), EventName)} is facing {At(EventPage.DirectionNames, A(2))}";
             case 7: return $"{At(Vehicles, A(1))} is driven";
             case 8: return "Event was triggered by decision key";
             case 9: return "Current BGM has completed a loop";

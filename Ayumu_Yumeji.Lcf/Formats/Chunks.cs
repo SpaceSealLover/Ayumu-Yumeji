@@ -248,6 +248,13 @@ public static class LcfIO
         return ms.ToArray();
     }
 
+    public static byte[] ArrayBytes(IReadOnlyList<ChunkList> items)
+    {
+        var numbered = new SortedDictionary<int, ChunkList>();
+        for (int i = 0; i < items.Count; i++) numbered[i + 1] = items[i];
+        return ArrayBytes(numbered);
+    }
+
     public static byte[] ArrayBytes(SortedDictionary<int, ChunkList> items)
     {
         using var ms = new MemoryStream();
