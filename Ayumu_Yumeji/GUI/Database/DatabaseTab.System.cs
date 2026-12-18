@@ -157,7 +157,7 @@ internal sealed partial class DatabaseTab
             if (ImGui.BeginCombo(ids[place], labels[command]))
             {
                 for (int i = 0; i < labels.Length; i++)
-                    if (ImGui.Selectable(labels[i], i == command)) to = i;
+                    if (ComboRow(labels[i], i == command)) to = i;
                 ImGui.EndCombo();
             }
             ImGui.EndDisabled();

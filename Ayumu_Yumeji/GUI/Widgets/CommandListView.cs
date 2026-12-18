@@ -177,6 +177,12 @@ internal sealed partial class CommandListView
         _ => Rgb(223, 226, 232),
     };
 
+    private const double WarnedSeconds = 4;
+    private const float WarnedRowAlpha = 0.14f;
+
+    private static Vector4 Warned(Vector4 yellow, Vector4 red) =>
+        Vector4.Lerp(yellow, red, 0.5f - 0.5f * MathF.Cos((float)(ImGui.GetTime() % WarnedSeconds / WarnedSeconds * Math.Tau)));
+
     private static bool Follows(EventCommand c) => c.PartyTarget != null || c.Code == Cmd.CallEvent;
 
     public void Draw(string id, Workspace work, int mapId, float height = 0f)
@@ -239,6 +245,8 @@ internal sealed partial class CommandListView
         Light();
         var io = ImGui.GetIO();
         uint frame = ImGui.GetColorU32(ImGuiCol.HeaderActive);
+        uint warnedRow = ImGui.GetColorU32(Warned(Rgb(255, 226, 60), Rgb(255, 105, 90)) with { W = WarnedRowAlpha });
+        var warnedText = Warned(Rgb(250, 226, 110), Rgb(246, 150, 140));
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(_commands.Length, rowHeight);
         if (take && _picked >= 0 && _picked < _commands.Length) clipper.IncludeItemByIndex(_picked);
@@ -247,13 +255,10 @@ internal sealed partial class CommandListView
             {
                 var c = _commands[i];
                 ImGui.PushID(i);
-                var at = ImGui.GetCursorScreenPos();
-                if (i == _mark)
-                    ImGui.GetWindowDrawList().AddRectFilled(at, at + new Vector2(ImGui.GetContentRegionAvail().X + ImGui.GetScrollX(), rowHeight),
-                                                            ImGui.GetColorU32(ImGuiCol.HeaderActive));
-                bool lit = _lit[i];
-                bool pressed = ImGui.Selectable("##line", lit || (i == _picked && _chosen.Count == 0),
-                                                ImGuiSelectableFlags.AllowOverlap | ImGuiSelectableFlags.AllowDoubleClick);
+                bool lit = _lit[i], selected = lit || (i == _picked && _chosen.Count == 0), warned = _warnings[i] != null && !selected;
+                bool pressed = ImGui.Selectable("##line", selected, ImGuiSelectableFlags.AllowOverlap | ImGuiSelectableFlags.AllowDoubleClick);
+                if ((warned || i == _mark) && !ImGui.IsItemHovered())
+                    ImGui.GetWindowDrawList().AddRectFilled(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), warned ? warnedRow : frame);
                 if (i == _picked && !lit && _chosen.Count > 0) ImGui.GetWindowDrawList().AddOutline(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), frame);
                 if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
                 {
@@ -293,7 +298,11 @@ internal sealed partial class CommandListView
                         else Choose(i);
                         (_menuLine, _openMenu) = (i, true);
                     }
-                    if (Follows(c) && !editable && HelpHovered()) ImGui.SetTooltip("Double-click or press Enter to follow.");
+                    if ((_warnings[i] ?? _unrun[i]) is { } note)
+                    {
+                        if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip)) WrappedTooltip(note);
+                    }
+                    else if (Follows(c) && !editable && HelpHovered()) ImGui.SetTooltip("Double-click or press Enter to follow.");
                 }
                 ImGui.SameLine(0, 0);
                 float start = ImGui.GetCursorPosX();
@@ -303,11 +312,7 @@ internal sealed partial class CommandListView
                 float further = c.Code == Cmd.MessageLine ? textWidth : c.Code == Cmd.CommentLine ? commentWidth : c.Code == Cmd.ScriptLine ? scriptWidth : 0f;
                 ImGui.SetCursorPosX(start + numberWidth + ImGui.GetStyle().ItemSpacing.X + c.Indent * indent + further);
                 if (editable && c.Code is Cmd.EmptyLine or Cmd.End) ColoredText(PrefixGray, "@>");
-                else
-                {
-                    ColoredText(_warnings[i] != null ? Yellow : _unrun[i] != null ? Theme.Beyond : Color(_kinds[i]), _lines[i]);
-                    if ((_warnings[i] ?? _unrun[i]) is { } note && ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip)) WrappedTooltip(note);
-                }
+                else ColoredText(_warnings[i] != null ? warnedText : _unrun[i] != null ? Theme.Beyond : Color(_kinds[i]), _lines[i]);
                 ImGui.PopID();
             }
         clipper.End();

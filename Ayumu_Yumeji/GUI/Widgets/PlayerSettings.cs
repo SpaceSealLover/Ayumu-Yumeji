@@ -195,7 +195,7 @@ internal sealed class PlayerSettings
         if (ImGui.BeginCombo("##player_engine", engine >= 0 ? Engines[engine].Name : _engine))
         {
             foreach (var (value, name) in Engines)
-                if (ImGui.Selectable(name, value.Equals(_engine, StringComparison.OrdinalIgnoreCase))) _engine = value;
+                if (ComboRow(name, value.Equals(_engine, StringComparison.OrdinalIgnoreCase))) _engine = value;
             ImGui.EndCombo();
         }
         if (HelpHovered()) WrappedTooltip("The engine the game was made with. Automatic reads it from the game's RPG_RT.exe.");

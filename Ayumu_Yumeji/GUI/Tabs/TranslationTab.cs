@@ -185,7 +185,7 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
             foreach (string folder in _folders)
             {
                 bool current = folder == _language?.Folder;
-                if (ImGui.Selectable(Path.GetFileName(folder), current) && !current)
+                if (ComboRow(Path.GetFileName(folder), current) && !current)
                 {
                     string to = folder;
                     work.Guard(() =>

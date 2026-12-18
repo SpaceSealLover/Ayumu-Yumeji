@@ -288,7 +288,7 @@ internal sealed partial class DatabaseTab
             if (ImGui.BeginCombo("##test_condition", _testCondition >= 0 && _testCondition < TestConditions.Length ? TestConditions[_testCondition] : _testCondition.ToString()))
             {
                 for (int i = 0; i < TestConditions.Length; i++)
-                    if (ImGui.Selectable(TestConditions[i], i == _testCondition)) _testCondition = i;
+                    if (ComboRow(TestConditions[i], i == _testCondition)) _testCondition = i;
                 ImGui.EndCombo();
             }
             RecordForm.CloseRows();

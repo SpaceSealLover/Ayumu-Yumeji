@@ -112,7 +112,7 @@ internal sealed partial class MainWindow
         if (ImGui.BeginCombo("##codepage", CodePages[current].Name))
         {
             for (int i = 0; i < CodePages.Length; i++)
-                if (ImGui.Selectable(CodePages[i].Name, i == current)) _settings.CodePage = CodePages[i].Page;
+                if (ComboRow(CodePages[i].Name, i == current)) _settings.CodePage = CodePages[i].Page;
             ImGui.EndCombo();
         }
         HelpMarker("The Windows code page of the game's text. Pick one if the text looks garbled. " +

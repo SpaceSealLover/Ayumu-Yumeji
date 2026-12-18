@@ -150,7 +150,7 @@ internal sealed partial class RecordForm
         if (ImGui.BeginCombo(Id("##", key), value >= 0 && value < labels.Length ? labels[value] : (value + first).ToString()))
         {
             for (int i = 0; i < labels.Length; i++)
-                if (ImGui.Selectable(labels[i], i == value)) to = i;
+                if (ComboRow(labels[i], i == value)) to = i;
             ImGui.EndCombo();
         }
         ImGui.EndDisabled();

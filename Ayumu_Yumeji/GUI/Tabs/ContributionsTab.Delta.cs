@@ -331,7 +331,7 @@ internal sealed partial class ContributionsTab
                     if (ImGui.BeginCombo("##do", Label(item, item.Action)))
                     {
                         foreach (var option in item.Options)
-                            if (ImGui.Selectable(Label(item, option), option == item.Action))
+                            if (ComboRow(Label(item, option), option == item.Action))
                             {
                                 item.Action = option;
                                 merge.Number();

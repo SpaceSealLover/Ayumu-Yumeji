@@ -352,7 +352,7 @@ internal sealed partial class DatabaseTab
         ImGui.SetNextItemWidth(Fill);
         if (!ImGui.BeginCombo(id, value >= 0 && value < labels.Length ? labels[value] : value.ToString())) return;
         for (int i = 0; i < labels.Length; i++)
-            if (ImGui.Selectable(labels[i], i == value)) value = i;
+            if (ComboRow(labels[i], i == value)) value = i;
         ImGui.EndCombo();
     }
 }

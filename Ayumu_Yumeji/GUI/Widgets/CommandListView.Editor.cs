@@ -395,7 +395,7 @@ internal sealed partial class CommandListView
             if (ImGui.BeginCombo("##type", type >= 0 && type < CommandForms.ResultNames.Length ? CommandForms.ResultNames[type] : type.ToString()))
             {
                 for (int k = 0; k < CommandForms.ResultNames.Length; k++)
-                    if (ImGui.Selectable(CommandForms.ResultNames[k], k == type) && k != type) (_editArgs[first + i * 2], _editArgs[first + i * 2 + 1]) = (k, 1);
+                    if (ComboRow(CommandForms.ResultNames[k], k == type) && k != type) (_editArgs[first + i * 2], _editArgs[first + i * 2 + 1]) = (k, 1);
                 ImGui.EndCombo();
             }
             ImGui.SameLine(0, inner);
@@ -846,7 +846,7 @@ internal sealed partial class CommandListView
                 if (ImGui.BeginCombo("##v", at >= 0 && at < param.Choices.Length ? param.Choices[at] : value.ToString()))
                 {
                     foreach (int i in param.Listed)
-                        if (ChoiceShown(param, i, is2003) && ImGui.Selectable(param.Choices[i], i == at)) value = param.First + i;
+                        if (ChoiceShown(param, i, is2003) && ComboRow(param.Choices[i], i == at)) value = param.First + i;
                     ImGui.EndCombo();
                 }
                 break;
@@ -925,7 +925,7 @@ internal sealed partial class CommandListView
         if (ImGui.BeginCombo("##mode", CommandForms.WordingNames[mode]))
         {
             for (int i = 0; i < CommandForms.WordingNames.Length; i++)
-                if (ImGui.Selectable(CommandForms.WordingNames[i], i == mode) && i != mode)
+                if (ComboRow(CommandForms.WordingNames[i], i == mode) && i != mode)
                 {
                     modes[part] = i;
                     texts[part] = i == 0 || param.Reference >= 0 ? "" : TextPieces.Reference(1);
@@ -1066,8 +1066,8 @@ internal sealed partial class CommandListView
         if (ImGui.BeginCombo("##v", special ? Targets[value - 10001] : "Event ID"))
         {
             for (int i = first; i < Targets.Length; i++)
-                if (ImGui.Selectable(Targets[i], value == 10001 + i)) value = 10001 + i;
-            if (ImGui.Selectable("Event ID", !special) && special) value = 1;
+                if (ComboRow(Targets[i], value == 10001 + i)) value = 10001 + i;
+            if (ComboRow("Event ID", !special) && special) value = 1;
             ImGui.EndCombo();
         }
         if (!typed) return;

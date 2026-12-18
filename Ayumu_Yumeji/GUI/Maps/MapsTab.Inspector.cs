@@ -406,7 +406,7 @@ internal sealed partial class MapsTab
         if (!FittedCombo(id, value >= 0 && value < names.Length ? names[value] : value.ToString())) return false;
         bool changed = false;
         for (int i = 0; i < names.Length; i++)
-            if (ImGui.Selectable(names[i], i == value) && i != value) (value, changed) = (i, true);
+            if (ComboRow(names[i], i == value) && i != value) (value, changed) = (i, true);
         ImGui.EndCombo();
         return changed;
     }

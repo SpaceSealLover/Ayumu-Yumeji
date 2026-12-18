@@ -118,8 +118,9 @@ public static class CommandRules
     public static string BreakText(LoopExit exit, bool maniac)
     {
         string target = (maniac ? "the Repeat above at line " : "the first Repeat above on its way, at line ") + (exit.Target(maniac) + 1);
-        return exit.Own < 0 ? $"Break loop isn't inside a loop, so it continues after {target}."
-                            : $"Break loop continues after {target}, not after its own loop's Repeat above at line {exit.Own + 1}. Use Label and Jump to label to leave this loop.";
+        return exit.Own < 0 ? $"Break loop isn't inside a loop, so it continues after {target}. This is an RPG Maker bug."
+                            : $"Break loop continues after {target}, not after its own loop's Repeat above at line {exit.Own + 1}. " +
+                              "This is an RPG Maker bug. Use Label and Jump to label to leave this loop.";
     }
 
     public static int BreakTarget(IReadOnlyList<EventCommand> commands, int line, bool maniac)

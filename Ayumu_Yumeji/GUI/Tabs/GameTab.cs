@@ -70,7 +70,7 @@ internal sealed class GameTab(Workspace work) : ITab
             if (ImGui.BeginCombo("##recent", work.Game?.Folder ?? "Pick a recent folder"))
             {
                 foreach (string recent in work.Settings.RecentGames.ToArray())
-                    if (ImGui.Selectable(recent, recent == work.Game?.Folder))
+                    if (ComboRow(recent, recent == work.Game?.Folder))
                     {
                         (_folder, bool readOnly) = (recent, _readOnly);
                         work.Guard(() => work.OpenGame(recent, readOnly));
@@ -187,7 +187,7 @@ internal sealed class GameTab(Workspace work) : ITab
         if (ImGui.BeginCombo("##new_codepage", pages[current].Name))
         {
             for (int i = 1; i < pages.Length; i++)
-                if (ImGui.Selectable(pages[i].Name, i == current))
+                if (ComboRow(pages[i].Name, i == current))
                 {
                     _newCodePage = pages[i].Page;
                     edited = true;

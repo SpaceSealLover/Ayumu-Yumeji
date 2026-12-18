@@ -175,7 +175,7 @@ internal sealed class CurveEditor
         if (ImGui.BeginCombo("##growth", Growths[_growth]))
         {
             for (int i = 0; i < Growths.Length; i++)
-                if (ImGui.Selectable(Growths[i], i == _growth)) _growth = i;
+                if (ComboRow(Growths[i], i == _growth)) _growth = i;
             ImGui.EndCombo();
         }
         ImGui.SameLine();

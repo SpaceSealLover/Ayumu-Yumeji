@@ -457,7 +457,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
             if (ImGui.BeginCombo("##thumbnail_kind", ThumbnailKinds[kind]))
             {
                 for (int i = 0; i < ThumbnailKinds.Length; i++)
-                    if (ImGui.Selectable(ThumbnailKinds[i], i == kind)) settings.ExplorerWholeMaps = i == 1;
+                    if (ComboRow(ThumbnailKinds[i], i == kind)) settings.ExplorerWholeMaps = i == 1;
                 ImGui.EndCombo();
             }
             ImGui.EndDisabled();

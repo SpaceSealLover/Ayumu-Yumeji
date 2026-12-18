@@ -36,7 +36,7 @@ internal sealed partial class DatabaseTab
             {
                 string? note = runtime.Uses(RuntimeSupport.Trigger(CommonEventTriggerValues[i]));
                 BeginNote(note);
-                bool picked = ImGui.Selectable(CommonEventTriggers[i], i == at);
+                bool picked = ComboRow(CommonEventTriggers[i], i == at);
                 EndNote(note);
                 if (picked && i != at) commonEvent.Set("trigger", CommonEventTriggerValues[i]);
             }

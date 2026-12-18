@@ -131,7 +131,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         if (ImGui.BeginCombo("##import", picked))
         {
             foreach (int id in other.Tree.Order)
-                if (other.Tree.Maps.TryGetValue(id, out var info) && info.IsMap && ImGui.Selectable(MapsTab.NodeLabel(work, info) + "##" + id, id == _import)) _import = id;
+                if (other.Tree.Maps.TryGetValue(id, out var info) && info.IsMap && ComboRow(MapsTab.NodeLabel(work, info) + "##" + id, id == _import)) _import = id;
             ImGui.EndCombo();
         }
         ImGui.SameLine();

@@ -195,7 +195,7 @@ internal sealed class Playtest
         if (ImGui.BeginCombo("##play_mode", ModeNames[mode]))
         {
             for (int i = 0; i < ModeNames.Length; i++)
-                if ((ModeKeys[i] != ChangedSave || s.Experiment("changed_save")) && ImGui.Selectable(ModeNames[i], i == mode)) s.PlayMode = ModeKeys[i];
+                if ((ModeKeys[i] != ChangedSave || s.Experiment("changed_save")) && ComboRow(ModeNames[i], i == mode)) s.PlayMode = ModeKeys[i];
             ImGui.EndCombo();
         }
         if (easy && HelpHovered())
@@ -216,7 +216,7 @@ internal sealed class Playtest
             }
             if (_slots.Count == 0) ColoredText(Gray, "No saves");
             foreach (int slot in _slots)
-                if (ImGui.Selectable(slot.ToString("00"), slot == s.PlaySave)) s.PlaySave = slot;
+                if (ComboRow(slot.ToString("00"), slot == s.PlaySave)) s.PlaySave = slot;
             ImGui.EndCombo();
         }
         ImGui.EndDisabled();

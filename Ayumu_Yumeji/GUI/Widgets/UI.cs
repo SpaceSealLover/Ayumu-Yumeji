@@ -859,6 +859,18 @@ internal static class UI
         return false;
     }
 
+    private const int RowsAboveCurrent = 4;
+
+    public static bool ComboRow(string label, bool current)
+    {
+        float top = ImGui.GetCursorPosY();
+        bool picked = ImGui.Selectable(label, current);
+        if (!current || !ImGui.IsWindowAppearing()) return picked;
+        ImGui.SetItemDefaultFocus();
+        ImGui.SetScrollY(MathF.Max(0f, top - ImGuiP.GetCurrentWindow().WindowPadding.Y - RowsAboveCurrent * ImGui.GetTextLineHeightWithSpacing()));
+        return picked;
+    }
+
     public static bool Pick(string id, ref string key, string[] names, string[] keys, float width)
     {
         int current = Math.Max(0, Array.IndexOf(keys, key));
@@ -866,7 +878,7 @@ internal static class UI
         if (!ImGui.BeginCombo(id, names[current])) return false;
         bool changed = false;
         for (int i = 0; i < names.Length; i++)
-            if (ImGui.Selectable(names[i], i == current) && i != current) (key, changed) = (keys[i], true);
+            if (ComboRow(names[i], i == current) && i != current) (key, changed) = (keys[i], true);
         ImGui.EndCombo();
         return changed;
     }
