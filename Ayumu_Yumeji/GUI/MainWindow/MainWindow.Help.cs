@@ -185,7 +185,7 @@ internal sealed partial class MainWindow
         ]),
         ("Other tabs",
         [
-            ("Enter, double-click", "In Search, Problems, and Collaboration, open the result"),
+            ("Enter, double-click", "In Search, Collaboration, and Problems, open the result"),
             ("Enter, double-click", "In Conditions, open the switch, variable, or other record"),
             ("Enter, double-click", "In the BGM test, play the file"),
             ("Enter, double-click", "In Yume 2kki, show where something is; double-clicking its picture or song shows or plays it"),

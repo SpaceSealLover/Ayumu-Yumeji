@@ -69,11 +69,11 @@ What else it does:
 
 ## Experimental new features
 
-These can be turned on or off in Settings -> Experimental.
+These can be turned on or off in Settings -> Experimental. All of them are on by default except the Effects tab.
 
+- Collaboration tab: described under [Collaboration](#collaboration)
 - Problems tab: checks for broken teleports, doors with no way back, missing files, and unused switches and variables
 - Effects tab: finds the game's effects, shows where each is given and checked, changes their names and graphics, and makes new ones
-- Collaboration tab: on by default, described under [Collaboration](#collaboration)
 - Yume 2kki tab: shows a save's progress the way the game counts it, what is missing and where, and unlocks or locks it
 - Add a dream start: template for quickly starting a new YNFG; a Game tab button that adds a bedroom, a dream room, a nexus and a first world
 - Commands as TKcode: an "As TKcode" button above every command list for reading and editing commands as TkoolBridge's TKcode

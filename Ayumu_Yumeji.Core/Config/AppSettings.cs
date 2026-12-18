@@ -109,7 +109,7 @@ internal sealed partial class AppSettings
     }
 
     public List<string> ExperimentsOn = [], ExperimentsOff = [];
-    private static readonly string[] OffAtFirst = ["problems", "effects"];
+    private static readonly string[] OffAtFirst = ["effects"];
     public bool Experiment(string key) => ExperimentsOn.Contains(key) || (!ExperimentsOff.Contains(key) && !OffAtFirst.Contains(key));
 
     public void SetExperiment(string key, bool on)

@@ -399,11 +399,10 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         bool shared = data.SharedAt != null;
         bool fromBase = shared && game.Delta is { } delta && !DeltaFolder.SameFolder(Path.GetDirectoryName(data.SharedAt)!, delta);
         ImGui.BeginDisabled(work.ReadOnly || fromBase);
-        bool toggled = ImGui.Checkbox(game.Delta != null ? "Save number ranges, debug rooms, map notes and Runs on in contribution.json"
-                                                         : "Save number ranges, debug rooms, map notes and Runs on in the game folder", ref shared);
+        bool toggled = ImGui.Checkbox("Number ranges, debug rooms, map notes and what the game runs on", ref shared);
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            WrappedTooltip($"Whoever gets {(game.Delta != null ? $"your {Words.Delta} folder" : "the game folder")} gets them too. Otherwise only this computer has them.");
+            WrappedTooltip($"Saves them in {(game.Delta != null ? $"your {Words.Delta} folder" : "the game folder")}, so whoever gets it has them too. Otherwise only this computer has them.");
         if (data.SharedAt != null)
         {
             ImGui.PushTextWrapPos(0f);

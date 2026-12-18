@@ -38,6 +38,7 @@ public sealed class DeltaItem(DeltaChange change, DeltaAction action, DeltaActio
     public int To { get; internal set; } = change.Id;
     public IReadOnlyList<DeltaAction> Options { get; internal set; } = options;
     public string Why { get; internal set; } = why;
+    public DeltaAction Theirs => Options.FirstOrDefault(option => option is DeltaAction.Take or DeltaAction.Update or DeltaAction.Remove, Options[0]);
     public bool Choice => Options.Count > 1;
     public bool Asks => Choice && !(Options[0] == DeltaAction.Merge && Map is { Conflicts: 0 }) && LeftOut == 0;
     public bool Waits => Action == DeltaAction.Merge && Map != null ? Open > 0 : Asks && !_picked;
@@ -598,7 +599,7 @@ public sealed class DeltaMerge
     {
         Question();
         Assign();
-        string now = string.Join(' ', _items.Concat(_settled).Where(item => Doing(item) && (item.To != item.Change.Id || item.Change.Part == Commons))
+        string now = string.Join(' ', _items.Concat(_settled).Where(item => Moved(item) || Doing(item) && item.Change.Part == Commons)
                                             .Select(item => $"{Key(item.Change)}>{item.To}"));
         if (now == _numbered) return;
         _numbered = now;
@@ -624,6 +625,7 @@ public sealed class DeltaMerge
             {
                 DeltaAction.Update => item.Match,
                 DeltaAction.Remove or DeltaAction.Merge when item.Match > 0 => item.Match,
+                DeltaAction.Keep when item.Known => item.Match,
                 _ => item.Change.Id,
             };
             if (item.Action != DeltaAction.Renumber && Group(item.Change) is { } group) _given.Add((group, item.To));
@@ -654,8 +656,10 @@ public sealed class DeltaMerge
 
     private static string Named(Game game, bool switches, int id) => switches ? game.Database.SwitchName(id) : game.Database.VariableName(id);
 
+    private bool Moved(DeltaItem item) => item.Action != DeltaAction.Remove && item.To != item.Change.Id && Group(item.Change) != null;
+
     private Renumbering Renumbering() => new(
-        _items.Concat(_settled).Where(i => i.Action is DeltaAction.Renumber or DeltaAction.Update or DeltaAction.Merge && i.To != i.Change.Id && Group(i.Change) != null)
+        _items.Concat(_settled).Where(Moved)
               .GroupBy(i => Group(i.Change)!)
               .ToDictionary(g => g.Key, g => g.GroupBy(i => i.Change.Id).ToDictionary(x => x.Key, x => x.First().To)),
         _over.Encoding, _over.Database.Is2003);
@@ -774,11 +778,11 @@ public sealed class DeltaMerge
         var done = _items.Where(item => item.Change.Detail == DeltaFolder.UsedWithoutName
             ? item.Known && item.Action == DeltaAction.Update
             : item.Action is not (DeltaAction.Remove or DeltaAction.Renumber or DeltaAction.Merge) && Incoming(item, renumber) is { } now &&
-              Bytes(_game, item.Change, item.Action == DeltaAction.Keep ? item.Change.Id : item.To) is { } here && here.AsSpan().SequenceEqual(now)).ToList();
+              Bytes(_game, item.Change, item.To) is { } here && here.AsSpan().SequenceEqual(now)).ToList();
         foreach (var item in done)
         {
             _items.Remove(item);
-            if (item.Action == DeltaAction.Update) _settled.Add(item);
+            if (item.To != item.Change.Id) _settled.Add(item);
         }
     }
 

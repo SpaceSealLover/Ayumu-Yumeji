@@ -283,7 +283,7 @@ internal sealed partial class ContributionsTab
             WholeFromDelta = () => item.Action is DeltaAction.Take or DeltaAction.Update,
             TakeWhole = delta =>
             {
-                Pick(merge, item, delta ? item.Options.First(option => option is DeltaAction.Take or DeltaAction.Update) : DeltaAction.Keep, item.Change);
+                Pick(merge, item, delta ? item.Theirs : DeltaAction.Keep, item.Change);
                 return item.Map;
             },
         };
@@ -413,9 +413,9 @@ internal sealed partial class ContributionsTab
             if (after + buttons <= right) ImGui.SameLine(after);
             if (every)
             {
-                if (ImGui.Button(Id(keep, which, "###keep_every"), new Vector2(keeps, 0f))) Every(merge, asking, DeltaAction.Keep, keep + which);
+                if (ImGui.Button(Id(keep, which, "###keep_every"), new Vector2(keeps, 0f))) Every(merge, asking, accept: false, keep + which);
                 ImGui.SameLine();
-                if (ImGui.Button(Id(take, which, "###take_every"), new Vector2(takes, 0f))) Every(merge, asking, DeltaAction.Take, take + which);
+                if (ImGui.Button(Id(take, which, "###take_every"), new Vector2(takes, 0f))) Every(merge, asking, accept: true, take + which);
                 ImGui.SameLine();
             }
             int pressed = Glyphs.UndoButtons(undo != null, redo != null, undoes: undo?.Name ?? "", redoes: redo?.Name ?? "");
@@ -508,9 +508,8 @@ internal sealed partial class ContributionsTab
         return ImGui.GetTextLineHeight() + pad + Math.Min(rows, 16) * (tall + pad) + 2f;
     }
 
-    private void Every(DeltaMerge merge, List<DeltaItem> items, DeltaAction action, string name) => Decide(merge, new MergeStep(name), null, () =>
+    private void Every(DeltaMerge merge, List<DeltaItem> items, bool accept, string name) => Decide(merge, new MergeStep(name), null, () =>
     {
-        bool accept = action == DeltaAction.Take;
         foreach (var item in items)
         {
             if (item.Options[0] == DeltaAction.Merge && item.Map is { } map)
@@ -519,7 +518,7 @@ internal sealed partial class ContributionsTab
                 map.ChooseAll([.. map.Changes.Where(change => change.Conflict && (open ? change.Open : !accept || change.Standing != MapStanding.Combined))], accept);
                 item.Pick(DeltaAction.Merge);
             }
-            else item.Pick(item.Options.Contains(action) ? action : item.Options[0]);
+            else item.Pick(accept ? item.Theirs : DeltaAction.Keep);
         }
     });
 

@@ -15,9 +15,9 @@ internal sealed partial class MainWindow
 
     internal static readonly (string Key, string Name, string Help)[] Experiments =
     [
+        ("contributions", "Collaboration tab", "Saves your changes to a folder of their own, merges other people's changes, compares another copy of the game, imports maps from it, and tracks each contributor's number ranges."),
         ("problems", "Problems tab", "Checks the game for broken teleports, doors with no way back, missing files, and unused switches and variables."),
         ("effects", "Effects tab", "Lists the game's effects, where each is given and checked, and creates new ones."),
-        ("contributions", "Collaboration tab", "Saves your changes to a folder of their own, merges other people's changes, compares another copy of the game, imports maps from it, and tracks each contributor's number ranges."),
         ("yume2kki", "Yume 2kki tab", "Shows an open Yume 2kki save's progress the way the game counts it, what is missing and where, and unlocks it."),
         ("dream_start", "Add a dream start", "A button on the Game tab that adds a bedroom, a dream room, a nexus, and a first world."),
         ("commands_as_text", "Commands as TKcode", "An As TKcode button and Add from TKcode... above every command list, to read, edit and write commands in TkoolBridge's TKcode."),
