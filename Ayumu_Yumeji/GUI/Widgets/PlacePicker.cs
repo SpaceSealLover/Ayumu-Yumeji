@@ -29,7 +29,8 @@ internal sealed class PlacePicker
         (Math.Min(_from.X, _to.X), Math.Min(_from.Y, _to.Y), Math.Max(_from.X, _to.X), Math.Max(_from.Y, _to.Y));
 
     private string _filter = "", _applied = "\0";
-    private readonly List<MapInfo> _filtered = [];
+    private readonly List<MapInfo> _filtered = [], _listed = [];
+    private readonly RowKeys _keys = new();
     private readonly Dictionary<(int Id, bool Changed), (float Room, string Label, bool Cut)> _labels = [];
     private bool _reveal;
     public bool TookEnter { get; private set; }
@@ -197,10 +198,10 @@ internal sealed class PlacePicker
     private void DrawTree(Game game, Workspace work, Vector2 size)
     {
         ImGui.SetNextItemWidth(size.X);
-        InputHint("##place_filter", FittingHint("Filter by name or number", "Filter"), ref _filter, 128);
+        FilterBox("##place_filter", FittingHint("Filter by name or number", "Filter"), ref _filter);
         bool entered = EnterPressed();
         string filter = _filter.Trim();
-        ImGui.BeginChild("##place_tree", new Vector2(size.X, size.Y - ImGui.GetFrameHeightWithSpacing()), ImGuiChildFlags.Borders);
+        ImGui.BeginChild("##place_tree", new Vector2(size.X, size.Y - ImGui.GetFrameHeightWithSpacing()), ImGuiChildFlags.Borders | ImGuiChildFlags.NavFlattened);
         if (filter.Length > 0)
         {
             if (filter != _applied)
@@ -214,10 +215,16 @@ internal sealed class PlacePicker
                 TookEnter = true;
                 if (_filtered.Count > 0) Pick(game, _filtered[0]);
             }
+            _keys.Begin(_filtered.Count, row => MapsTab.NodeLabel(work, _filtered[row]));
             var clipper = ImGui.ImGuiListClipper();
             clipper.Begin(_filtered.Count);
+            _keys.Include(clipper);
             while (clipper.Step())
-                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) DrawLeaf(game, work, _filtered[i], reveal: false);
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                {
+                    DrawLeaf(game, work, _filtered[i], reveal: false);
+                    _keys.Row(i);
+                }
             clipper.End();
             clipper.Destroy();
             _reveal = true;
@@ -225,11 +232,24 @@ internal sealed class PlacePicker
         else
         {
             _applied = "\0";
+            _keys.Begin(_listed.Count, row => MapsTab.NodeLabel(work, _listed[row]));
+            _listed.Clear();
             if (game.Tree.Maps.TryGetValue(0, out var root)) foreach (int child in root.Children) DrawNode(game, work, child);
-            else foreach (var info in game.Tree.Maps.Values) DrawLeaf(game, work, info, _reveal);
+            else
+                foreach (var info in game.Tree.Maps.Values)
+                {
+                    DrawLeaf(game, work, info, _reveal);
+                    Listed(info);
+                }
             _reveal = false;
         }
         ImGui.EndChild();
+    }
+
+    private void Listed(MapInfo info)
+    {
+        _keys.Row(_listed.Count);
+        _listed.Add(info);
     }
 
     private void DrawNode(Game game, Workspace work, int id)
@@ -238,6 +258,7 @@ internal sealed class PlacePicker
         if (info.Children.Count == 0)
         {
             DrawLeaf(game, work, info, _reveal);
+            Listed(info);
             return;
         }
         var flags = ImGuiTreeNodeFlags.OpenOnArrow | ImGuiTreeNodeFlags.OpenOnDoubleClick | ImGuiTreeNodeFlags.SpanAvailWidth;
@@ -250,6 +271,7 @@ internal sealed class PlacePicker
         MapsTab.WholeName(work, info, cut);
         if ((ImGui.IsItemClicked() && !ImGui.IsItemToggledOpen()) || enter) Pick(game, info);
         if (_reveal && Node == id) ImGui.SetScrollHereY(0.3f);
+        Listed(info);
         if (!open) return;
         foreach (int child in info.Children) DrawNode(game, work, child);
         ImGui.TreePop();
@@ -300,6 +322,7 @@ internal sealed class PlacePicker
         Vector2 origin = ImGui.GetCursorScreenPos();
         ImGui.InvisibleButton("##place_map", size,
             ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle | ImGuiButtonFlags.EnableNav);
+        if (_tree) ImGui.SetItemDefaultFocus();
         bool hovered = MouseOver(), active = ImGui.IsItemActive();
         var dl = ImGui.GetWindowDrawList();
         dl.AddRectFilled(origin, origin + size, GameArt.Back);
@@ -323,6 +346,7 @@ internal sealed class PlacePicker
         if (_toSquare)
         {
             _toSquare = false;
+            _cursor.Place(X, Y);
             float fit = MathF.Min(size.X / mapW, size.Y / mapH);
             _zoom = fit >= 2f ? 2f : fit >= 1.5f ? 1.5f : 1f;
             _center = new Vector2(X * 16f + 8f, Y * 16f + 8f);

@@ -110,7 +110,9 @@ internal sealed partial class MainWindow
         ]),
         ("Pickers",
         [
-            ("Letters", "Jump to the name that starts with them; this works in the BGM test and the Resource manager too"),
+            ("Letters", "Jump to the name that starts with them; this works in Add command, the BGM test, and the Resource manager too"),
+            ("Numbers", "Jump to the record, event, or map with that number"),
+            ("Ctrl+F", "Type in the filter, to show only the names that contain it"),
             ("Arrow keys", "On a picture, a tileset, or a map, move the cursor"),
             ("Space", "Pick what the cursor is on"),
             ("Enter, double-click", "Pick it and close, the same as OK"),

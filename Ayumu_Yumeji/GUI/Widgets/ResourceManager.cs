@@ -17,7 +17,7 @@ internal sealed class ResourceManager
     private readonly ListFilter _filter = new();
     private string _picked = "";
     private bool _reveal;
-    private int _focused = -1;
+    private readonly RowKeys _keys = new();
     private bool _xyz;
     private string _importFrom = "", _exportTo = "";
 
@@ -56,7 +56,6 @@ internal sealed class ResourceManager
         {
             _open = false;
             _filter.Reset();
-            _focused = -1;
             Select(game, all.Contains(_folder) ? _folder : all[0]);
             ImGui.OpenPopup(Title);
         }
@@ -80,18 +79,19 @@ internal sealed class ResourceManager
         ImGui.SameLine();
         ImGui.BeginGroup();
         ImGui.SetNextItemWidth(files);
-        InputHint("##res_filter", "Filter by name", ref _filter.Text, 128);
+        FilterBox("##res_filter", "Filter by name", ref _filter.Text);
         bool typed = EnterPressed();
         string filter = _filter.Apply(_entries.Count, i => _entries[i].File);
         var rows = _filter.Rows;
         if (typed && rows.Count > 0 && !rows.Exists(i => _entries[i].File == _picked)) _picked = _entries[rows[0]].File;
         ImGui.BeginChild("##res_files", new Vector2(files, height - frame - gap), ImGuiChildFlags.Borders | ImGuiChildFlags.NavFlattened);
         if (rows.Count == 0) ColoredText(Gray, filter.Length > 0 ? "Nothing matches." : "No files.");
-        int jump = TypedRow(rows.Count, row => _entries[rows[row]].File, _focused);
+        _keys.Begin(rows.Count, row => _entries[rows[row]].File, () => rows.FindIndex(i => _entries[i].File == _picked));
+        float rowHeight = ImGui.GetTextLineHeightWithSpacing();
         var clipper = ImGui.ImGuiListClipper();
-        clipper.Begin(rows.Count, ImGui.GetTextLineHeightWithSpacing());
+        clipper.Begin(rows.Count, rowHeight);
         if (_reveal && rows.FindIndex(i => _entries[i].File == _picked) is >= 0 and int target) clipper.IncludeItemByIndex(target);
-        if (jump >= 0) clipper.IncludeItemByIndex(jump);
+        _keys.Include(clipper);
         while (clipper.Step())
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
             {
@@ -99,8 +99,7 @@ internal sealed class ResourceManager
                 ImGui.PushID(rows[row]);
                 if (ImGui.Selectable("##row", entry.File == _picked) || (ImGui.IsItemFocused() && entry.File != _picked && ImGui.GetIO().NavVisible)) _picked = entry.File;
                 if (_reveal && entry.File == _picked) ImGui.SetScrollHereY();
-                if (row == jump) FocusRow();
-                if (ImGui.IsItemFocused()) _focused = row;
+                _keys.Row(row);
                 if (!work.ReadOnly && DeleteOnItem() && !entry.Rtp && !game.IsBaseFile(entry.Path)) (_delete, _openDelete) = (entry.File, true);
                 ImGui.SameLine(0, 0);
                 TextFitted(NameList.Label(entry.File, entry.Rtp));
@@ -108,6 +107,7 @@ internal sealed class ResourceManager
             }
         clipper.End();
         clipper.Destroy();
+        _keys.Center(0, rowHeight);
         _reveal = false;
         ImGui.EndChild();
         ImGui.EndGroup();

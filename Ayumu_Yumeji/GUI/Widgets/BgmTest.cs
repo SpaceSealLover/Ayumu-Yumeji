@@ -16,20 +16,19 @@ internal sealed class BgmTest
     private NameList _music = [];
     private readonly ListFilter _filter = new();
     private string _picked = Off;
-    private int _fadeIn, _volume = 100, _tempo = 100, _balance = 50, _focused = -1;
+    private int _fadeIn, _volume = 100, _tempo = 100, _balance = 50;
+    private readonly RowKeys _keys = new();
 
     public void Ask() => _open = true;
 
     public void Draw(Game game, Workspace work)
     {
-        bool appearing = _open;
         if (_open)
         {
             _open = false;
             _music = game.FileNames("Music");
             _names = [Off, .. _music];
             _filter.Reset();
-            _focused = -1;
             if (!_names.Contains(_picked, StringComparer.OrdinalIgnoreCase)) _picked = Off;
             ImGui.OpenPopup(Title);
         }
@@ -47,8 +46,7 @@ internal sealed class BgmTest
 
         ImGui.BeginGroup();
         ImGui.SetNextItemWidth(listWidth);
-        if (appearing) ImGui.SetKeyboardFocusHere();
-        InputHint("##bgm_filter", "Filter by name", ref _filter.Text, 128);
+        FilterBox("##bgm_filter", "Filter by name", ref _filter.Text);
         bool typed = EnterPressed();
         _filter.Apply(_names.Count, i => _names[i]);
         var rows = _filter.Rows;
@@ -59,11 +57,12 @@ internal sealed class BgmTest
         }
         ImGui.BeginChild("##bgm_list", new Vector2(listWidth, listHeight - frame - gap), ImGuiChildFlags.Borders | ImGuiChildFlags.NavFlattened);
         if (rows.Count == 0) ColoredText(Gray, "Nothing matches.");
-        int jump = TypedRow(rows.Count, row => _names[rows[row]], _focused);
+        int jump = _keys.Begin(rows.Count, row => _names[rows[row]], () => rows.FindIndex(i => string.Equals(_names[i], _picked, StringComparison.OrdinalIgnoreCase)));
         if (jump >= 0) _picked = _names[rows[jump]];
+        float rowHeight = ImGui.GetTextLineHeightWithSpacing();
         var clipper = ImGui.ImGuiListClipper();
-        clipper.Begin(rows.Count, ImGui.GetTextLineHeightWithSpacing());
-        if (jump >= 0) clipper.IncludeItemByIndex(jump);
+        clipper.Begin(rows.Count, rowHeight);
+        _keys.Include(clipper);
         while (clipper.Step())
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
             {
@@ -74,8 +73,7 @@ internal sealed class BgmTest
                     _picked = name;
                     play |= ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
                 }
-                if (row == jump) FocusRow();
-                if (ImGui.IsItemFocused()) _focused = row;
+                _keys.Row(row);
                 if (EnterOnItem()) play = true;
                 ImGui.SameLine(0, 0);
                 TextFitted(_music.Label(name));
@@ -83,6 +81,7 @@ internal sealed class BgmTest
             }
         clipper.End();
         clipper.Destroy();
+        _keys.Center(0, rowHeight);
         ImGui.EndChild();
         ImGui.EndGroup();
 

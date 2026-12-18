@@ -8,7 +8,7 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class CommandListView
 {
-    private bool _editAdded, _editNextAdded;
+    private bool _editAdded;
 
     public bool Battle;
 
@@ -34,18 +34,18 @@ internal sealed partial class CommandListView
         !CommandEdit.Known(code) ||
         CommandForms.Of(code, is2003) is { } def && (def.HasText || Array.Exists(def.Params, param => !param.Maniac || maniac || param.ManiacHeld(args)));
 
-    private void BeginEdit(Workspace work, int line)
+    private void BeginEdit(Workspace work, int line, EventCommand[]? adding = null)
     {
-        if (work.Game is not { } game || !CommandEdit.Movable(_commands, line)) return;
+        var list = adding ?? _commands;
+        if (work.Game is not { } game || !CommandEdit.Movable(list, line)) return;
         bool is2003 = game.Runtime.Commands2003;
-        int head = CommandEdit.Head(_commands, line);
+        int head = CommandEdit.Head(list, line);
         Choose(head);
-        if (!HasEditor(_commands[head].Code, is2003, game.Runtime.Maniac, _commands[head].Args)) return;
-        _editAdded = false;
-        _editHead = head;
-        var c = _commands[_editHead];
+        var c = list[head];
+        if (!HasEditor(c.Code, is2003, game.Runtime.Maniac, c.Args)) return;
+        (_editList, _editHead, _editAdded) = (list, head, adding != null);
         _editCode = c.Code;
-        _editText = CommandEdit.Text(_commands, _editHead, game.Encoding);
+        _editText = CommandEdit.Text(list, head, game.Encoding);
         _editArgs.Clear();
         _expressions.Clear();
         _expressionErrors.Clear();
@@ -53,7 +53,7 @@ internal sealed partial class CommandListView
         if (c.Code is Cmd.Branch or Cmd.BattleBranch)
         {
             while (_editArgs.Count < 6) _editArgs.Add(0);
-            _editArgs[5] = CommandEdit.HasElse(_commands, _editHead) ? 1 : 0;
+            _editArgs[5] = CommandEdit.HasElse(list, head) ? 1 : 0;
         }
         // RPG Maker 2000 before 1.50 stores one value for all four direction keys.
         if (c.Code == Cmd.KeyInput && !is2003 && _editArgs.Count is > 2 and < 10)
@@ -117,7 +117,7 @@ internal sealed partial class CommandListView
             _places.Release();
             return;
         }
-        if (work.Game is not { } game || _text == null || _editHead < 0 || _editHead >= _commands.Length)
+        if (work.Game is not { } game || _text == null || _editHead < 0 || _editHead >= _editList.Length)
         {
             ImGui.CloseCurrentPopup();
             ImGui.EndPopup();
@@ -161,7 +161,7 @@ internal sealed partial class CommandListView
             if (_editChoicesStale)
             {
                 _editChoicesStale = false;
-                var held = _commands[_editHead].Code == Cmd.ShowChoice ? CommandEdit.ChoiceOptions(_commands, _editHead, encoding) : ["Yes", "No"];
+                var held = _editList[_editHead].Code == Cmd.ShowChoice ? CommandEdit.ChoiceOptions(_editList, _editHead, encoding) : ["Yes", "No"];
                 for (int i = 0; i < _editChoices.Length; i++) _editChoices[i] = i < held.Count ? held[i] : "";
             }
             for (int i = 0; i < _editChoices.Length; i++)
@@ -279,7 +279,7 @@ internal sealed partial class CommandListView
             // Older engines read one value for all four direction keys. Set it if any of them is allowed.
             if (_editCode == Cmd.KeyInput && def == CommandForms.Of(Cmd.KeyInput) && _editArgs.Count >= 10)
                 _editArgs[2] = _editArgs[6] != 0 || _editArgs[7] != 0 || _editArgs[8] != 0 || _editArgs[9] != 0 ? 1 : 0;
-            var replaced = CommandEdit.Replace(_commands, _editHead, _editCode, EditedText(def), EditedArgs(def), encoding,
+            var replaced = CommandEdit.Replace(_editList, _editHead, _editCode, EditedText(def), EditedArgs(def), encoding,
                                                _editCode == Cmd.ShowChoice ? Options() : null);
             _picked = _editAdded ? Math.Min(CommandEdit.End(replaced, _editHead), replaced.Length - 1) : _editHead;
             _takeKeys = true;
@@ -287,11 +287,7 @@ internal sealed partial class CommandListView
             ImGui.CloseCurrentPopup();
         }
         ImGui.SameLine();
-        if (CancelButton())
-        {
-            if (_editAdded) Choose(Math.Min(CommandEdit.End(_commands, _editHead), _commands.Length - 1));
-            _takeKeys = true;
-        }
+        if (CancelButton()) _takeKeys = true;
         _graphics.Draw(game, work);
         _places.Draw(game, work);
         _tiles.Draw(game, work);

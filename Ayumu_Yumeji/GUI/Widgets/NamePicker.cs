@@ -10,19 +10,10 @@ internal static class NamePicker
 {
     private static string _filter = "", _applied = "\0";
     private static readonly List<int> Rows = [];
-    private static bool _scroll;
-    private static int _shown = -1, _focused = -1;
+    private static readonly RowKeys Keys = new();
+    private static int _shown = -1;
 
-    private static bool Begin(string id, string preview)
-    {
-        if (!FittedCombo(id, preview, ImGuiComboFlags.HeightLargest)) return false;
-        if (ImGui.IsWindowAppearing())
-        {
-            (_filter, _applied, _scroll) = ("", "\0", true);
-            ImGui.SetKeyboardFocusHere();
-        }
-        return true;
-    }
+    private static bool Begin(string id, string preview) => FittedCombo(id, preview, ImGuiComboFlags.HeightLargest);
 
     private static int List(int count, Func<int, string> label, int current, Func<int, Texture?>? picture = null, int first = 1, int most = 0, int around = -1)
     {
@@ -31,8 +22,8 @@ internal static class NamePicker
         float width = picture == null ? MathF.Max(ImGui.GetContentRegionAvail().X, Em(20f)) : Em(20f);
         float pictureWidth = Em(28.5f);
         ImGui.SetNextItemWidth(picture == null ? width : width + style.ItemSpacing.X + pictureWidth);
-        if (ImGui.IsWindowAppearing()) (_shown, _focused) = (current, -1);
-        InputHint("##filter", "Filter by name or number", ref _filter, 128);
+        if (ImGui.IsWindowAppearing()) (_filter, _applied, _shown) = ("", "\0", current);
+        FilterBox("##filter", "Filter by name or number", ref _filter);
         bool entered = EnterPressed();
         bool intoRows = ImGui.IsItemFocused() && ImGui.GetCurrentContext().NavMoveDir == ImGuiDir.Down;
         if (intoRows) ImGuiP.NavMoveRequestCancel();
@@ -49,23 +40,20 @@ internal static class NamePicker
 
         int picked = entered && filter.Length > 0 && Rows.Count > 0 ? Rows[0] : -1;
         float height = rowHeight * (picture == null ? Math.Clamp(Rows.Count, 1, 14) : 14);
-        ImGui.BeginChild("##rows", new Vector2(width, height));
-        if (_scroll && Rows.IndexOf(around >= 0 ? around : current) is >= 0 and int centered) CenterRow(centered, rowHeight);
-        _scroll = false;
+        BeginRowChild("##rows", width: width, height: height, child: ImGuiChildFlags.NavFlattened);
         if (Rows.Count == 0) ColoredText(Gray, "Nothing matches.");
-        int jump = TypedRow(Rows.Count, row => Typed(label(Rows[row])), _focused);
+        Keys.Begin(Rows.Count, row => label(Rows[row]), () => Math.Max(0, Rows.IndexOf(around >= 0 ? around : current)));
+        if (intoRows && Rows.Count > 0) Keys.Jump(Math.Max(0, Rows.IndexOf(current)));
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(Rows.Count, rowHeight);
-        int target = intoRows && Rows.Count > 0 ? Math.Max(0, Rows.IndexOf(current)) : jump;
-        if (target >= 0) clipper.IncludeItemByIndex(target);
+        Keys.Include(clipper);
         while (clipper.Step())
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
             {
                 int i = Rows[row];
                 ImGui.PushID(i);
-                if (ImGui.Selectable("##row", i == current)) picked = i;
-                if (row == target) FocusRow();
-                if (ImGui.IsItemFocused()) _focused = row;
+                if (ImGui.Selectable("##row", i == current) || EnterOnItem()) picked = i;
+                Keys.Row(row);
                 if (ImGui.IsItemHovered() || ImGui.IsItemFocused()) _shown = i;
                 ImGui.SameLine(0, 0);
                 TextFitted(label(i));
@@ -73,6 +61,7 @@ internal static class NamePicker
             }
         clipper.End();
         clipper.Destroy();
+        Keys.Center(0, rowHeight);
         ImGui.EndChild();
         if (picture != null)
         {
@@ -91,20 +80,9 @@ internal static class NamePicker
         return picked;
     }
 
-    private static string Typed(string label) =>
-        label.Length >= 6 && label[4] == ':' && label[5] == ' ' && !label.AsSpan(0, 4).ContainsAnyExceptInRange('0', '9') ? label[6..] : label;
-
     public static int PickedAt { get; private set; } = -10;
 
-    public static int Inside(int count, Func<int, string> label, int current, Func<int, Texture?>? picture = null)
-    {
-        if (ImGui.IsWindowAppearing())
-        {
-            (_filter, _applied, _scroll) = ("", "\0", true);
-            ImGui.SetKeyboardFocusHere();
-        }
-        return List(count, label, current, picture);
-    }
+    public static int Inside(int count, Func<int, string> label, int current) => List(count, label, current);
 
     public static int Pick(string id, string preview, int count, Func<int, string> label, int current, Func<int, Texture?>? picture = null,
                            int first = 1, int most = 0, int around = -1)

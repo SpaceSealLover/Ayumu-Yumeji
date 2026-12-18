@@ -102,10 +102,11 @@ internal sealed class GraphicPicker
 {
     private uint _for, _doneFor;
     private readonly GridCursor _cursor = new();
-    private bool _open, _scroll;
+    private bool _open;
     private string _title = "", _folder = "", _name = "", _doneName = "";
     private readonly ListFilter _filter = new();
-    private int _index, _doneIndex, _focused = -1;
+    private readonly RowKeys _keys = new();
+    private int _index, _doneIndex;
     private GraphicKind _kind;
     private bool _keyed;
     private List<string> _files = [];
@@ -114,7 +115,6 @@ internal sealed class GraphicPicker
     {
         (_for, _open, _title, _folder, _name, _index, _kind, _keyed) = (field, true, title, folder, name, index, kind, keyed);
         _filter.Reset();
-        (_scroll, _focused) = (true, -1);
     }
 
     public bool Took(uint field, out string name, out int index)
@@ -146,24 +146,21 @@ internal sealed class GraphicPicker
 
         ImGui.BeginGroup();
         ImGui.SetNextItemWidth(list);
-        if (ImGui.IsWindowAppearing()) ImGui.SetKeyboardFocusHere();
-        InputHint("##filter", "Filter by name", ref _filter.Text, 128);
+        FilterBox("##filter", "Filter by name", ref _filter.Text);
         string filter = _filter.Apply(_files.Count, i => _files[i]);
         var rows = _filter.Rows;
         ImGui.BeginChild("##files", new Vector2(list, box.Y - ImGui.GetFrameHeightWithSpacing()), ImGuiChildFlags.Borders | ImGuiChildFlags.NavFlattened);
         float line = ImGui.GetTextLineHeightWithSpacing();
-        if (_scroll && rows.FindIndex(i => string.Equals(_files[i], _name, StringComparison.OrdinalIgnoreCase)) is >= 0 and int centered)
-            CenterRow(filter.Length == 0 ? centered + 1 : centered, line);
-        _scroll = false;
-        int jump = TypedRow(rows.Count, row => _files[rows[row]], _focused);
+        _keys.Begin(rows.Count, row => _files[rows[row]], () => rows.FindIndex(i => string.Equals(_files[i], _name, StringComparison.OrdinalIgnoreCase)));
         if (filter.Length == 0)
         {
             if (ImGui.Selectable("(none)", _name.Length == 0)) _name = "";
+            ImGui.SetItemDefaultFocus();
             if ((ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) || EnterOnItem()) accept = true;
         }
         var clipper = ImGui.ImGuiListClipper();
         clipper.Begin(rows.Count, line);
-        if (jump >= 0) clipper.IncludeItemByIndex(jump);
+        _keys.Include(clipper);
         while (clipper.Step())
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
             {
@@ -171,8 +168,7 @@ internal sealed class GraphicPicker
                 ImGui.PushID(rows[row]);
                 bool on = string.Equals(file, _name, StringComparison.OrdinalIgnoreCase);
                 if (ImGui.Selectable("##file", on, ImGuiSelectableFlags.AllowOverlap) || (ImGui.IsItemFocused() && !on && ImGui.GetIO().NavVisible)) _name = file;
-                if (row == jump) FocusRow();
-                if (ImGui.IsItemFocused()) _focused = row;
+                _keys.Row(row);
                 if ((ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) || EnterOnItem()) accept = true;
                 ImGui.SameLine(0, 0);
                 TextFitted(_files is NameList marked ? marked.Label(file) : file);
@@ -180,6 +176,7 @@ internal sealed class GraphicPicker
             }
         clipper.End();
         clipper.Destroy();
+        _keys.Center(filter.Length == 0 ? 1 : 0, line);
         ImGui.EndChild();
         ImGui.EndGroup();
 

@@ -178,7 +178,7 @@ internal sealed partial class ExplorerTab
     {
         float bar = ImGui.GetContentRegionAvail().X;
         if (!ImGui.BeginTabBar("##explorer_tabs")) return;
-        if (Tab("Details", "Details", null))
+        if (Tab("Details", "Details", _findFocus ? "Details" : null))
         {
             DrawPane(game, graph);
             ImGui.EndTabItem();
@@ -202,7 +202,7 @@ internal sealed partial class ExplorerTab
             ImGui.SetWindowFocus();
         }
         ImGui.SetNextItemWidth(-(ClearButtonSize + style.ItemInnerSpacing.X));
-        if (_findFocus) ImGui.SetKeyboardFocusHere();
+        if (_findFocus) StartTyping("##explorer_find");
         _findFocus = false;
         string before = _find;
         InputHint("##explorer_find", "Find by name or number", ref _find, 128);

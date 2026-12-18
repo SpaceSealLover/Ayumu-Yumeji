@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using System.Text;
 using Hexa.NET.ImGui;
 
 namespace Ayumu_Yumeji.GUI;
@@ -413,12 +411,14 @@ internal static class UI
 
     public static float ButtonWidth(string label) => TextWidth(label) + ImGui.GetStyle().FramePadding.X * 2f;
 
-    public static void BeginRowChild(string id, ImGuiWindowFlags flags = ImGuiWindowFlags.None, float width = 0f)
+    public static void BeginRowChild(string id, ImGuiWindowFlags flags = ImGuiWindowFlags.None, float width = 0f, float height = 0f,
+                                     ImGuiChildFlags child = ImGuiChildFlags.None)
     {
-        float margin = MathF.Ceiling(ImGui.GetStyle().ItemSpacing.X * 0.5f);
+        var spacing = ImGui.GetStyle().ItemSpacing;
+        float margin = MathF.Ceiling(spacing.X * 0.5f);
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() - margin);
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(margin, 0f));
-        ImGui.BeginChild(id, new Vector2(width > 0f ? width + margin : ImGui.GetContentRegionAvail().X + margin, 0f), ImGuiChildFlags.AlwaysUseWindowPadding, flags);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(margin, height > 0f ? MathF.Floor(spacing.Y * 0.5f) : 0f));
+        ImGui.BeginChild(id, new Vector2(width > 0f ? width + margin : ImGui.GetContentRegionAvail().X + margin, height), child | ImGuiChildFlags.AlwaysUseWindowPadding, flags);
         ImGui.PopStyleVar();
     }
 
@@ -678,52 +678,6 @@ internal static class UI
         ImGui.Unindent();
     }
 
-    public static unsafe int TypedRow(int count, Func<int, string> name, int from)
-    {
-        if (count == 0 || ImGui.IsAnyItemActive() || !ImGui.IsWindowFocused()) return -1;
-        ref var ime = ref ImGui.GetCurrentContext().PlatformImeData;
-        (ime.WantVisible, ime.WantTextInput, ime.InputPos, ime.InputLineHeight, ime.ViewportId) = (1, 1, ImGui.GetWindowPos(), ImGui.GetTextLineHeight(), ImGui.GetMainViewport().ID);
-        var request = ImGuiP.GetTypingSelectRequest(ImGuiTypingSelectFlags.AllowBackspace | ImGuiTypingSelectFlags.AllowSingleCharMode);
-        if (request.IsNull || !request.SelectRequest) return -1;
-        var text = new List<byte>(count * 16);
-        int[] starts = new int[count];
-        for (int i = 0; i < count; i++)
-        {
-            starts[i] = text.Count;
-            text.AddRange(Encoding.UTF8.GetBytes(name(i)));
-            text.Add(0);
-        }
-        byte[] bytes = [.. text];
-        fixed (byte* names = bytes)
-        fixed (int* at = starts)
-        {
-            var typed = new TypedNames(names, at);
-            var lookup = (delegate*<ImGuiTypingSelectRequest*, int, delegate*<void*, int, byte*>, void*, int, byte*>)(void*)(delegate* unmanaged[Cdecl]<void*, int, byte*>)&TypedName;
-            return ImGuiP.TypingSelectFindMatch(request, count, lookup, &typed, from);
-        }
-    }
-
-    private readonly unsafe struct TypedNames(byte* names, int* starts)
-    {
-        public readonly byte* Names = names;
-        public readonly int* Starts = starts;
-    }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe byte* TypedName(void* typed, int index) => ((TypedNames*)typed)->Names + ((TypedNames*)typed)->Starts[index];
-
-    public static void CenterRow(int row, float rowHeight)
-    {
-        int shown = (int)((ImGui.GetWindowHeight() - ImGui.GetCursorStartPos().Y * 2f) / rowHeight);
-        ImGui.SetScrollY(MathF.Max(0f, (row - shown / 2) * rowHeight));
-    }
-
-    public static void FocusRow()
-    {
-        ImGuiP.FocusItem();
-        ImGui.SetNavCursorVisible(true);
-    }
-
     public static void NameLines(IReadOnlyList<string> names)
     {
         for (int i = 0; i < Math.Min(names.Count, MostListed); i++) ImGui.TextUnformatted(names[i]);
@@ -741,6 +695,20 @@ internal static class UI
     {
         value ??= "";
         return ImGui.InputTextWithHint(label, hint, ref value, (nuint)maxBytes, flags);
+    }
+
+    public const ImGuiFocusedFlags InDialog = ImGuiFocusedFlags.RootAndChildWindows | ImGuiFocusedFlags.NoPopupHierarchy;
+
+    public static void StartTyping(string label)
+    {
+        ImGuiP.ActivateItemByID(ImGui.GetID(label));
+        ImGui.GetCurrentContext().NavNextActivateFlags = ImGuiActivateFlags.PreferInput;
+    }
+
+    public static bool FilterBox(string label, string hint, ref string value)
+    {
+        if (ImGui.IsKeyChordPressed((int)(ImGuiKey.ModCtrl | ImGuiKey.F)) && ImGui.IsWindowFocused(InDialog)) StartTyping(label);
+        return InputHint(label, hint, ref value, 128);
     }
 
     public static bool EscapePressed()
@@ -775,7 +743,7 @@ internal static class UI
         var context = ImGui.GetCurrentContext();
         uint box = context.ActiveIdPreviousFrame;
         return box != 0 && context.ActiveId != box && context.NavId == box && context.InputTextState.ID == box &&
-               ImGui.IsWindowFocused(ImGuiFocusedFlags.RootAndChildWindows | ImGuiFocusedFlags.NoPopupHierarchy);
+               ImGui.IsWindowFocused(InDialog);
     }
 
     // ImGui also activates items on Space and Enter. Canvases that act at the mouse position use this instead of IsItemActivated.

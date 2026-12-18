@@ -32,6 +32,7 @@ internal sealed partial class CommandListView
 
     private bool _locked;
 
+    private EventCommand[] _editList = [];
     private int _editHead = -1, _editCode, _editOriginal;
     private string _editText = "";
     private readonly List<int> _editArgs = [];
@@ -232,8 +233,7 @@ internal sealed partial class CommandListView
         if (_editNext >= 0 && _editNext < _commands.Length)
         {
             BeginEdit(work, _editNext);
-            _editAdded = _editNextAdded;
-            (_editNext, _editNextAdded) = (-1, false);
+            _editNext = -1;
         }
 
         Light();
@@ -332,9 +332,10 @@ internal sealed partial class CommandListView
         ImGui.EndChild();
     }
 
-    private int _addAt = -1;
+    private int _addAt = -1, _addLast = -1;
     private bool _openAdd;
     private readonly ListFilter _addFilter = new();
+    private readonly RowKeys _addKeys = new();
     private IReadOnlyList<(int Code, string Name, string Group)> _addable = [];
 
     private void AskAdd(int line)
@@ -345,7 +346,7 @@ internal sealed partial class CommandListView
 
     private void DrawAdd(Workspace work)
     {
-        bool appearing = _openAdd, is2003 = work.Game?.Runtime.Commands2003 ?? false;
+        bool is2003 = work.Game?.Runtime.Commands2003 ?? false;
         if (_openAdd)
         {
             _openAdd = false;
@@ -357,33 +358,40 @@ internal sealed partial class CommandListView
         var all = _addable;
         float width = Em(24f);
         ImGui.SetNextItemWidth(width);
-        if (appearing) ImGui.SetKeyboardFocusHere();
-        InputHint("##add_filter", "Filter by name", ref _addFilter.Text, 64);
+        FilterBox("##add_filter", "Filter by name", ref _addFilter.Text);
         bool entered = EnterPressed();
         _addFilter.Apply(all.Count, i => $"{all[i].Name} {all[i].Group}");
         var rows = _addFilter.Rows;
         int picked = entered && rows.Count > 0 ? rows[0] : -1;
         ImGui.BeginChild("##add_rows", new Vector2(width, ImGui.GetTextLineHeightWithSpacing() * 16f), ImGuiChildFlags.Borders | ImGuiChildFlags.NavFlattened);
         if (rows.Count == 0) ColoredText(Gray, "No command by that name.");
+        _addKeys.Begin(rows.Count, row => all[rows[row]].Name, () => Math.Max(0, rows.FindIndex(i => all[i].Code == _addLast)));
         string group = "";
-        foreach (int i in rows)
+        for (int row = 0; row < rows.Count; row++)
         {
+            int i = rows[row];
             if (all[i].Group != group && (group = all[i].Group).Length > 0) ImGui.SeparatorText(group);
             ImGui.PushStyleColor(ImGuiCol.Text, Color(CommandText.Kind(all[i].Code)));
-            if (ImGui.Selectable(Id(all[i].Name, "##add", all[i].Code.ToString()))) picked = i;
+            if (ImGui.Selectable(Id(all[i].Name, "##add", all[i].Code.ToString())) || EnterOnItem()) picked = i;
             ImGui.PopStyleColor();
+            _addKeys.Row(row);
         }
         ImGui.EndChild();
         if (picked >= 0 && _addAt >= 0 && _addAt < _commands.Length && Changed != null && !_locked)
         {
-            var added = CommandEdit.NewCommand(all[picked].Code, is2003);
+            _addLast = all[picked].Code;
+            var added = CommandEdit.NewCommand(_addLast, is2003);
             if (_mapId != 0 && CommandForms.Of(added[0].Code, is2003) is { } form)
                 foreach (var param in form.Params)
                     if (param.Kind == ParamKind.Place && param.Index < added[0].Args.Length) added[0].Args[param.Index] = _mapId;
             int at = CommandEdit.InsertPoint(_commands, _addAt);
-            if (HasEditor(added[0].Code, is2003, work.Game?.Runtime.Maniac ?? false, added[0].Args)) (_editNext, _editNextAdded) = (at, true);
-            (_picked, _takeKeys) = (at + added.Length, true);
-            Changed(CommandEdit.Insert(_commands, _addAt, added));
+            var list = CommandEdit.Insert(_commands, _addAt, added);
+            if (HasEditor(added[0].Code, is2003, work.Game?.Runtime.Maniac ?? false, added[0].Args)) BeginEdit(work, at, list);
+            else
+            {
+                (_picked, _takeKeys) = (at + added.Length, true);
+                Changed(list);
+            }
             ImGui.CloseCurrentPopup();
         }
         if (CancelButton()) _takeKeys = true;
