@@ -9,7 +9,10 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed record Comparison(string Title, Func<MapMerge?> Read, Game Here, Game There, Game? Origin)
 {
-    public Func<MapMerge?>? Chosen { get; init; }
+    public DeltaChange? About { get; init; }
+    public Func<string, MapChange?, Action, MapMerge?>? Chosen { get; init; }
+    public Func<bool, MergeStep?> Next { get; init; } = _ => null;
+    public Func<bool, MapMerge?>? TakeBack { get; init; }
     public Func<bool>? WholeFromDelta { get; init; }
     public Func<bool, MapMerge?>? TakeWhole { get; init; }
     public Func<string> Left { get; init; } = () => "";
@@ -25,6 +28,8 @@ internal sealed partial class MapCompare(Workspace work)
     private IReadOnlyList<Comparison> _all = [];
     private Comparison? _of, _next;
     private MapMerge? _map, _chosen;
+    private MapChange? _nextChange;
+    private (MapStanding Standing, IReadOnlyList<MapChange> Changes) _accepts, _rejects;
     private int _gameVersion, _mapVersion, _translationVersion;
     private MapChange? _selected;
     private readonly List<Row> _rows = [];
@@ -65,8 +70,8 @@ internal sealed partial class MapCompare(Workspace work)
         Use(map);
         _version = of.Chooses && map.Whole == null ? Version.Result : Version.There;
         _fit = true;
-        Select(_rows.Count > 0 ? _rows[0].Change : null);
-        _takeKeys = true;
+        Select(_nextChange != null && map.Find(_nextChange) is { } change ? change : _rows.Count > 0 ? _rows[0].Change : null);
+        (_takeKeys, _nextChange) = (true, null);
     }
 
     private void Use(MapMerge map)
@@ -127,6 +132,7 @@ internal sealed partial class MapCompare(Workspace work)
         _views = Chooses && _map.Known ? AppSettings.CompareViews : [.. AppSettings.CompareViews.Where(view => view is not ("incoming" or "own"))];
         _viewNames = [.. _views.Select(view => $"{NameOfView(view)} ({_map.Changes.Count(change => Matches(change, view))})")];
         _untidy |= Filtered;
+        CountBulk();
 
         MapEventChange? Concerned(MapProblem problem)
         {
@@ -139,6 +145,7 @@ internal sealed partial class MapCompare(Workspace work)
     private string View => Chooses && _views.Contains(work.Settings.CompareView) ? work.Settings.CompareView : AppSettings.CompareViews[0];
     private bool Filtered => View != AppSettings.CompareViews[0];
     private IEnumerable<MapChange> Matching => _map!.Changes.Where(change => Matches(change, View));
+    private void CountBulk() => (_accepts, _rejects) = (MapMerge.Next(Matching, accept: true), MapMerge.Next(Matching, accept: false));
 
     private bool Matches(MapChange change, string view) => view switch
     {
@@ -162,10 +169,27 @@ internal sealed partial class MapCompare(Workspace work)
         _ => "All changes",
     };
 
-    private void Choose(Action choose)
+    private void Choose(string name, MapChange? change, Action choose) => Settle(_of!.Chosen!(name, change, choose));
+
+    private string Said(MapChange change, MapPick pick) => $"{NameOf(change)}, " +
+        (pick == MapPick.None ? "not chosen" : change.Conflict ? Outcome(change, pick)
+         : change.Side == MapSide.Here ? pick == MapPick.Here ? "keep it" : "go back to how it was" : pick == MapPick.Here ? "leave it out" : "take it");
+
+    private MergeStep? Undoable(bool again) => _of!.Next(again) is { About: { } about } step && _all.Any(map => map.About == about) ? step : null;
+
+    private string UndoHelp(bool again) => Undoable(again)?.Name ?? (_of!.Next(again) == null ? "" : "This choice was made in the merge list. Go back to the list for it.");
+
+    private void TakeBack(bool again)
     {
-        choose();
-        Settle(_of!.Chosen!());
+        if (Undoable(again) is not { } step) return;
+        var map = _of!.TakeBack!(again);
+        if (step.About != _of.About) (_next, _nextChange) = (_all.First(other => other.About == step.About), step.Change);
+        else if (map != null && map != _map) (_chosen, _selected, _reveal) = (map, step.Change ?? _selected, true);
+        else
+        {
+            Changed();
+            if (step.Change != null && _map!.Find(step.Change) is { } change) Select(change);
+        }
     }
 
     private void Settle(MapMerge? now)
@@ -188,7 +212,7 @@ internal sealed partial class MapCompare(Workspace work)
         bool other = change.Conflict && Taken(row with { Here = !row.Here });
         var alone = row.Here ? MapPick.Here : MapPick.Delta;
         var pick = on ? other ? BothOf(change) ?? alone : alone : !change.Conflict || other ? row.Here ? MapPick.Delta : MapPick.Here : MapPick.None;
-        Choose(() => _map!.Choose(change, pick));
+        Choose(Said(change, pick), change, () => _map!.Choose(change, pick));
     }
 
     private static MapPick? BothOf(MapChange change) => change.Offers(MapPick.Parts) ? MapPick.Parts : change.Offers(MapPick.Both) ? MapPick.Both : null;
@@ -311,7 +335,8 @@ internal sealed partial class MapCompare(Workspace work)
                     _next = Beside(by);
                 }
         if (!io.KeyCtrl) return;
-        if (ImGui.IsKeyPressed(ImGuiKey.Equal) || ImGui.IsKeyPressed(ImGuiKey.KeypadAdd)) _lens.Step(1);
+        if (UndoPressed() is not 0 and var way) TakeBack(again: way > 0);
+        else if (ImGui.IsKeyPressed(ImGuiKey.Equal) || ImGui.IsKeyPressed(ImGuiKey.KeypadAdd)) _lens.Step(1);
         else if (ImGui.IsKeyPressed(ImGuiKey.Minus) || ImGui.IsKeyPressed(ImGuiKey.KeypadSubtract)) _lens.Step(-1);
         else if (ImGui.IsKeyPressed(ImGuiKey.Key0, false) || ImGui.IsKeyPressed(ImGuiKey.Keypad0, false)) _fit = true;
     }
@@ -357,6 +382,11 @@ internal sealed partial class MapCompare(Workspace work)
 
         row.Place(Glyphs.Width("Grid", Glyph.Grid));
         if (Glyphs.Button("Grid", Glyph.Grid, filled: settings.ShowGrid)) settings.ShowGrid = !settings.ShowGrid;
+
+        if (!of.Chooses) return !back;
+        row.Place(Glyphs.UndoWidth());
+        int pressed = Glyphs.UndoButtons(Undoable(again: false) != null, Undoable(again: true) != null, undoes: UndoHelp(again: false), redoes: UndoHelp(again: true));
+        if (pressed != 0) TakeBack(again: pressed > 0);
         return !back;
     }
 
@@ -445,28 +475,48 @@ internal sealed partial class MapCompare(Workspace work)
             if (ImGui.RadioButton($"{Theirs} map", delta)) Settle(of.TakeWhole!(true));
             return;
         }
-        float gap = ImGui.GetStyle().ItemSpacing.X;
-        var row = new OptionRow(gap);
-        ImGui.BeginDisabled(!Matching.Any(change => change.Conflict || change.Side != MapSide.Here));
-        row.Place(ButtonWidth("Accept all"));
-        if (ImGui.Button("Accept all")) Choose(() => map.ChooseAll(delta: true, Matching));
-        if (HelpHovered())
-            WrappedTooltip($"Takes all of {map.Theirs}'s changes in the list. Where both sides changed the same thing, {map.Theirs}'s is used. " +
-                           "What you left out at an earlier merge stays out, unless the list has nothing else.");
-        row.Place(ButtonWidth("Reject all"));
-        if (ImGui.Button("Reject all")) Choose(() => map.ChooseAll(delta: false, Matching));
-        if (HelpHovered()) WrappedTooltip($"Leaves out all of {map.Theirs}'s changes in the list. Where both sides changed the same thing, this game's is kept.");
-        ImGui.EndDisabled();
-        row.Place(TextWidth("Show") + gap + ComboWidth(_viewNames));
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted("Show");
         ImGui.SameLine();
         if (Pick("##view", ref work.Settings.CompareView, _viewNames, _views, Fill)) Filter();
         if (HelpHovered()) WrappedTooltip("What the list and the map show. The selected change stays until you go to another one.");
+        float room = ImGui.GetContentRegionAvail().X, half = MathF.Floor((room - ImGui.GetStyle().ItemSpacing.X) * 0.5f);
+        bool beside = half >= ButtonWidth(BulkLabel(accept: true, MapStanding.LeftBefore, 99));
+        foreach (bool accept in (ReadOnlySpan<bool>)[true, false])
+        {
+            var (standing, changes) = accept ? _accepts : _rejects;
+            string label = BulkLabel(accept, standing, changes.Count);
+            if (beside && !accept) ImGui.SameLine();
+            ImGui.BeginDisabled(changes.Count == 0);
+            if (ImGui.Button(Id(label, accept ? "###accept" : "###reject"), new Vector2(beside && accept ? half : Fill, 0f))) Choose(label, null, () => map.ChooseAll(changes, accept));
+            ImGui.EndDisabled();
+            if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip(BulkHelp(accept, standing));
+        }
     }
+
+    private static string BulkLabel(bool accept, MapStanding standing, int count) => (accept ? "Accept " : "Reject ") + standing switch
+    {
+        MapStanding.Open => Words.Counted(count, "remaining change"),
+        MapStanding.Rejected => Words.Counted(count, "rejected change"),
+        MapStanding.LeftBefore => Words.Counted(count, "change") + " left out before",
+        MapStanding.Accepted => Words.Counted(count, "accepted change"),
+        MapStanding.Combined => Words.Counted(count, "combined change"),
+        _ => "all",
+    };
+
+    private string BulkHelp(bool accept, MapStanding standing) => standing switch
+    {
+        MapStanding.Open => $"Uses {(accept ? _map!.Theirs : "this game")}'s version of everything in the list that is still to choose. What you have chosen stays.",
+        MapStanding.Rejected => "Nothing in the list is left to choose, so this takes the changes you rejected. What you combined stays.",
+        MapStanding.LeftBefore => "Takes the changes in the list that you left out when you merged before.",
+        MapStanding.Accepted => "Nothing in the list is left to choose, so this leaves out the accepted changes. What you combined stays.",
+        MapStanding.Combined => "Keeps only this game's version where you combined both changes or kept both.",
+        _ => accept ? "There is nothing in the list to accept." : "There is nothing in the list to reject.",
+    };
 
     private void Filter()
     {
+        CountBulk();
         if (_selected != null && !Matches(_selected, View)) _selected = null;
         MakeRows();
         if (_selected == null) Select(_rows.Count > 0 ? _rows[0].Change : null);

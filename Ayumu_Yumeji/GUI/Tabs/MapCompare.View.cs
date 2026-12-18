@@ -66,9 +66,9 @@ internal sealed partial class MapCompare
         Version.Result => "The map as it will be with the choices made so far.",
         Version.Here => "The map as this game has it.",
         Version.There => $"The map as {_map!.Theirs} has it.",
-        _ when _map!.Again => "The delta's map as it was when you last merged it.",
+        _ when _map!.Again => $"The {Words.Delta}'s map as it was when you last merged it.",
         _ when _map!.Original != null => "The map as it was before either side changed it.",
-        _ when _map!.Known => "The original map isn't here. The delta's contribution.json tells which side changed what.",
+        _ when _map!.Known => $"The original map isn't here. The {Words.Delta}'s contribution.json tells which side changed what.",
         _ => "The original map isn't known.",
     };
 

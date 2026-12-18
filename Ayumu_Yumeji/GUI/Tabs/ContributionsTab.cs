@@ -32,7 +32,19 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
     private string _mine = "";
     private Game? _rangesFor;
 
-    private static float LabelColumn => MathF.Max(LabelCol, LabelWidth("Delta folder", "Base game", "Other copy"));
+    private static float LabelColumn => MathF.Max(LabelCol, LabelWidth(FolderLabel, "Base game", "Other copy"));
+
+    private static string FolderLabel => Words.SaysPatch ? "Patch folder" : "Delta folder";
+
+    private bool _saysPatch = Words.SaysPatch;
+
+    private void Reword(Game game)
+    {
+        if (_saysPatch == Words.SaysPatch) return;
+        _saysPatch = Words.SaysPatch;
+        _compare.Close();
+        Plan(game);
+    }
 
     public void Draw()
     {
@@ -42,6 +54,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
             ColoredText(Gray, "Open a game on the Game tab first.");
             return;
         }
+        Reword(game);
         if (_compare.IsOpen && !ReferenceEquals(_comparedIn, game)) _compare.Close();
         if (_compare.IsOpen)
         {
@@ -336,7 +349,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
                 if (ImGui.RadioButton("##yours", yours)) mine = yours ? "" : range.Name;
                 ImGui.EndDisabled();
                 if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    WrappedTooltip("New switches and variables you make come from this range, and your delta carries its name, so a merge keeps your numbers in it.");
+                    WrappedTooltip($"New switches and variables you make come from this range, and your {Words.Delta} carries its name, so a merge keeps your numbers in it.");
                 ImGui.TableNextColumn();
                 bool remove = Glyphs.Square("x##remove", Glyph.Delete, "Remove range", ImGui.GetFrameHeight()) || removeRow;
                 ImGui.PopID();
@@ -390,7 +403,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
                                                          : "Save number ranges, debug rooms, map notes and Runs on in the game folder", ref shared);
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            WrappedTooltip($"Whoever gets {(game.Delta != null ? "your delta folder" : "the game folder")} gets them too. Otherwise only this computer has them.");
+            WrappedTooltip($"Whoever gets {(game.Delta != null ? $"your {Words.Delta} folder" : "the game folder")} gets them too. Otherwise only this computer has them.");
         if (data.SharedAt != null)
         {
             ImGui.PushTextWrapPos(0f);

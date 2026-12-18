@@ -470,12 +470,27 @@ public sealed class MapMerge
         Version++;
     }
 
-    public void ChooseAll(bool delta, IEnumerable<MapChange> among)
+    public static (MapStanding Standing, IReadOnlyList<MapChange> Changes) Next(IEnumerable<MapChange> among, bool accept)
     {
-        var asked = among.Where(change => change.Conflict || change.Side != MapSide.Here).ToList();
-        bool back = asked.TrueForAll(change => change.LeftBefore || change.AsksAgain);
-        foreach (var change in asked)
-            if (!delta || back || !change.LeftBefore) change.Take(delta ? MapPick.Delta : MapPick.Here);
+        var asked = among.Where(change => change.Conflict || change.Side != MapSide.Here).ToLookup(change => change.Standing);
+        foreach (var standing in accept ? (ReadOnlySpan<MapStanding>)[MapStanding.Open, MapStanding.Rejected, MapStanding.LeftBefore]
+                                        : [MapStanding.Open, MapStanding.Accepted, MapStanding.Combined])
+            if (asked.Contains(standing)) return (standing, [.. asked[standing]]);
+        return (MapStanding.None, []);
+    }
+
+    public void ChooseAll(IReadOnlyList<MapChange> changes, bool accept)
+    {
+        foreach (var change in changes) change.Take(accept ? MapPick.Delta : MapPick.Here);
+        Version++;
+    }
+
+    internal Dictionary<string, MapChoice> Choices => _changes.DistinctBy(change => change.Trace).ToDictionary(change => change.Trace, change => change.Choice);
+
+    internal void Restore(IReadOnlyDictionary<string, MapChoice> choices)
+    {
+        foreach (var change in _changes)
+            if (choices.TryGetValue(change.Trace, out var choice)) change.Restore(choice);
         Version++;
     }
 
@@ -486,7 +501,7 @@ public sealed class MapMerge
         var before = other._changes.ToLookup(change => change.Trace);
         var refused = other._changes.OfType<MapTileChange>().Where(Refused).SelectMany(area => area.Squares).ToHashSet();
         foreach (var change in _changes)
-            if (before[change.Trace].FirstOrDefault(change.Like) is { } chosen) change.Follow(chosen);
+            if (before[change.Trace].FirstOrDefault(change.Like) is { } chosen) change.Restore(chosen.Choice);
             else if (change is { Conflict: false, Side: MapSide.Delta } && (change is MapTileChange area ? area.Squares.Any(refused.Contains) : before[change.Trace].Any(Refused)))
                 change.Take(MapPick.Here);
         Version++;

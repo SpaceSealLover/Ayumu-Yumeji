@@ -23,6 +23,7 @@ internal sealed partial class AppSettings
 
     public bool HelpPopups = true;
     public bool RoundedCorners;
+    public bool SayPatch = true;
     public bool ShowLog;
     public string ButtonGlyphs = "only";
     public string SidePanes = "floating";
@@ -209,6 +210,7 @@ internal sealed partial class AppSettings
         [
             Flag("help_popups", s => ref s.HelpPopups),
             Flag("rounded_corners", s => ref s.RoundedCorners),
+            Flag("say_patch", s => ref s.SayPatch),
             Flag("show_log", s => ref s.ShowLog),
             Choice("button_glyphs", s => ref s.ButtonGlyphs, "auto", "on", "only", "off"),
             Choice("side_panes", s => ref s.SidePanes, "docked", "floating"),

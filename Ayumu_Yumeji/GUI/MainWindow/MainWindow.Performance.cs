@@ -28,7 +28,7 @@ internal sealed partial class MainWindow
         [
             new(Perf.SearchResults, "Search results at most", "The most results the Search tab lists. When more are found, it says how many were left out."),
             new(Perf.Routes, "Routes at most", "The most routes the Explorer can be asked to list between two maps. More routes take longer to find."),
-            new(Perf.UndoSteps, "Undo steps kept", "How many changes to a map or the database can be undone. The oldest are dropped past it. Past the safe limits, 0 means no limit."),
+            new(Perf.UndoSteps, "Undo steps kept", "How many changes to a map or the database, or choices in a merge, can be undone. The oldest are dropped past it. Past the safe limits, 0 means no limit."),
         ]),
         ("Connection analysis",
         [

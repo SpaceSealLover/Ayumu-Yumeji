@@ -17,7 +17,7 @@ internal sealed partial class MainWindow
     [
         ("problems", "Problems tab", "Checks the game for broken teleports, doors with no way back, missing files, and unused switches and variables."),
         ("effects", "Effects tab", "Lists the game's effects, where each is given and checked, and creates new ones."),
-        ("contributions", "Collaboration tab", "Saves your changes to a delta folder, merges other people's delta folders, compares another copy of the game, imports maps from it, and tracks each contributor's number ranges."),
+        ("contributions", "Collaboration tab", "Saves your changes to a folder of their own, merges other people's changes, compares another copy of the game, imports maps from it, and tracks each contributor's number ranges."),
         ("yume2kki", "Yume 2kki tab", "Shows an open Yume 2kki save's progress the way the game counts it, what is missing and where, and unlocks it."),
         ("dream_start", "Add a dream start", "A button on the Game tab that adds a bedroom, a dream room, a nexus, and a first world."),
         ("commands_as_text", "Commands as TKcode", "An As TKcode button and Add from TKcode... above every command list, to read, edit and write commands in TkoolBridge's TKcode."),
@@ -76,6 +76,7 @@ internal sealed partial class MainWindow
         var row = new OptionRow();
         row.Checkbox("Help text and popups", ref _settings.HelpPopups, "Shows the (?) markers, the gray help text, and the tooltips that explain controls.");
         row.Checkbox("Rounded corners", ref _settings.RoundedCorners);
+        row.Checkbox("Say Patch instead of Delta", ref _settings.SayPatch, "What the Collaboration tab calls the folder with someone's changes to a game.");
 
         float label = LabelWidth("Button glyphs", "Side panes", "Map Tree", "Properties", "Explorer", "Compared maps"), combo = MathF.Max(ComboWidth(GlyphNames), ComboWidth(PaneNames));
         FormLabel("Button glyphs", label);

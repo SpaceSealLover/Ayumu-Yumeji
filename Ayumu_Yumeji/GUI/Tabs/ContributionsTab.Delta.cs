@@ -69,8 +69,8 @@ internal sealed partial class ContributionsTab
 
     private void Switch(Game game, Mode next)
     {
-        _modeProblem = next.Delta.Length > 0 && DeltaFolder.Overlaps(next.Delta, game.Folder) ? "The delta folder has to be outside the game folder."
-            : next.Delta.Length > 0 && Directory.Exists(next.Delta) && !DeltaFolder.Fits(next.Delta) ? "That folder has other files in it. Pick an empty folder or a delta folder."
+        _modeProblem = next.Delta.Length > 0 && DeltaFolder.Overlaps(next.Delta, game.Folder) ? $"The {Words.Delta} folder has to be outside the game folder."
+            : next.Delta.Length > 0 && Directory.Exists(next.Delta) && !DeltaFolder.Fits(next.Delta) ? $"That folder has other files in it. Pick an empty folder or a {Words.Delta} folder."
             : "";
         if (_modeProblem.Length > 0) return;
         if (next.On && !Directory.Exists(next.Delta))
@@ -101,7 +101,7 @@ internal sealed partial class ContributionsTab
         }
         BeginCard("##contribution_mode", width, "Collaboration mode");
         var style = ImGui.GetStyle();
-        FormLabel("Delta folder", LabelColumn);
+        FormLabel(FolderLabel, LabelColumn);
         ImGui.SetNextItemWidth(-(Glyphs.Width("Browse...", Glyph.Browse) + OptionRow.ControlWidth("On", null) + style.ItemSpacing.X * 2f));
         InputHint("##delta", "Folder for your changes", ref _modeText, 1024);
         bool entered = EnterPressed();
@@ -115,7 +115,7 @@ internal sealed partial class ContributionsTab
         ImGui.BeginDisabled(folder.Length == 0 && !on);
         if (ImGui.Checkbox("On", ref on)) Switch(game, new Mode(on, folder));
         ImGui.EndDisabled();
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Saves your changes to the delta folder and leaves the game folder as it is.");
+        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip($"Saves your changes to the {Words.Delta} folder and leaves the game folder as it is.");
         if (_modeProblem.Length > 0) ColoredText(Yellow, _modeProblem);
         if (game.Delta != null) DrawOwn();
         EndCard();
@@ -199,7 +199,7 @@ internal sealed partial class ContributionsTab
         if (_merging.Running || work.Game is not { Delta: { } delta } game) return;
         if (_describing.TryTake(out var described, out var failed))
         {
-            if (failed != null) work.Log.LogError("Could not read the delta folder: " + failed.Message);
+            if (failed != null) work.Log.LogError($"Could not read the {Words.Delta} folder: " + failed.Message);
             else if (described != null && ReferenceEquals(_describedFor, game))
             {
                 _described = described;
@@ -262,27 +262,51 @@ internal sealed partial class ContributionsTab
     private Comparison Compared(Game game, DeltaMerge merge, DeltaItem item) =>
         new(Shown(item.Change), () => merge.Compare(item), game, merge.Delta, merge.Base)
         {
+            About = item.Change,
             Left = () => item.Open > 0 ? $"{item.Open} to choose" : item.Waits ? "not chosen yet" : "",
-            Chosen = () =>
+            Chosen = (name, change, choose) =>
             {
-                (_actionsChanged, _lastPicked) = (true, item);
-                return merge.Chosen(item);
+                Decide(merge, new MergeStep($"{Shown(item.Change)}: {name}", item.Change, change), item, () =>
+                {
+                    choose();
+                    merge.Chosen(item);
+                });
+                return item.Map;
+            },
+            Next = merge.Next,
+            TakeBack = again =>
+            {
+                TakeBack(merge, again);
+                merge.Refresh(item);
+                return item.Map;
             },
             WholeFromDelta = () => item.Action is DeltaAction.Take or DeltaAction.Update,
             TakeWhole = delta =>
             {
-                Pick(merge, item, delta ? item.Options.First(option => option is DeltaAction.Take or DeltaAction.Update) : DeltaAction.Keep);
+                Pick(merge, item, delta ? item.Options.First(option => option is DeltaAction.Take or DeltaAction.Update) : DeltaAction.Keep, item.Change);
                 return item.Map;
             },
         };
 
-    private void Pick(DeltaMerge merge, DeltaItem item, DeltaAction action)
+    private void Pick(DeltaMerge merge, DeltaItem item, DeltaAction action, DeltaChange? about = null) =>
+        Decide(merge, new MergeStep($"{Shown(item.Change)}: {Label(merge, item, action)}", about), item, () =>
+        {
+            item.Pick(action);
+            if (action == DeltaAction.Merge && item.Map == null) merge.Compare(item);
+        });
+
+    private void Decide(DeltaMerge merge, MergeStep step, DeltaItem? item, Action choose)
     {
-        item.Pick(action);
-        if (action == DeltaAction.Merge && item.Map == null) merge.Compare(item);
-        merge.Number();
-        merge.Refresh(item);
+        merge.Decide(step, work.Settings.UndoSteps, choose);
+        if (item != null) merge.Refresh(item);
         (_actionsChanged, _lastPicked) = (true, item);
+    }
+
+    private void TakeBack(DeltaMerge merge, bool again)
+    {
+        if (merge.TakeBack(again) is not { } step) return;
+        (_actionsChanged, _lastPicked) = (true, null);
+        work.Log.Log($"{(again ? "Redid" : "Undid")} the choice \"{step.Name}\".");
     }
 
     private void OrderRows(DeltaMerge merge)
@@ -313,9 +337,9 @@ internal sealed partial class ContributionsTab
         BeginCard("##merge", width, "Merge");
         var style = ImGui.GetStyle();
         float browse = Glyphs.Width("Browse...", Glyph.Browse);
-        FormLabel("Delta folder", LabelColumn);
+        FormLabel(FolderLabel, LabelColumn);
         ImGui.SetNextItemWidth(-browse - style.ItemSpacing.X);
-        InputHint("##incoming", FittingHint("Delta folder, or another copy of the game, to merge into this game", "Delta folder or another copy of the game"), ref _incoming, 1024);
+        InputHint("##incoming", FittingHint($"{Words.Capital(Words.Delta)} folder, or another copy of the game, to merge into this game", $"{Words.Capital(Words.Delta)} folder or another copy of the game"), ref _incoming, 1024);
         bool plan = EnterPressed();
         ImGui.SameLine();
         if (Glyphs.Button("Browse...##incoming", Glyph.Browse) && NativeDialogs.PickFolder(_incoming.Length > 0 ? _incoming : Parent(game), out string folder))
@@ -324,7 +348,7 @@ internal sealed partial class ContributionsTab
         ImGui.SetNextItemWidth(-browse - ClearButtonSize - style.ItemSpacing.X * 2f);
         InputHint("##base", "This game", ref _base, 1024);
         plan |= EnterPressed();
-        if (HelpHovered()) WrappedTooltip("The copy of the game the delta was made from, if it isn't this game.");
+        if (HelpHovered()) WrappedTooltip($"The copy of the game the {Words.Delta} was made from, if it isn't this game.");
         ImGui.SameLine();
         plan |= ClearButton("×##clear_base", "Use this game", ref _base);
         ImGui.SameLine();
@@ -362,7 +386,7 @@ internal sealed partial class ContributionsTab
         var style = ImGui.GetStyle();
         ImGui.Spacing();
         ImGui.PushTextWrapPos(0f);
-        if (merge.MadeFrom.Length > 0 && _asked.Base == null && merge.MadeFrom != game.Title) ColoredText(Yellow, $"The delta was made from {merge.MadeFrom}.");
+        if (merge.MadeFrom.Length > 0 && _asked.Base == null && merge.MadeFrom != game.Title) ColoredText(Yellow, $"The {Words.Delta} was made from {merge.MadeFrom}.");
         foreach (string note in merge.Notes) ColoredText(Yellow, note);
         ImGui.PopTextWrapPos();
         if (items.Count == 0)
@@ -370,20 +394,33 @@ internal sealed partial class ContributionsTab
             ColoredText(Gray, "Nothing to merge.");
             return;
         }
-        int left = items.Count(i => i.Waits);
-        string summary = Words.Counted(items.Count, "change") + (left > 0 ? $", {left} to choose" : "") +
-                         (merge.Same > 0 ? $". {Words.Counted(merge.Same, "file")} {(merge.Same == 1 ? "is" : "are")} already the same here." : ".");
-        float right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
+        var asking = items.Where(i => i.Waits).ToList();
+        int left = asking.Count;
+        int asks = items.Count(i => i.Asks);
+        string Summary(int open) => Words.Counted(items.Count, "change") + (open > 0 ? $", {open} to choose" : "") +
+                                    (merge.Same > 0 ? $". {Words.Counted(merge.Same, "file")} {(merge.Same == 1 ? "is" : "are")} already the same here." : ".");
+        float start = ImGui.GetCursorPosX(), right = start + ImGui.GetContentRegionAvail().X, after = start + TextWidth(Summary(Math.Max(left, asks))) + style.ItemSpacing.X;
         ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(summary);
-        if (items.Count(i => i.Asks) > 1)
+        ImGui.TextUnformatted(Summary(left));
+        if (left == 0) asking.AddRange(items.Where(i => i.Asks));
+        var (undo, redo) = (merge.Next(again: false), merge.Next(again: true));
+        if (asking.Count > 1 || left > 0 || undo != null || redo != null)
         {
-            string keep = "Keep this game's for all", take = $"Use {merge.Theirs}'s for all";
-            float buttons = ButtonWidth(keep) + ButtonWidth(take) + style.ItemSpacing.X;
-            if (ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + style.ItemSpacing.X + buttons <= right) ImGui.SameLine();
-            if (ImGui.Button(keep)) Every(merge, DeltaAction.Keep);
-            ImGui.SameLine();
-            if (ImGui.Button(take)) Every(merge, DeltaAction.Take);
+            string which = left > 0 ? $"for {left} remaining" : $"for all {asking.Count}", keep = "Keep this game's ", take = $"Use {merge.Theirs}'s ";
+            float keeps = ButtonWidth($"{keep}for {asks} remaining"), takes = ButtonWidth($"{take}for {asks} remaining");
+            bool every = asks > 1;
+            float buttons = (every ? keeps + takes + style.ItemSpacing.X * 2f : 0f) + Glyphs.UndoWidth();
+            if (after + buttons <= right) ImGui.SameLine(after);
+            if (every)
+            {
+                if (ImGui.Button(Id(keep, which, "###keep_every"), new Vector2(keeps, 0f))) Every(merge, asking, DeltaAction.Keep, keep + which);
+                ImGui.SameLine();
+                if (ImGui.Button(Id(take, which, "###take_every"), new Vector2(takes, 0f))) Every(merge, asking, DeltaAction.Take, take + which);
+                ImGui.SameLine();
+            }
+            int pressed = Glyphs.UndoButtons(undo != null, redo != null, undoes: undo?.Name ?? "", redoes: redo?.Name ?? "");
+            if (pressed == 0 && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup)) pressed = UndoPressed();
+            if (pressed != 0) TakeBack(merge, again: pressed > 0);
         }
         bool framed = items.Any(item => item.Choice || item.Compares);
         (DeltaItem Item, DeltaAction Action)? picked = null;
@@ -461,7 +498,7 @@ internal sealed partial class ContributionsTab
             WrappedTooltip(work.ReadOnly ? "The game is open read-only."
                            : asked > 0 ? $"Choose a version for {Words.Counted(asked, "change")} on {string.Join(", ", items.Where(i => i.Open > 0).Select(i => Shown(i.Change)))} first."
                            : kept ? "Every change is set to keep this game's, so there is nothing to merge."
-                           : game.Delta != null ? "Saves the merged changes to your delta folder."
+                           : game.Delta != null ? $"Saves the merged changes to your {Words.Delta} folder."
                            : "Merges the changes into the game. The files it replaces are kept as backups.");
     }
 
@@ -471,20 +508,20 @@ internal sealed partial class ContributionsTab
         return ImGui.GetTextLineHeight() + pad + Math.Min(rows, 16) * (tall + pad) + 2f;
     }
 
-    private void Every(DeltaMerge merge, DeltaAction action)
+    private void Every(DeltaMerge merge, List<DeltaItem> items, DeltaAction action, string name) => Decide(merge, new MergeStep(name), null, () =>
     {
-        foreach (var item in merge.Items.Where(i => i.Asks))
+        bool accept = action == DeltaAction.Take;
+        foreach (var item in items)
         {
             if (item.Options[0] == DeltaAction.Merge && item.Map is { } map)
             {
-                map.ChooseAll(action == DeltaAction.Take, map.Changes.Where(change => change.Conflict));
+                bool open = map.Open > 0;
+                map.ChooseAll([.. map.Changes.Where(change => change.Conflict && (open ? change.Open : !accept || change.Standing != MapStanding.Combined))], accept);
                 item.Pick(DeltaAction.Merge);
             }
             else item.Pick(item.Options.Contains(action) ? action : item.Options[0]);
         }
-        merge.Number();
-        (_actionsChanged, _lastPicked) = (true, null);
-    }
+    });
 
     private void Apply(Game game, DeltaMerge shown)
     {
@@ -511,12 +548,12 @@ internal sealed partial class ContributionsTab
             var history = History(data);
             if (!history.TryGetValue(merge.Identity, out var placed)) history[merge.Identity] = placed = [];
             foreach (var (key, at) in merge.Placements) placed[key] = at;
-            Store(data.BroughtIn, history, SettingsJson.Default.DictionaryStringDictionaryStringPlaced, "where the delta was merged");
+            Store(data.BroughtIn, history, SettingsJson.Default.DictionaryStringDictionaryStringPlaced, $"where the {Words.Delta} was merged");
         }
         try { merge.KeepMaps(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            work.Log.LogWarning($"Could not keep the merged maps for the next merge of this delta: {ex.Message}");
+            work.Log.LogWarning($"Could not keep the merged maps for the next merge of this {Words.Delta}: {ex.Message}");
         }
     }
 

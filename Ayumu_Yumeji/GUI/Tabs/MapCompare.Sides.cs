@@ -166,7 +166,7 @@ internal sealed partial class MapCompare
         var row = new OptionRow();
         bool mixed = change is MapEventChange { Mixed: true };
         foreach (var pick in (ReadOnlySpan<MapPick>)[MapPick.Here, MapPick.Delta, MapPick.Both, MapPick.Parts])
-            if (change.Offers(pick) && row.Radio(Words.Capital(Outcome(change, pick)), change.Pick == pick && !mixed)) Choose(() => _map!.Choose(change, pick));
+            if (change.Offers(pick) && row.Radio(Words.Capital(Outcome(change, pick)), change.Pick == pick && !mixed)) Choose(Said(change, pick), change, () => _map!.Choose(change, pick));
         if (mixed) row.Radio("Mix both as picked below", active: true);
         if (change.Why.Length == 0) return;
         row.Place(TextWidth(change.Why));
@@ -267,7 +267,9 @@ internal sealed partial class MapCompare
     private void DrawPart(MapEventChange ev, int part, bool here, string label)
     {
         bool? delta = ev.Pick == MapPick.Both ? null : ev.FromDelta(part);
-        if (ImGui.RadioButton(Id(label, "##part", part.ToString()), delta == !here)) Choose(() => _map!.Choose(ev, part, !here));
+        if (ImGui.RadioButton(Id(label, "##part", part.ToString()), delta == !here))
+            Choose($"{NameOf(ev)}, {part switch { MapEventChange.Place => "position", MapEventChange.Name => "name", _ => $"page {part - MapEventChange.FirstPage + 1}" }} from {(here ? "this game" : _map!.Theirs)}",
+                   ev, () => _map!.Choose(ev, part, !here));
     }
 
     private void DrawFact(MapEventChange ev, Fact fact, bool here)

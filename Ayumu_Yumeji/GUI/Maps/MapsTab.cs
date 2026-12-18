@@ -498,15 +498,9 @@ internal sealed partial class MapsTab(Workspace work) : ITab
 
         var doc = _doc;
         edit.Place(history);
-        ImGui.BeginDisabled(Locked || doc is not { Undo.Count: > 0 } && _selection == null);
-        if (Glyphs.Button("Undo", Glyph.Undo, name: nameClip)) TakeBack();
-        ImGui.EndDisabled();
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+Z");
-        ImGui.SameLine(0, inner);
-        ImGui.BeginDisabled(Locked || doc is not { Redo.Count: > 0 });
-        if (Glyphs.Button("Redo", Glyph.Redo, name: nameClip)) MakeAgain();
-        ImGui.EndDisabled();
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+Y");
+        int pressed = Glyphs.UndoButtons(!Locked && (doc is { Undo.Count: > 0 } || _selection != null), !Locked && doc is { Redo.Count: > 0 }, nameClip);
+        if (pressed < 0) TakeBack();
+        else if (pressed > 0) MakeAgain();
 
         edit.Place(files);
         ImGui.BeginDisabled(!map.Dirty || work.ReadOnly);

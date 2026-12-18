@@ -15,8 +15,8 @@ public sealed class DeltaFiles
     {
         if (!Directory.Exists(delta)) throw new DirectoryNotFoundException($"{delta} doesn't exist.");
         if (game.Layers.Append(baseFolder).Any(folder => folder != null && DeltaFolder.Overlaps(folder, delta)))
-            throw new IOException("Pick a delta folder that is outside the game folder and outside its own delta folder.");
-        if (!DeltaFolder.Fits(delta)) throw new IOException("That folder doesn't look like a delta folder.");
+            throw new IOException($"Pick a {Words.Delta} folder that is outside the game folder and outside its own {Words.Delta} folder.");
+        if (!DeltaFolder.Fits(delta)) throw new IOException($"That folder doesn't look like a {Words.Delta} folder.");
         if (Holds(delta, easy: !game.IsEasyRpg) && !Holds(delta, easy: game.IsEasyRpg))
             throw new IOException(game.IsEasyRpg ? "That folder holds RPG Maker's files and this game is an EasyRPG Editor project. You can import its maps under Another copy of the game."
                                                  : "That folder is an EasyRPG Editor project and this game isn't. You can import its maps under Another copy of the game.");

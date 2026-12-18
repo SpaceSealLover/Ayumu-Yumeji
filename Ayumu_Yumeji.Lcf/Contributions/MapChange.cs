@@ -8,6 +8,13 @@ public enum EventDeed { Added, Removed, Moved, Changed, MovedAndChanged }
 
 public enum MapField { Size, Tileset, ScrollType, Parallax, ParallaxAcross, ParallaxDown, Dungeon, Other }
 
+public enum MapStanding { None, Open, Rejected, LeftBefore, Accepted, Combined }
+
+public readonly record struct MapChoice(MapPick Pick, bool?[] Parts)
+{
+    internal bool Same(MapChoice other) => Pick == other.Pick && Parts.SequenceEqual(other.Parts);
+}
+
 public abstract class MapChange(MapSide side, bool conflict, string why)
 {
     public MapSide Side { get; } = side;
@@ -28,7 +35,17 @@ public abstract class MapChange(MapSide side, bool conflict, string why)
 
     internal virtual bool Like(MapChange other) => (Trace, Side, Conflict, Square) == (other.Trace, other.Side, other.Conflict, other.Square);
 
-    internal virtual void Follow(MapChange other) => Pick = other.Pick;
+    public MapStanding Standing => Pick switch
+    {
+        MapPick.None => MapStanding.Open,
+        MapPick.Here => LeftBefore ? MapStanding.LeftBefore : MapStanding.Rejected,
+        MapPick.Delta => MapStanding.Accepted,
+        _ => MapStanding.Combined,
+    };
+
+    internal virtual MapChoice Choice => new(Pick, []);
+
+    internal virtual void Restore(MapChoice choice) => Pick = choice.Pick;
 
     internal void LeaveOut() => (LeftBefore, Pick) = (true, MapPick.Here);
 }
@@ -140,10 +157,12 @@ public sealed class MapEventChange : MapChange
         base.Like(other) && other is MapEventChange same && (same.ByHere, same.ByDelta) == (ByHere, ByDelta) &&
         same._differ.SequenceEqual(_differ) && same._own.SequenceEqual(_own);
 
-    internal override void Follow(MapChange other)
+    internal override MapChoice Choice => new(Pick, _parts);
+
+    internal override void Restore(MapChoice choice)
     {
-        base.Follow(other);
-        if (other is MapEventChange same) _parts = [.. same._parts];
+        base.Restore(choice);
+        if (choice.Parts.Length == _parts.Length) _parts = choice.Parts;
     }
 
     public static string Did(EventDeed deed) => deed switch

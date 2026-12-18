@@ -527,7 +527,7 @@ internal sealed partial class MapsTab
         {
             ImGui.TextUnformatted(_deleteText);
             if (_deleteFiles && (game.Delta != null || work.Settings.KeepDeleted))
-                ColoredText(Gray, game.Delta != null ? "The map files in the delta folder are deleted. The game folder keeps its own."
+                ColoredText(Gray, game.Delta != null ? $"The map files in the {Words.Delta} folder are deleted. The game folder keeps its own."
                                                      : "The map files are kept in the game folder with \".deleted\" added to their names.");
             ImGui.Spacing();
             if (Theme.DangerButton("Delete", DialogButton))

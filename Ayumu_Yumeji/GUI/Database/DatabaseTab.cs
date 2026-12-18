@@ -125,8 +125,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         if (io.KeyCtrl && !io.WantTextInput && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup))
         {
             if (ImGui.IsKeyPressed(ImGuiKey.S, false)) Save();
-            else if (!work.ReadOnly && ImGui.IsKeyPressed(ImGuiKey.Z)) TakeBack(db, again: io.KeyShift);
-            else if (!work.ReadOnly && ImGui.IsKeyPressed(ImGuiKey.Y)) TakeBack(db, again: true);
+            else if (!work.ReadOnly && UndoPressed() is not 0 and var way) TakeBack(db, again: way > 0);
         }
 
         DrawSections(db);
@@ -182,7 +181,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         const string readOnly = "The game is open read-only.";
         var style = ImGui.GetStyle();
         float inner = style.ItemInnerSpacing.X, files = Glyphs.Width("Save database", Glyph.Save) + inner + Glyphs.Width("Revert", Glyph.Revert);
-        float steps = Glyphs.Width("Undo", Glyph.Undo) + inner + Glyphs.Width("Redo", Glyph.Redo), names = 0f;
+        float steps = Glyphs.UndoWidth(), names = 0f;
         int tabs = 0;
         foreach (var section in DbSections.All)
         {
@@ -193,7 +192,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
         float needed = names + inner * (tabs - 1) + tabs * 2f * (style.FramePadding.X + 1f);
         float rest = ImGui.GetContentRegionAvail().X - files - style.ItemSpacing.X * 2f;
         bool nameSteps = rest - steps >= needed;
-        float bar = rest - (nameSteps ? steps : Glyphs.Width("Undo", Glyph.Undo, name: false) + inner + Glyphs.Width("Redo", Glyph.Redo, name: false));
+        float bar = rest - (nameSteps ? steps : Glyphs.UndoWidth(names: false));
         float note = TextWidth(readOnly) + style.ItemSpacing.X;
         bool beside = work.ReadOnly && bar - note >= needed;
         if (beside) bar -= note;
@@ -227,15 +226,8 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
             ColoredText(Gray, readOnly);
             ImGui.SameLine();
         }
-        ImGui.BeginDisabled(work.ReadOnly || _undo.Count == 0 && !db.Recorded);
-        if (Glyphs.Button("Undo", Glyph.Undo, name: nameSteps)) TakeBack(db, again: false);
-        ImGui.EndDisabled();
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+Z");
-        ImGui.SameLine(0, inner);
-        ImGui.BeginDisabled(work.ReadOnly || _redo.Count == 0);
-        if (Glyphs.Button("Redo", Glyph.Redo, name: nameSteps)) TakeBack(db, again: true);
-        ImGui.EndDisabled();
-        if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Ctrl+Y");
+        int pressed = Glyphs.UndoButtons(!work.ReadOnly && (_steps.Next(again: false) != null || db.Recorded), !work.ReadOnly && _steps.Next(again: true) != null, nameSteps);
+        if (pressed != 0) TakeBack(db, again: pressed > 0);
         ImGui.SameLine();
         ImGui.BeginDisabled(!db.Dirty || work.ReadOnly);
         if (Glyphs.Button("Save database", Glyph.Save, filled: db.Dirty)) Save();

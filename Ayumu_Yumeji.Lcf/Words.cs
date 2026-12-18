@@ -2,6 +2,12 @@ namespace Ayumu_Yumeji.Lcf;
 
 public static class Words
 {
+    public static bool SaysPatch { get; set; } = true;
+
+    public static string Delta => SaysPatch ? "patch" : "delta";
+
+    public static string TheDelta => SaysPatch ? "the patch" : "the delta";
+
     public static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     public static string Named(string[] names, int at) => at >= 0 && at < names.Length ? names[at] : at.ToString();

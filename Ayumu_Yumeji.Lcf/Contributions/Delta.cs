@@ -269,7 +269,7 @@ public static partial class DeltaFolder
 
     public static DeltaMetadata Describe(Game under, Game over, string? contributor = null, CancellationToken cancel = default)
     {
-        string delta = over.Delta ?? throw new ArgumentException("The game has no delta folder.");
+        string delta = over.Delta ?? throw new ArgumentException($"The game has no {Words.Delta} folder.");
         var files = new List<DeltaFile>();
         foreach (string file in Files(delta))
         {

@@ -17,6 +17,19 @@ public sealed record Placed(int To, string Hash,
     internal bool Untouched(string? now) => now == (Made ?? Hash);
 }
 
+internal sealed record ItemChoice(DeltaAction Action, bool Picked, Dictionary<string, MapChoice>? Map)
+{
+    internal ItemChoice Unlike(ItemChoice other) =>
+        this with { Map = Map?.Where(choice => other.Map?.TryGetValue(choice.Key, out var held) == true && !held.Same(choice.Value)).ToDictionary() };
+
+    internal bool Same(ItemChoice other) => (Action, Picked) == (other.Action, other.Picked) && Unlike(other).Map is not { Count: > 0 };
+}
+
+public sealed record MergeStep(string Name, DeltaChange? About = null, MapChange? Change = null)
+{
+    internal IReadOnlyList<(string Key, ItemChoice Before, ItemChoice After)> Choices { get; init; } = [];
+}
+
 public sealed class DeltaItem(DeltaChange change, DeltaAction action, DeltaAction[] options, string why)
 {
     public DeltaChange Change { get; } = change;
@@ -48,6 +61,14 @@ public sealed class DeltaItem(DeltaChange change, DeltaAction action, DeltaActio
         if (Options.Contains(action)) (Action, _picked) = (action, true);
     }
 
+    internal ItemChoice Held => new(Action, _picked, Map?.Choices);
+
+    internal void Restore(ItemChoice choice)
+    {
+        (Action, _picked) = (choice.Action, choice.Picked);
+        if (choice.Map != null) Map?.Restore(choice.Map);
+    }
+
     internal bool Follow(DeltaItem shown)
     {
         if (!Options.SequenceEqual(shown.Options) && !(shown._picked && Options.Contains(shown.Action)) || (Action, _picked) == (shown.Action, shown._picked)) return false;
@@ -74,7 +95,7 @@ public sealed class DeltaMerge
     public string MadeFrom { get; }
     public Game Delta => _over;
     public Game? Base => _base;
-    public string Theirs => _copy ? OtherCopy : "the delta";
+    public string Theirs => _copy ? OtherCopy : Words.TheDelta;
     public int Version { get; private set; }
     internal const string OtherCopy = "the other copy";
     public Dictionary<string, Placed> Placements { get; } = [];
@@ -142,7 +163,7 @@ public sealed class DeltaMerge
             bool whole = described.Count == meta.Files.Count && files.All.Count == meta.Files.Count;
             found.RemoveAll(c => described.Contains(c.File));
             found.AddRange(meta.Changes.Where(c => c.File.Length == 0 ? whole : described.Contains(c.File)));
-            if (!whole) merge._notes.Add($"The delta's {DeltaFolder.MetadataFile} doesn't match all of its files, so those files were compared with this game.");
+            if (!whole) merge._notes.Add($"The {Words.Delta}'s {DeltaFolder.MetadataFile} doesn't match all of its files, so those files were compared with this game.");
         }
         bool Exact(DeltaChange change) => baseFolder != null || change.File.Length == 0 || described.Contains(change.File);
         var lost = over.Lost.Except(under.Lost).ToList();
@@ -224,7 +245,7 @@ public sealed class DeltaMerge
         _older = ahead && same > other;
         _standing = _copy ? "This is a whole copy of the game. Without the original it can't be told which side changed what, so this game's versions are kept unless you choose otherwise. " +
                             "If you have the original, pick it as the base game."
-            : _older ? "The delta is older than this game, so where both have something under the same number, this game's is kept unless you choose otherwise." : "";
+            : _older ? $"The {Words.Delta} is older than this game, so where both have something under the same number, this game's is kept unless you choose otherwise." : "";
     }
 
     private string? Group(DeltaChange change) => change.Part switch
@@ -424,15 +445,46 @@ public sealed class DeltaMerge
         return item.Map;
     }
 
+    private UndoList<MergeStep> _steps = new();
+
+    public MergeStep? Next(bool again) => _steps.Next(again);
+
+    private Dictionary<string, DeltaItem> Known() =>
+        _items.Concat(_unnamed.Values.OfType<DeltaItem>()).DistinctBy(item => Key(item.Change)).ToDictionary(item => Key(item.Change));
+
+    public void Decide(MergeStep step, int most, Action choose)
+    {
+        var before = Known().ToDictionary(item => item.Key, item => item.Value.Held);
+        choose();
+        Number();
+        var now = Known();
+        var changed = new List<(string, ItemChoice, ItemChoice)>();
+        foreach (var (key, was) in before)
+            if (now.GetValueOrDefault(key)?.Held is { } held && !held.Same(was)) changed.Add((key, was.Unlike(held), held.Unlike(was)));
+        if (changed.Count > 0) _steps.Add(step with { Choices = changed }, most);
+    }
+
+    public MergeStep? TakeBack(bool again)
+    {
+        if (_steps.Next(again) is not { } step) return null;
+        var items = Known();
+        foreach (var (key, before, after) in step.Choices)
+            if (items.TryGetValue(key, out var item)) item.Restore(again ? after : before);
+        _steps.Move(again);
+        Number();
+        return step;
+    }
+
     public bool Follow(DeltaMerge shown)
     {
-        var before = shown._items.DistinctBy(item => Key(item.Change)).ToDictionary(item => Key(item.Change));
+        _steps = shown._steps;
+        var before = shown.Known();
         bool same = true, more = true;
         for (int round = 0; more && round < 4; round++)
         {
             more = false;
-            foreach (var item in _items)
-                if (before.TryGetValue(Key(item.Change), out var chosen)) more |= item.Follow(chosen);
+            foreach (var (key, item) in Known())
+                if (before.TryGetValue(key, out var chosen)) more |= item.Follow(chosen);
             if (more) Number();
         }
         foreach (var item in _items.ToList())

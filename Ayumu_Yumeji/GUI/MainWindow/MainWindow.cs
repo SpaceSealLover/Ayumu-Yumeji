@@ -306,6 +306,7 @@ internal sealed partial class MainWindow
         Advance(_work.Effects);
         _mapMusic.Update(_work, OnMaps ? _maps.OpenMap : null, _settings.PlayMapMusic);
         UI.ShowHelp = _settings.HelpPopups;
+        Lcf.Words.SaysPatch = _settings.SayPatch;
         Glyphs.Use(_settings.ButtonGlyphs);
 
         if (_work.Asks.Take(out TabAsk asked))

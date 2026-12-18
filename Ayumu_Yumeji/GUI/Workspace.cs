@@ -329,7 +329,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
             if (Settings.Experiment("contributions") && ContributionsTab.DeltaOf(data) is { } delta)
             {
                 if (Directory.Exists(delta)) game = Lcf.Game.Open(folder, Settings.CodePage, readOnly, [delta]);
-                else Log.LogWarning($"The delta folder {delta} is missing, so the game opened without collaboration mode.");
+                else Log.LogWarning($"The {Words.Delta} folder {delta} is missing, so the game opened without collaboration mode.");
             }
             CloseGame();
             Game = game;
@@ -360,7 +360,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
             Log.Log($"Opened {LogText.White(game.Title)}: {Words.Counted(game.MapFiles.Count, "map")}, {Words.Counted(game.Database.SwitchCount, "switch")}, " +
                     $"{Words.Counted(game.Database.VariableCount, "variable")}, {Words.Counted(game.Database.CommonEvents.Count, "common event")}, " +
                     $"code page {game.Encoding.CodePage}, RPG Maker {(game.Database.Is2003 ? "2003" : "2000")}" +
-                    (readOnly ? ", read-only" : "") + (game.Delta is not { } layer ? "." : readOnly ? $", with the delta folder {layer} on top." : $", saving changes to the delta folder {layer}."));
+                    (readOnly ? ", read-only" : "") + (game.Delta is not { } layer ? "." : readOnly ? $", with the {Words.Delta} folder {layer} on top." : $", saving changes to the {Words.Delta} folder {layer}."));
             _readAll = true;
             BuildIndex(game);
             return true;
@@ -447,7 +447,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Log.LogError($"Could not put the game and its delta folder together to play: {ex.Message}");
+            Log.LogError($"Could not put the game and its {Words.Delta} folder together to play: {ex.Message}");
             return null;
         }
     }

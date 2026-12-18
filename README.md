@@ -39,27 +39,29 @@ A view of all the maps and their links/connections styled like the Yume 2kki Exp
 
 The Collaboration tab lets several people change one game at the same time and merges their work, even when they changed the same map. RPG Maker keeps the whole database in one file and each map in a file of its own, so copying someone's files over the game undoes what anyone else changed in them. Ayumu Yumeji merges the single changes inside those files instead.
 
-1. Everyone picks a folder on the tab and turns on collaboration mode, which saves their changes to that folder, called a delta, and leaves the game as it was
-2. They send the delta to whoever puts the game together
+1. Everyone picks a folder on the tab and turns on collaboration mode, which saves their changes to that folder, called a patch, and leaves the game as it was
+2. They send the patch to whoever puts the game together
 3. That person picks it in the tab's Merge box, gets a list of everything it changes, and chooses a version only where both sides changed the same thing
-4. The merged game goes out again, and everyone starts a new delta from it
+4. The merged game goes out again, and everyone starts a new patch from it
 
 What else it does:
 
-- A delta holds only the files that differ from the game's, so it can also be pasted over the game and played without Ayumu Yumeji
+- A patch holds only the files that differ from the game's, so it can also be pasted over the game and played without Ayumu Yumeji
 - Each contributor can have their own range of switches and variables, which merges keep to, and the tab warns you when you use numbers outside yours
-- Ordinary patches and whole copies of the game can be merged too, so not everyone has to use Ayumu Yumeji; with the original game picked as the Base game, the tab can tell which side changed what
-- If the game already uses the number of a new map, switch, variable, item, actor or common event, the new one gets a free number and everything in the delta that uses it is changed to match
+- Patches made in other ways and whole copies of the game can be merged too, so not everyone has to use Ayumu Yumeji; with the original game picked as the Base game, the tab can tell which side changed what
+- If the game already uses the number of a new map, switch, variable, item, actor or common event, the new one gets a free number and everything in the patch that uses it is changed to match
 - Compares both versions of a map, with added events in green, removed ones in red, moved ones joined to where they were, changed tiles outlined, and each event's pages and commands side by side
 - Each change on a map can be accepted or rejected on its own, and the map is shown as it will be after the merge
 - If both sides changed an event, you can keep one version, combine both changes, pick page by page, or keep both as separate events
-- On a map with hundreds of changes, the list can show only what is still to choose, one side's changes, what you rejected before, changes with warnings, or accepted ones
+- On a map with hundreds of changes, the list can show only what is still to choose, one side's changes, what you rejected before, changes with warnings, or accepted ones, and what it shows can be accepted or rejected at once
+- Until you merge, every choice can be undone
 - Warns about what a merge would break, such as an event that calls one that is gone
-- Merging a newer version of a delta brings only what has changed since, and what you rejected stays out unless it has changed too
+- Merging a newer version of a patch brings only what has changed since, and what you rejected stays out unless it has changed too
 - Maps can also be imported from another copy of the game as new maps, with the files they need
 - The files a merge replaces are kept as backups
+- If you call it a delta instead of a patch, so can the app: turn off "Say Patch instead of Delta" in Settings -> Interface
 
-<img src="docs/collaboration-mode.png" width="49%" alt="Collaboration mode turned on for Yume 2kki, with the changes saved so far and the number ranges of three contributors"> <img src="docs/collaboration-merge.png" width="49%" alt="The changes in another contributor's delta for Yume 2kki, with two maps that both sides changed">
+<img src="docs/collaboration-mode.png" width="49%" alt="Collaboration mode turned on for Yume 2kki, with the changes saved so far and the number ranges of three contributors"> <img src="docs/collaboration-merge.png" width="49%" alt="The changes in another contributor's patch for Yume 2kki, with two maps that both sides changed">
 
 ![Both versions of the Nexus in Yume 2kki compared before a merge, with added, removed, moved and changed events marked on the map and one event's commands side by side](docs/collaboration-nexus.png)
 

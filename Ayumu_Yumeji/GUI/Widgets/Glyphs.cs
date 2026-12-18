@@ -81,6 +81,24 @@ internal static class Glyphs
         return pressed;
     }
 
+    public static float UndoWidth(bool names = true) =>
+        Width("Undo", Glyph.Undo, name: names) + ImGui.GetStyle().ItemInnerSpacing.X + Width("Redo", Glyph.Redo, name: names);
+
+    public static int UndoButtons(bool undo, bool redo, bool names = true, string undoes = "", string redoes = "")
+    {
+        int pressed = 0;
+        ImGui.BeginDisabled(!undo);
+        if (Button("Undo", Glyph.Undo, name: names)) pressed = -1;
+        ImGui.EndDisabled();
+        if (UI.HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) UI.WrappedTooltip(undoes.Length > 0 ? undoes + "\nCtrl+Z" : "Ctrl+Z");
+        ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
+        ImGui.BeginDisabled(!redo);
+        if (Button("Redo", Glyph.Redo, name: names)) pressed = 1;
+        ImGui.EndDisabled();
+        if (UI.HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) UI.WrappedTooltip(redoes.Length > 0 ? redoes + "\nCtrl+Y" : "Ctrl+Y");
+        return pressed;
+    }
+
     public static bool Square(string label, Glyph glyph, string name, float size)
     {
         if (!Shown) return GlyphButton(label, size);

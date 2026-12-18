@@ -761,6 +761,12 @@ internal static class UI
     public static bool MouseOver(ImGuiHoveredFlags flags = ImGuiHoveredFlags.None) =>
         ImGui.IsItemHovered(flags | ImGuiHoveredFlags.NoNavOverride);
 
+    public static int UndoPressed()
+    {
+        var io = ImGui.GetIO();
+        return !io.KeyCtrl || io.WantTextInput ? 0 : ImGui.IsKeyPressed(ImGuiKey.Y) ? 1 : !ImGui.IsKeyPressed(ImGuiKey.Z) ? 0 : io.KeyShift ? 1 : -1;
+    }
+
     public static bool SavePressed() => ImGui.GetIO() is { KeyCtrl: true, WantTextInput: false } && ImGui.IsKeyPressed(ImGuiKey.S, false) && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
 
     public static bool Inside(Vector2 at, Vector2 min, Vector2 max) => at.X >= min.X && at.Y >= min.Y && at.X < max.X && at.Y < max.Y;
