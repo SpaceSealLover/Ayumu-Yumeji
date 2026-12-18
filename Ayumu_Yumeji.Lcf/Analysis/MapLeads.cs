@@ -121,7 +121,7 @@ public sealed partial class MapGraph
 
 public static class WayWords
 {
-    public static string Sentence(string phrase) => phrase.Length == 0 ? "" : char.ToUpperInvariant(phrase[0]) + phrase[1..] + ".";
+    public static string Sentence(string phrase) => phrase.Length == 0 ? "" : Words.Capital(phrase) + ".";
 
     public static string Marked(string conditions, bool? open) =>
         $"{conditions.TrimEnd('.')} ({(open == true ? "open" : open == false ? "closed" : "can't tell")})";

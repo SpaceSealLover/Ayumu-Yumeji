@@ -167,20 +167,13 @@ internal sealed partial class DatabaseTab
         var def = LcfSchema.Struct("TroopMember");
         Vector2 size = new(Inner, height), at = GameArt.Box("##screen", size);
         bool hovered = MouseOver(), pressed = MouseActivated(), held = MouseActive();
-        float scale = MathF.Min((size.X - 2f) / TroopScreen.X, (size.Y - 2f) / TroopScreen.Y);
-        if (scale >= 1f) scale = MathF.Floor(scale);
+        var (scale, origin) = Stage(TroopScreen, at, size);
         if (scale <= 0f) return;
-        Vector2 origin = at + (size - TroopScreen * scale) * 0.5f;
-        origin = new Vector2(MathF.Round(origin.X), MathF.Round(origin.Y));
         Vector2 pointer = ImGui.GetIO().MousePos, mouse = (pointer - origin) / scale;
 
         if (_troopDrag.Member > 0 && (_troopDrag.Path != path || !members.ContainsKey(_troopDrag.Member))) _troopDrag = default;
         if (_troopDrag.Member > 0 && held)
-        {
-            Vector2 to = mouse - _troopDrag.Grip;
-            _troopDrag.X = Math.Clamp((int)MathF.Round(to.X), 0, (int)TroopScreen.X);
-            _troopDrag.Y = Math.Clamp((int)MathF.Round(to.Y), 0, (int)TroopScreen.Y);
-        }
+            (_troopDrag.X, _troopDrag.Y) = Dragged(mouse - _troopDrag.Grip, TroopScreen);
         else if (_troopDrag.Member > 0)
         {
             var moved = _form.On(def, members[_troopDrag.Member]);
@@ -205,7 +198,7 @@ internal sealed partial class DatabaseTab
             if (picture != null) dl.AddImage(picture.Ref, min, max, Vector2.Zero, Vector2.One, member.Int("invisible") != 0 ? TroopFaint : 0xFFFFFFFF);
             else dl.AddOutline(min, max, TroopLight);
             if (number == picked) (pickedMin, pickedMax) = (min, max);
-            if (hovered && pointer.X >= min.X && pointer.Y >= min.Y && pointer.X < max.X && pointer.Y < max.Y) (under, underMin, underMax) = (number, min, max);
+            if (hovered && Inside(pointer, min, max)) (under, underMin, underMax) = (number, min, max);
         }
         if (scale >= 1f) Sampling.Smooth(dl);
         if (pressed && under > 0)
@@ -285,7 +278,7 @@ internal sealed partial class DatabaseTab
             }
             RecordForm.Row("Condition");
             ImGui.SetNextItemWidth(Em(15f));
-            if (ImGui.BeginCombo("##test_condition", _testCondition >= 0 && _testCondition < TestConditions.Length ? TestConditions[_testCondition] : _testCondition.ToString()))
+            if (ImGui.BeginCombo("##test_condition", Words.Named(TestConditions, _testCondition)))
             {
                 for (int i = 0; i < TestConditions.Length; i++)
                     if (ComboRow(TestConditions[i], i == _testCondition)) _testCondition = i;
@@ -603,14 +596,7 @@ internal sealed partial class DatabaseTab
         }
         ImGui.PopStyleVar();
         ImGui.EndChild();
-        if (change < 0) return;
-        var all = new byte[Math.Max(count, set.Length)];
-        Array.Fill(all, (byte)1);
-        set.CopyTo(all);
-        all[change] = (byte)(all[change] != 0 ? 0 : 1);
-        if (field.CountId > 0) troop.Record.SetInt(field.CountId, all.Length);
-        troop.Record.Set(field.Id, all);
-        _form.Touched = true;
+        if (change >= 0) Flip(troop, field, set, count, change);
     }
 
     private string[] TroopMemberLabels(ReadOnlyMemory<byte>? data, SortedDictionary<int, ChunkList> members, int version)
@@ -732,12 +718,7 @@ internal sealed partial class DatabaseTab
     private ChunkList? PastedTroopPage(TroopPageClip clip)
     {
         if (work.Game is not { } game) return null;
-        var (lost, lacks) = (new List<string>(), new List<string>());
-        if (clip.For(game, lost, lacks) is not { } page)
-        {
-            work.LogUnpasted("troop page");
-            return null;
-        }
+        if (work.Unpacked(game, "troop page", clip.For, out var lost, out var lacks) is not { } page) return null;
         work.LogPasted("troop page", lost, lacks);
         return TroopPageCopy(page);
     }

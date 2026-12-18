@@ -21,14 +21,7 @@ internal sealed partial class DatabaseTab
         cls.TextBox("name");
         EndBox();
         Box("Parameter curves", 0, 1);
-        if (levels == 0)
-        {
-            ImGui.BeginDisabled(work.ReadOnly);
-            if (ImGui.Button("Create curves")) _form.SetShorts(def, record, "parameters", new short[top * CurveEditor.Names.Length]);
-            ImGui.EndDisabled();
-        }
-        else if (_curves.Draw(ImGui.GetID("parameters"), curves, levels, game.Runtime, _form.Is2003, Inner, Rest(Em(9f)), locked: work.ReadOnly) is { } drawn)
-            _form.SetShorts(def, record, "parameters", drawn);
+        DrawCurves(game, def, record, curves, Rest(Em(9f)));
         EndBox();
         Box("Options", 0, 2);
         DrawActorOptions(cls, "Auto battle");

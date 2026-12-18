@@ -34,9 +34,11 @@ internal sealed partial class CommandListView
 
     private int[]? _aligned;
     private LineMark[] _marks = [];
+    private string[] _unsaid = [];
     private ListPair? _pair;
 
-    public void Align(ListPair? pair, int[]? lines = null, LineMark[]? marks = null) => (_pair, _aligned, _marks) = (pair, lines, marks ?? []);
+    public void Align(ListPair? pair, int[]? lines = null, LineMark[]? marks = null, string[]? unsaid = null) =>
+        (_pair, _aligned, _marks, _unsaid) = (pair, lines, marks ?? [], unsaid ?? []);
 
     private static Vector4 Color(LineMark mark) => mark switch { LineMark.Added => Theme.Added, LineMark.Removed => Theme.Removed, _ => Theme.Changed };
 
@@ -331,7 +333,16 @@ internal sealed partial class CommandListView
                 float further = c.Code == Cmd.MessageLine ? textWidth : c.Code == Cmd.CommentLine ? commentWidth : c.Code == Cmd.ScriptLine ? scriptWidth : 0f;
                 ImGui.SetCursorPosX(start + numberWidth + ImGui.GetStyle().ItemSpacing.X + c.Indent * indent + further);
                 if (editable && c.Code is Cmd.EmptyLine or Cmd.End) ColoredText(PrefixGray, "@>");
-                else ColoredText(_warnings[i] != null ? warnedText : _unrun[i] != null ? Theme.Beyond : Color(_kinds[i]), _lines[i]);
+                else
+                {
+                    var color = _warnings[i] != null ? warnedText : _unrun[i] != null ? Theme.Beyond : Color(_kinds[i]);
+                    ColoredText(color, _lines[i]);
+                    if (_aligned != null && _unsaid[row].Length > 0)
+                    {
+                        ImGui.SameLine(0, 0);
+                        ColoredText(color, _unsaid[row]);
+                    }
+                }
                 ImGui.PopID();
             }
         clipper.End();
@@ -484,12 +495,7 @@ internal sealed partial class CommandListView
     private void Paste(Workspace work, int line)
     {
         if (Changed == null || _locked || line < 0 || line >= _commands.Length || work.Game is not { } game || Copied is not { } clip) return;
-        var (lost, lacks) = (new List<string>(), new List<string>());
-        if (clip.For(game, lost, lacks) is not { } pasted)
-        {
-            work.LogUnpasted("commands");
-            return;
-        }
+        if (work.Unpacked(game, "commands", clip.For, out var lost, out var lacks) is not { } pasted) return;
         (_picked, _takeKeys) = (CommandEdit.InsertPoint(_commands, line) + pasted.Length, true);
         Changed(CommandEdit.Insert(_commands, line, pasted));
         work.LogPasted("commands", lost, lacks);

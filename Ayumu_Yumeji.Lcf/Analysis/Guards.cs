@@ -177,6 +177,15 @@ public sealed class Guard(Need[] needs, Need[][] unless, Odds odds = default)
     public Need[][] Unless { get; } = unless;
     public Odds Odds { get; } = odds;
 
+    public bool Same(Guard other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (Odds != other.Odds || !Needs.AsSpan().SequenceEqual(other.Needs) || Unless.Length != other.Unless.Length) return false;
+        for (int i = 0; i < Unless.Length; i++)
+            if (!Unless[i].AsSpan().SequenceEqual(other.Unless[i])) return false;
+        return true;
+    }
+
     public bool Any => Needs.Length > 0 || Unless.Length > 0;
 
     public bool Checkable => Array.TrueForAll(Needs, need => need.Checkable) && Array.TrueForAll(Unless, page => Array.TrueForAll(page, need => need.Checkable));
@@ -301,14 +310,7 @@ internal sealed class GuardTable
     {
         public static readonly Same Instance = new();
 
-        public bool Equals(Guard? a, Guard? b)
-        {
-            if (ReferenceEquals(a, b)) return true;
-            if (a == null || b == null || a.Odds != b.Odds || !a.Needs.AsSpan().SequenceEqual(b.Needs) || a.Unless.Length != b.Unless.Length) return false;
-            for (int i = 0; i < a.Unless.Length; i++)
-                if (!a.Unless[i].AsSpan().SequenceEqual(b.Unless[i])) return false;
-            return true;
-        }
+        public bool Equals(Guard? a, Guard? b) => a == null || b == null ? a == b : a.Same(b);
 
         public int GetHashCode(Guard guard)
         {

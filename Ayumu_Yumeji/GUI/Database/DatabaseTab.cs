@@ -578,12 +578,7 @@ internal sealed partial class DatabaseTab(Workspace work) : ITab
 
     private void PasteRecords(Game game, Database db, int first, RecordClip clip)
     {
-        var (lost, lacks) = (new List<string>(), new List<string>());
-        if (clip.For(game, lost, lacks) is not { } records)
-        {
-            work.LogUnpasted("records");
-            return;
-        }
+        if (work.Unpacked(game, "records", clip.For, out var lost, out var lacks) is not { } records) return;
         var table = db.Table(_section);
         int last = Math.Min(first + records.Count, DbSections.Most(_section) + 1);
         for (int id = first; id < last; id++) table[id] = records[id - first];

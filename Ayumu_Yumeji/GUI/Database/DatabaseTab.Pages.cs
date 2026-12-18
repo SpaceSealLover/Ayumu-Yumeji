@@ -226,45 +226,101 @@ internal sealed partial class DatabaseTab
         return true;
     }
 
+    private bool AsksPicture(string key, string name)
+    {
+        bool asks = !work.ReadOnly && ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
+        ImGui.BeginDisabled(work.ReadOnly);
+        asks |= ImGui.Button(Id("Set...##", key));
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        TextFitted(Gray, name.Length == 0 ? "(none)" : name);
+        return asks;
+    }
+
+    private void DrawCurves(Game game, StructDef def, ChunkList record, short[] curves, float height, int toLine = 2, int[]? now = null)
+    {
+        int levels = curves.Length / CurveEditor.Names.Length;
+        if (levels == 0)
+        {
+            ImGui.BeginDisabled(work.ReadOnly);
+            if (ImGui.Button("Create curves")) _form.SetShorts(def, record, "parameters", new short[Levels(levels) * CurveEditor.Names.Length]);
+            ImGui.EndDisabled();
+        }
+        else if (_curves.Draw(ImGui.GetID("parameters"), curves, levels, game.Runtime, _form.Is2003, Inner, height, toLine, work.ReadOnly, now) is { } drawn)
+            _form.SetShorts(def, record, "parameters", drawn);
+    }
+
+    private static bool PartLine(string id, int fields)
+    {
+        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(ImGui.GetStyle().CellPadding.X, 0f));
+        if (ImGui.BeginTable(id, fields, ImGuiTableFlags.SizingStretchSame)) return true;
+        ImGui.PopStyleVar();
+        return false;
+    }
+
+    private static void EndPartLine()
+    {
+        ImGui.EndTable();
+        ImGui.PopStyleVar();
+    }
+
+    private static void PartName(string name)
+    {
+        Vector2 at = ImGui.GetCursorScreenPos();
+        ImGui.Dummy(new Vector2(TextWidth(name), ImGui.GetTextLineHeight()));
+        ImGui.GetWindowDrawList().AddText(at, ImGui.GetColorU32(Gray), name);
+    }
+
+    private static (float Scale, Vector2 Origin) Stage(Vector2 screen, Vector2 at, Vector2 size)
+    {
+        float scale = MathF.Min((size.X - 2f) / screen.X, (size.Y - 2f) / screen.Y);
+        if (scale >= 1f) scale = MathF.Floor(scale);
+        Vector2 origin = at + (size - screen * scale) * 0.5f;
+        return (scale, new Vector2(MathF.Round(origin.X), MathF.Round(origin.Y)));
+    }
+
+    private static (int X, int Y) Dragged(Vector2 to, Vector2 screen) =>
+        (Math.Clamp((int)MathF.Round(to.X), 0, (int)screen.X), Math.Clamp((int)MathF.Round(to.Y), 0, (int)screen.Y));
+
+    private void Flip(Bound of, FieldDef field, ReadOnlySpan<byte> set, int count, int change)
+    {
+        var all = new byte[Math.Max(count, set.Length)];
+        Array.Fill(all, (byte)1);
+        set.CopyTo(all);
+        all[change] = (byte)(all[change] != 0 ? 0 : 1);
+        if (field.CountId > 0) of.Record.SetInt(field.CountId, all.Length);
+        of.Record.Set(field.Id, all);
+        _form.Touched = true;
+    }
+
     private bool PictureField(Game game, Bound of, string title, string key, string folder, float height, bool keyed = false, int hue = 0)
     {
         uint field = ImGui.GetID(key);
         string name = of.Str(key);
         GameArt.PictureBox(Id("##", key), work.Previews.Get(game, folder, name, keyed, hue), new Vector2(ImGui.GetContentRegionAvail().X, height));
-        bool ask = !work.ReadOnly && ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
-        ImGui.BeginDisabled(work.ReadOnly);
-        ask |= ImGui.Button(Id("Set...##", key));
-        ImGui.EndDisabled();
-        ImGui.SameLine();
-        ImGui.AlignTextToFramePadding();
-        TextFitted(Gray, name.Length == 0 ? "(none)" : name);
-        if (ask) _graphics.Ask(field, title, folder, name, 0, GraphicKind.Whole, keyed);
+        if (AsksPicture(key, name)) _graphics.Ask(field, title, folder, name, 0, GraphicKind.Whole, keyed);
         if (!_graphics.Took(field, out string picked, out _) || picked == name) return false;
         of.Set(key, picked);
         return true;
     }
 
-    private bool PartField(Game game, Bound of, string title, string key, string indexKey, GraphicKind kind, float height)
+    private bool PartField(Game game, Bound of, string title, string key, string indexKey, GraphicKind kind, float height, string? folder = null, int speed = 0)
     {
         uint field = ImGui.GetID(key);
-        string name = of.Str(key), folder = kind == GraphicKind.Face ? "FaceSet" : "CharSet";
+        string name = of.Str(key);
+        folder ??= kind == GraphicKind.Face ? "FaceSet" : "CharSet";
         int index = of.Int(indexKey);
         Vector2 size = new(ImGui.GetContentRegionAvail().X, height);
         Vector2 at = GameArt.Box(Id("##", key), size);
-        bool ask = !work.ReadOnly && ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
         if (work.Previews.Get(game, folder, name) is { } sheet)
         {
             var dl = ImGui.GetWindowDrawList();
             if (kind == GraphicKind.Face) GameArt.Face(dl, sheet, index, at, size);
+            else if (kind == GraphicKind.Pose) GameArt.Pose(dl, sheet, index, at, size, ImGui.GetTime(), speed);
             else GameArt.Walking(dl, sheet, index, at, size, ImGui.GetTime());
         }
-        ImGui.BeginDisabled(work.ReadOnly);
-        ask |= ImGui.Button(Id("Set...##", key));
-        ImGui.EndDisabled();
-        ImGui.SameLine();
-        ImGui.AlignTextToFramePadding();
-        TextFitted(Gray, name.Length == 0 ? "(none)" : name);
-        if (ask) _graphics.Ask(field, title, folder, name, index, kind);
+        if (AsksPicture(key, name)) _graphics.Ask(field, title, folder, name, index, kind);
         if (!_graphics.Took(field, out string picked, out int place) || (picked == name && place == index)) return false;
         of.Set(key, picked);
         of.Set(indexKey, place);

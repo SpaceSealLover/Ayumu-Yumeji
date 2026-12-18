@@ -215,20 +215,13 @@ internal sealed partial class DatabaseTab
         var table = db.Table(DbSections.Actors);
         Vector2 size = new(Inner, height), at = GameArt.Box("##screen", size);
         bool hovered = MouseOver(), pressed = MouseActivated(), held = MouseActive();
-        float scale = MathF.Min((size.X - 2f) / BattleScreen.X, (size.Y - 2f) / BattleScreen.Y);
-        if (scale >= 1f) scale = MathF.Floor(scale);
+        var (scale, origin) = Stage(BattleScreen, at, size);
         if (scale <= 0f) return;
-        Vector2 origin = at + (size - BattleScreen * scale) * 0.5f;
-        origin = new Vector2(MathF.Round(origin.X), MathF.Round(origin.Y));
         Vector2 pointer = ImGui.GetIO().MousePos, mouse = (pointer - origin) / scale;
 
         if (_battleDrag.Actor > 0 && (!manual || !table.ContainsKey(_battleDrag.Actor))) _battleDrag = default;
         if (_battleDrag.Actor > 0 && held)
-        {
-            Vector2 to = mouse - _battleDrag.Grip;
-            _battleDrag.X = Math.Clamp((int)MathF.Round(to.X), 0, (int)BattleScreen.X);
-            _battleDrag.Y = Math.Clamp((int)MathF.Round(to.Y), 0, (int)BattleScreen.Y);
-        }
+            (_battleDrag.X, _battleDrag.Y) = Dragged(mouse - _battleDrag.Grip, BattleScreen);
         else if (_battleDrag.Actor > 0)
         {
             var moved = table[_battleDrag.Actor];
@@ -265,7 +258,7 @@ internal sealed partial class DatabaseTab
                 }
                 else dl.AddOutline(min, max, TroopLight);
                 if (id == _battleActor) (pickedMin, pickedMax) = (min, max);
-                if (hovered && pointer.X >= min.X && pointer.Y >= min.Y && pointer.X < max.X && pointer.Y < max.Y) (under, underMin, underMax) = (id, min, max);
+                if (hovered && Inside(pointer, min, max)) (under, underMin, underMax) = (id, min, max);
             }
         if (scale >= 1f) Sampling.Smooth(dl);
         if (pressed && under > 0)

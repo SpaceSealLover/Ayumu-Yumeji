@@ -66,9 +66,7 @@ internal sealed class SaveTab(Workspace work) : ITab
         var row = new OptionRow(ImGui.GetStyle().ItemSpacing.X);
         row.Place(Glyphs.Width("Save", Glyph.Save));
         ImGui.BeginDisabled(!save.Dirty || work.ReadOnly);
-        var io = ImGui.GetIO();
-        bool keySave = io.KeyCtrl && !io.WantTextInput && ImGui.IsKeyPressed(ImGuiKey.S, false) && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
-        if (Glyphs.Button("Save", Glyph.Save, filled: true) || keySave && save.Dirty && !work.ReadOnly) work.WriteSave();
+        if (Glyphs.Button("Save", Glyph.Save, filled: true) || SavePressed() && save.Dirty && !work.ReadOnly) work.WriteSave();
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             WrappedTooltip(work.ReadOnly ? "The game is open read-only." : "Saves the changes to the file and keeps a backup of the old one.");

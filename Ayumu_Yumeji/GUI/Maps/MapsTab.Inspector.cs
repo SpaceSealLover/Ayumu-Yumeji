@@ -405,7 +405,7 @@ internal sealed partial class MapsTab
 
     private static bool Pick(string id, ref int value, string[] names)
     {
-        if (!FittedCombo(id, value >= 0 && value < names.Length ? names[value] : value.ToString())) return false;
+        if (!FittedCombo(id, Words.Named(names, value))) return false;
         bool changed = false;
         for (int i = 0; i < names.Length; i++)
             if (ComboRow(names[i], i == value) && i != value) (value, changed) = (i, true);
@@ -435,16 +435,13 @@ internal sealed partial class MapsTab
     private void PastePage(Map map, MapEvent ev, EventPage after, EventClip clip)
     {
         if (work.Game is not { } game) return;
-        var (lost, lacks) = (new List<string>(), new List<string>());
-        if (clip.For(game, lost, lacks) is not [{ Pages: [var pasted, ..] }, ..])
-        {
-            work.LogUnpasted("page");
-            return;
-        }
+        if (work.Unpacked(game, "page", Page, out var lost, out var lacks) is not { } pasted) return;
         var before = ev.Clone();
         _selectedPage = map.AddPage(ev, after, pasted).Number;
         Commit(map, ev, before, merge: false);
         work.LogPasted("page", lost, lacks);
+
+        EventPage? Page(Game of, ICollection<string> unfit, ICollection<string> missing) => clip.For(of, unfit, missing) is [{ Pages: [var page, ..] }, ..] ? page : null;
     }
 
     private static void Trailing(string text)
@@ -716,10 +713,7 @@ internal sealed partial class MapsTab
             ImGui.InvisibleButton("##tile_graphic", size, ImGuiButtonFlags.EnableNav);
             var tiles = _graphicCursor;
             bool keys = tiles.Update(MapScene.PaletteColumns, TileId.UpperCount / MapScene.PaletteColumns);
-            dl.AddRectFilled(origin, origin + size, Rgba(12, 13, 17));
-            Sampling.Pixel(dl);
-            dl.AddImage(palette.Ref, origin, origin + size);
-            Sampling.Smooth(dl);
+            DrawPalette(dl, palette, origin, size);
             int n = Math.Clamp(page.CharIndex, 0, TileId.UpperCount - 1);
             Frame(dl, origin + new Vector2(n % MapScene.PaletteColumns, n / MapScene.PaletteColumns) * cell, new Vector2(cell), accent);
             if (keys) tiles.Mark(dl, origin + new Vector2(tiles.X, tiles.Y) * cell, origin + new Vector2(tiles.X + 1, tiles.Y + 1) * cell);
@@ -749,7 +743,7 @@ internal sealed partial class MapsTab
             ImGui.InvisibleButton("##sheet_graphic", size, ImGuiButtonFlags.EnableNav);
             var frames = _graphicCursor;
             bool keys = frames.Update(12, 8);
-            dl.AddRectFilled(origin, origin + size, sheet.Key != 0 ? sheet.Key : Rgba(12, 13, 17));
+            dl.AddRectFilled(origin, origin + size, sheet.Key != 0 ? sheet.Key : GameArt.Back);
             if (scale >= 1f) Sampling.Pixel(dl);
             dl.AddImage(sheet.Texture.Ref, origin, origin + size);
             if (scale >= 1f) Sampling.Smooth(dl);

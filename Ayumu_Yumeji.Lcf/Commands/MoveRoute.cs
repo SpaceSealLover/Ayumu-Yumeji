@@ -39,7 +39,7 @@ public sealed class MoveRoute
         "Animation OFF", "Animation ON", "Decrease opacity", "Increase opacity",
     ];
 
-    public static string StepName(int code) => code >= 0 && code < StepNames.Length ? StepNames[code] : code.ToString();
+    public static string StepName(int code) => Words.Named(StepNames, code);
 
     private const int SizeField = 0x0B, StepsField = 0x0C, RepeatsField = 0x15, SkipsField = 0x16;
 

@@ -19,20 +19,11 @@ public static class GraphCompare
     public static WayKind KindOf(MapPair pair) =>
         !pair.Forth.Any ? pair.Back.Kind : !pair.Back.Any ? pair.Forth.Kind : pair.Forth.Kind < pair.Back.Kind ? pair.Forth.Kind : pair.Back.Kind;
 
-    private static bool Same(Guard a, Guard b)
-    {
-        if (ReferenceEquals(a, b)) return true;
-        if (a.Odds != b.Odds || !a.Needs.AsSpan().SequenceEqual(b.Needs) || a.Unless.Length != b.Unless.Length) return false;
-        for (int i = 0; i < a.Unless.Length; i++)
-            if (!a.Unless[i].AsSpan().SequenceEqual(b.Unless[i])) return false;
-        return true;
-    }
-
     private static bool SameWay(MapGraph here, MapWay a, MapGraph there, MapWay b)
     {
         if (a.Any != b.Any) return false;
         if (!a.Any) return true;
-        return a.Kind == b.Kind && a.Count == b.Count && Same(here.Guards[a.First.Guard], there.Guards[b.First.Guard]);
+        return a.Kind == b.Kind && a.Count == b.Count && here.Guards[a.First.Guard].Same(there.Guards[b.First.Guard]);
     }
 
     public static GraphDiff Compare(MapGraph here, MapGraph there, CancellationToken cancel = default)

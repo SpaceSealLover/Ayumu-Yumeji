@@ -30,17 +30,19 @@ internal sealed partial class DatabaseTab
         [TermsEasy("easyrpg_equipment_arrow", "Equipment arrow")],
     ]);
 
-    private static TermsBox TermsShop(string letter, string number) => new(Id("Shop message (type ", letter, ")"),
+    private static readonly string[] TermsTrade = ["Purchasing item", "Number of purchased items", "Purchase completed", "Selling item", "Number of sold items", "Transaction completed"];
+
+    private static TermsBox TermsShop(string title, string number, string[] says) => new(title,
     [
         [new("shop_greeting" + number, "Choose action")],
         [new("shop_regreeting" + number, "Choose action (after first time)")],
         [new("shop_buy" + number, "Buy"), new("shop_sell" + number, "Sell"), new("shop_leave" + number, "Cancel")],
-        [new("shop_buy_select" + number, "Purchasing item")],
-        [new("shop_buy_number" + number, "Number of purchased items")],
-        [new("shop_purchased" + number, "Purchase completed")],
-        [new("shop_sell_select" + number, "Selling item")],
-        [new("shop_sell_number" + number, "Number of sold items")],
-        [new("shop_sold" + number, "Transaction completed")],
+        [new("shop_buy_select" + number, says[0])],
+        [new("shop_buy_number" + number, says[1])],
+        [new("shop_purchased" + number, says[2])],
+        [new("shop_sell_select" + number, says[3])],
+        [new("shop_sell_number" + number, says[4])],
+        [new("shop_sold" + number, says[5])],
     ]);
 
     private static TermsBox TermsInn(string letter, string key) => new(Id("Inn message (type ", letter, ")"),
@@ -116,9 +118,9 @@ internal sealed partial class DatabaseTab
                 ]),
             ]),
         ],
-        [new(361f, [TermsShop("A", "1")]), new(361f, [TermsShop("B", "2")])],
+        [new(361f, [TermsShop("Shop message (type A)", "1", TermsTrade)]), new(361f, [TermsShop("Shop message (type B)", "2", TermsTrade)])],
         [
-            new(361f, [TermsShop("C", "3")]),
+            new(361f, [TermsShop("Shop message (type C)", "3", TermsTrade)]),
             new(361f, [TermsInn("A", "a"), TermsInn("B", "b")]),
         ],
         [
@@ -171,18 +173,11 @@ internal sealed partial class DatabaseTab
         ],
     ];
 
-    private static TermsBox TermsShop2003(string letter, string number, bool first) => new(Id("Shop message: type ", letter),
-    [
-        [new("shop_greeting" + number, "Choose action")],
-        [new("shop_regreeting" + number, "Choose action (after first time)")],
-        [new("shop_buy" + number, "Buy"), new("shop_sell" + number, "Sell"), new("shop_leave" + number, "Cancel")],
-        [new("shop_buy_select" + number, first ? "Purchasing item" : "Buying item")],
-        [new("shop_buy_number" + number, first ? "Number of items to purchase" : "Number of items to buy")],
-        [new("shop_purchased" + number, first ? "Purchase completed" : "Finish buying")],
-        [new("shop_sell_select" + number, first ? "Selling item" : "Choose item to sell")],
-        [new("shop_sell_number" + number, first ? "Number of items to sell" : "Choose how much to sell")],
-        [new("shop_sold" + number, first ? "Sale completed" : "Finished selling")],
-    ]);
+    private static readonly string[] TermsTradeFirst2003 =
+        ["Purchasing item", "Number of items to purchase", "Purchase completed", "Selling item", "Number of items to sell", "Sale completed"];
+
+    private static readonly string[] TermsTrade2003 =
+        ["Buying item", "Number of items to buy", "Finish buying", "Choose item to sell", "Choose how much to sell", "Finished selling"];
 
     private static TermsBox TermsInn2003(string letter, string key) => new(Id("Inn message type ", letter),
     [
@@ -227,10 +222,10 @@ internal sealed partial class DatabaseTab
                 ]),
             ]),
         ];
-        pages[2] = [new(361f, [TermsShop2003("A", "1", true)]), new(361f, [TermsShop2003("B", "2", false)])];
+        pages[2] = [new(361f, [TermsShop("Shop message: type A", "1", TermsTradeFirst2003)]), new(361f, [TermsShop("Shop message: type B", "2", TermsTrade2003)])];
         pages[3] =
         [
-            new(361f, [TermsShop2003("C", "3", false)]),
+            new(361f, [TermsShop("Shop message: type C", "3", TermsTrade2003)]),
             new(361f,
             [
                 TermsInn2003("A", "a"),

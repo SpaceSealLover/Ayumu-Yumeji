@@ -60,7 +60,7 @@ internal sealed partial class DatabaseTab
             RecordForm.CloseRows();
         }
         if (shown.Int("animation_type") == 0)
-            DrawBattlerPicture(game, shown, "Pose", "battler_name", "battler_index", "BattleCharSet", Rest(Em(4f), 1), speed);
+            PartField(game, shown, "Pose", "battler_name", "battler_index", GraphicKind.Pose, Rest(Em(4f), 1), "BattleCharSet", speed);
         else
         {
             AnimationBox(game, db, "##pose_animation", shown.Int("battle_animation_id"), new Vector2(Inner, Rest(Em(4f), 1)));
@@ -81,7 +81,7 @@ internal sealed partial class DatabaseTab
             held.TextBox("name");
             RecordForm.CloseRows();
         }
-        DrawBattlerPicture(game, held, "Weapon", "weapon_name", "weapon_index", "BattleWeapon", Rest(Em(4f), 1), speed);
+        PartField(game, held, "Weapon", "weapon_name", "weapon_index", GraphicKind.Pose, Rest(Em(4f), 1), "BattleWeapon", speed);
         ImGui.PopID();
         EndBox();
         if (_form.Touched) battler.Store("weapons", weapons);
@@ -130,28 +130,6 @@ internal sealed partial class DatabaseTab
         }
         picked = (path, number);
         return number;
-    }
-
-    private bool DrawBattlerPicture(Game game, Bound of, string title, string key, string indexKey, string folder, float height, int speed)
-    {
-        uint field = ImGui.GetID(key);
-        string name = of.Str(key);
-        int index = of.Int(indexKey);
-        Vector2 size = new(ImGui.GetContentRegionAvail().X, height);
-        Vector2 at = GameArt.Box(Id("##", key), size);
-        bool ask = !work.ReadOnly && ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left);
-        if (work.Previews.Get(game, folder, name) is { } sheet) GameArt.Pose(ImGui.GetWindowDrawList(), sheet, index, at, size, ImGui.GetTime(), speed);
-        ImGui.BeginDisabled(work.ReadOnly);
-        ask |= ImGui.Button(Id("Set...##", key));
-        ImGui.EndDisabled();
-        ImGui.SameLine();
-        ImGui.AlignTextToFramePadding();
-        TextFitted(Gray, name.Length == 0 ? "(none)" : name);
-        if (ask) _graphics.Ask(field, title, folder, name, index, GraphicKind.Pose);
-        if (!_graphics.Took(field, out string picked, out int line) || (picked == name && line == index)) return false;
-        of.Set(key, picked);
-        of.Set(indexKey, line);
-        return true;
     }
 
     private readonly string[] _poseLines = new string[Game.BattlerPoses], _weaponLines = new string[Game.BattlerWeapons];
@@ -263,7 +241,7 @@ internal sealed partial class DatabaseTab
     {
         int value = data.Int(key);
         ImGui.SetNextItemWidth(Fill);
-        int picked = NamePicker.Pick(Id("##", key), value >= 0 && value < lines.Length ? lines[value] : value.ToString(), lines.Length, i => lines[i], value);
+        int picked = NamePicker.Pick(Id("##", key), Words.Named(lines, value), lines.Length, i => lines[i], value);
         if (picked >= 0 && picked != value) data.Set(key, picked);
     }
 
@@ -350,7 +328,7 @@ internal sealed partial class DatabaseTab
     private static void BattlerChoice(string id, ref int value, string[] labels)
     {
         ImGui.SetNextItemWidth(Fill);
-        if (!ImGui.BeginCombo(id, value >= 0 && value < labels.Length ? labels[value] : value.ToString())) return;
+        if (!ImGui.BeginCombo(id, Words.Named(labels, value))) return;
         for (int i = 0; i < labels.Length; i++)
             if (ComboRow(labels[i], i == value)) value = i;
         ImGui.EndCombo();

@@ -392,7 +392,7 @@ internal sealed partial class CommandListView
             ImGui.PushID(i);
             int type = _editArgs[first + i * 2], id = _editArgs[first + i * 2 + 1];
             ImGui.SetNextItemWidth(kind);
-            if (ImGui.BeginCombo("##type", type >= 0 && type < CommandForms.ResultNames.Length ? CommandForms.ResultNames[type] : type.ToString()))
+            if (ImGui.BeginCombo("##type", Words.Named(CommandForms.ResultNames, type)))
             {
                 for (int k = 0; k < CommandForms.ResultNames.Length; k++)
                     if (ComboRow(CommandForms.ResultNames[k], k == type) && k != type) (_editArgs[first + i * 2], _editArgs[first + i * 2 + 1]) = (k, 1);
@@ -648,13 +648,9 @@ internal sealed partial class CommandListView
         }
         _combo = 0f;
         foreach (var row in _rows)
-            for (int k = row.First; k <= row.Last; k++)
-            {
-                var param = def.Params[k];
-                if (k > row.First && !Shown(param, is2003)) continue;
+            foreach (var (param, _) in Placed(def, row, is2003))
                 if (param.Kind == ParamKind.Choice && !row.Alone) _combo = MathF.Max(_combo, ChoiceFit(param.Choices.Where(c => c.Length > 0)));
                 else if (param.Kind == ParamKind.Segment) _combo = MathF.Max(_combo, ChoiceFit(CommandForms.WordingNames));
-            }
         foreach (var row in _rows)
         {
             var (taken, open) = Measure(def, row, is2003);
@@ -663,15 +659,19 @@ internal sealed partial class CommandListView
         return MathF.Max(wide - Tail(def, is2003), least);
     }
 
+    private IEnumerable<(ParamDef Param, bool First)> Placed(CommandDef def, Row row, bool is2003)
+    {
+        for (int k = row.First; k <= row.Last; k++)
+            if (k == row.First || Shown(def.Params[k], is2003)) yield return (def.Params[k], k == row.First);
+    }
+
     private (float Taken, int Open) Measure(CommandDef def, Row row, bool is2003)
     {
         float inner = ImGui.GetStyle().ItemInnerSpacing.X, taken = 0f;
         int open = 0;
-        for (int k = row.First; k <= row.Last; k++)
+        foreach (var (param, first) in Placed(def, row, is2003))
         {
-            var param = def.Params[k];
-            if (k > row.First && !Shown(param, is2003)) continue;
-            if (k > row.First) taken += inner + (param.Label.Length > 0 ? _joint + inner : 0f);
+            if (!first) taken += inner + (param.Label.Length > 0 ? _joint + inner : 0f);
             float natural = Natural(param, row.Alone, is2003);
             if (natural < 0f) open++;
             else taken += natural;

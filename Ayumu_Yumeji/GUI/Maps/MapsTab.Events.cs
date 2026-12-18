@@ -114,12 +114,7 @@ internal sealed partial class MapsTab
     private void Scatter(Map map, int cx, int cy, int copies, int within)
     {
         if (Locked || work.Game is not { } game || CopiedEvents is not { } clip || _scene?.Tiles is not { } tiles) return;
-        var (lost, lacks) = (new List<string>(), new List<string>());
-        if (clip.For(game, lost, lacks) is not { } events)
-        {
-            work.LogUnpasted("events");
-            return;
-        }
+        if (work.Unpacked(game, "events", clip.For, out var lost, out var lacks) is not { } events) return;
         var changes = MapEdits.Scatter(map, events, cx, cy, copies, within, (x, y) => tiles.Passable(map.LowerAt(x, y), map.UpperAt(x, y)), Random.Shared,
                                        work.Settings.NamesFollowNumbers);
         if (changes.Count == 0) return;
@@ -243,12 +238,7 @@ internal sealed partial class MapsTab
         if (Locked || work.Game is not { } game || CopiedEvents is not { } clip) return;
         var copied = clip.Events;
         var (x, y) = PasteAt(map, at, copied.Max(e => e.X) - copied.Min(e => e.X) + 1, copied.Max(e => e.Y) - copied.Min(e => e.Y) + 1);
-        var (lost, lacks) = (new List<string>(), new List<string>());
-        if (clip.For(game, lost, lacks) is not { } events)
-        {
-            work.LogUnpasted("events");
-            return;
-        }
+        if (work.Unpacked(game, "events", clip.For, out var lost, out var lacks) is not { } events) return;
         var changes = MapEdits.Paste(map, events, x, y, work.Settings.NamesFollowNumbers);
         if (changes.Count == 0)
         {

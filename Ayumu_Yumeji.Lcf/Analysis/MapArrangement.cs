@@ -551,14 +551,20 @@ public static class MapArrangement
 
     private const float RowGap = 100f, RingGap = 170f;
 
+    private static List<int>[] Levels(MapGraph graph)
+    {
+        var levels = new List<int>[graph.Farthest + 1];
+        for (int d = 0; d < levels.Length; d++) levels[d] = [];
+        for (int node = 0; node < graph.Count; node++)
+            if (graph.Distances[node] >= 0) levels[graph.Distances[node]].Add(node);
+        return levels;
+    }
+
     public static (float[] X, float[] Y, Ring[] Rings) ByDistance(MapGraph graph)
     {
         int count = graph.Count;
         var (x, y) = (new float[count], new float[count]);
-        var levels = new List<int>[graph.Farthest + 1];
-        for (int d = 0; d < levels.Length; d++) levels[d] = [];
-        for (int node = 0; node < count; node++)
-            if (graph.Distances[node] >= 0) levels[graph.Distances[node]].Add(node);
+        var levels = Levels(graph);
 
         var through = new int[count];
         var (from, share) = (new float[count], new float[count]);
@@ -671,12 +677,8 @@ public static class MapArrangement
     {
         int count = graph.Count;
         var (x, y) = (new float[count], new float[count]);
-        var levels = new List<int>[graph.Farthest + 1];
-        for (int d = 0; d < levels.Length; d++) levels[d] = [];
-        var apart = new List<int>();
-        for (int node = 0; node < count; node++)
-            if (graph.Distances[node] >= 0) levels[graph.Distances[node]].Add(node);
-            else apart.Add(node);
+        var levels = Levels(graph);
+        var apart = Enumerable.Range(0, count).Where(node => graph.Distances[node] < 0).ToList();
         int rows = Math.Max(8, (int)MathF.Ceiling(MathF.Sqrt(count)));
         var rank = new float[count];
         float left = 0f;

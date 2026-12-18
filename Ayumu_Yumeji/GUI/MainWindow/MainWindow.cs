@@ -91,9 +91,9 @@ internal sealed partial class MainWindow
         _work.KeepingMarks = _explorer.KeepingMarks;
 
         _bottomPanelHeight = settings.BottomPanelHeight;
-        _restoreTab = settings.ActiveTab;
-        int saved = Array.FindIndex(_tabs, tab => tab.Title == _restoreTab);
+        int saved = Array.FindIndex(_tabs, tab => tab.Title == settings.ActiveTab);
         if (saved >= 0) _activeTab = saved;
+        if (saved >= 0 || settings.ActiveTab == SettingsTab) _restoreTab = settings.ActiveTab;
         _settingsSection = settings.SettingsSection;
         _savedText = settings.ToToml();
 
@@ -671,7 +671,7 @@ internal sealed partial class MainWindow
         }
         Vector2 size = new(UI.ButtonWidth(StopLabel), ImGui.GetFrameHeight()), min = ImGui.GetCursorScreenPos(), mouse = ImGui.GetIO().MousePos;
         ImGui.Dummy(size);
-        bool over = mouse.X >= min.X && mouse.Y >= min.Y && mouse.X < min.X + size.X && mouse.Y < min.Y + size.Y;
+        bool over = UI.Inside(mouse, min, min + size);
         var front = ImGui.GetForegroundDrawList();
         front.AddRectFilled(min, min + size, ImGui.GetColorU32(over ? ImGuiCol.ButtonHovered : ImGuiCol.Button), style.FrameRounding);
         front.AddText(min + style.FramePadding, ImGui.GetColorU32(ImGuiCol.Text), StopLabel);

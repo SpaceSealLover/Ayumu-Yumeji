@@ -46,6 +46,19 @@ public static partial class CommandScript
     private static List<ScriptField> Fields(CommandDef def, int[] values, bool is2003, Database? database, int shift)
     {
         var meant = new Dictionary<int, (string Label, string Value)>();
+        foreach (var (param, index, label, value) in Meant(def, values, is2003, database))
+            if (!meant.TryGetValue(index, out var packed)) meant[index] = (label, value);
+            else if (param.Nibble >= 0) meant[index] = ($"{packed.Label}, {label}", $"{packed.Value}, {value}");
+        var fields = new List<ScriptField>();
+        for (int i = 0; i < values.Length; i++)
+            fields.Add(meant.TryGetValue(i, out var held)
+                ? new ScriptField((i + shift + 1).ToString(), held.Label, held.Value)
+                : new ScriptField((i + shift + 1).ToString(), "Not used here", values[i].ToString()));
+        return fields;
+    }
+
+    internal static IEnumerable<(ParamDef Param, int Index, string Label, string Value)> Meant(CommandDef def, int[] values, bool is2003, Database? database)
+    {
         string row = "";
         foreach (var param in def.Params)
         {
@@ -54,24 +67,12 @@ public static partial class CommandScript
             for (int part = 0; part < param.Span; part++)
             {
                 int index = param.At(values) + part, value = param.Span > 1 ? (index < values.Length ? values[index] : 0) : param.Read(values);
-                if (meant.TryGetValue(index, out var packed) && param.Nibble >= 0)
-                {
-                    var (label, held) = Described(param, row, Meaning(param, value, database));
-                    meant[index] = ($"{packed.Label}, {label}", $"{packed.Value}, {held}");
-                    continue;
-                }
-                if (meant.ContainsKey(index)) continue;
-                meant[index] = param.Span > 1
+                var (label, meaning) = param.Span > 1
                     ? ((param.Kind == ParamKind.Place ? ["Map", "X", "Y"] : (string[])["X", "Y"])[part], part == 0 && param.Kind == ParamKind.Place ? $"{value:0000}" : value.ToString())
                     : Described(param, row, Meaning(param, value, database));
+                yield return (param, index, label, meaning);
             }
         }
-        var fields = new List<ScriptField>();
-        for (int i = 0; i < values.Length; i++)
-            fields.Add(meant.TryGetValue(i, out var held)
-                ? new ScriptField((i + shift + 1).ToString(), held.Label, held.Value)
-                : new ScriptField((i + shift + 1).ToString(), "Not used here", values[i].ToString()));
-        return fields;
     }
 
     private static (string Label, string Value) Described(ParamDef param, string row, string meaning) =>

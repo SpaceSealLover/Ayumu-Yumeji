@@ -480,6 +480,8 @@ public sealed partial class Completion
 
         private int Top => owner._code.Db.Is2003 ? 99 : 50;
 
+        private bool Holds(Way way) => way.Atoms.TrueForAll(a => Holds(a.Branch, a.Want));
+
         private bool Holds(EventCommand branch, bool want) => new EventRun(owner._code, state).Holds(branch) == want;
 
         public bool Make(Entry entry)
@@ -526,7 +528,7 @@ public sealed partial class Completion
             for (int round = 0; round < 4; round++)
             {
                 if (Verify(entry)) return true;
-                var holding = ways.Where(w => w.Atoms.All(a => Holds(a.Branch, a.Want))).ToList();
+                var holding = ways.Where(Holds).ToList();
                 if (holding.Count == 0) return false;
                 foreach (var way in holding)
                     if (!way.Atoms.OrderBy(a => owner.Natural(owner.Describe(a.Branch, !a.Want)) ? 0 : 1).Any(a => Flip(a.Branch, a.Want))) return false;
@@ -667,10 +669,10 @@ public sealed partial class Completion
             }
             for (int round = 0; round < 8 && Open(entry); round++)
             {
-                var holding = ways.Where(w => w.Atoms.All(a => Holds(a.Branch, a.Want))).ToList();
+                var holding = ways.Where(Holds).ToList();
                 if (holding.Count == 0) return false;
                 foreach (var way in holding)
-                    if (way.Atoms.All(a => Holds(a.Branch, a.Want)) && !way.Atoms.OrderBy(Used).Any(a => Take(a.Branch, !a.Want)))
+                    if (Holds(way) && !way.Atoms.OrderBy(Used).Any(a => Take(a.Branch, !a.Want)))
                         return false;
             }
             return !Open(entry);

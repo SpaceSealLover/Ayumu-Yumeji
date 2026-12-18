@@ -14,6 +14,8 @@ public readonly record struct Slot(int Index, int Nibble = -1, int Shift = -1, i
 {
     private int Mask => (1 << Width * 4) - 1;
 
+    public int Bits => Nibble < 0 ? -1 : Mask << Nibble * 4;
+
     public int At(IReadOnlyList<int> args) => Index + (Shift >= 0 && Shift < args.Count ? args[Shift] : 0);
 
     public int Read(IReadOnlyList<int> args)
@@ -77,6 +79,8 @@ public sealed record ParamDef(int Index, string Label, ParamKind Kind, string[] 
     public bool IsMode => Kind == ParamKind.Choice && Choices.Length > 0 && Choices[0] is CommandForms.ConstantMode or CommandForms.TextMode;
 
     public Slot Slot => new(Index, Nibble, Shift, Width);
+
+    public int Bits => Mask == 0 ? Slot.Bits : Mask << Math.Max(0, Nibble) * 4;
 
     public int At(IReadOnlyList<int> args) => Slot.At(args);
 

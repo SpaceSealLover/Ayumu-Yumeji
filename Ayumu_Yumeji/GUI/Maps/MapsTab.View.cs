@@ -84,7 +84,7 @@ internal sealed partial class MapsTab
             ImGuiP.FocusItem();
         }
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(origin, origin + size, Rgba(12, 13, 17));
+        dl.AddRectFilled(origin, origin + size, GameArt.Back);
         if (_scene is not { } scene)
         {
             var padding = ImGui.GetStyle().WindowPadding;

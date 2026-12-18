@@ -33,32 +33,34 @@ public static class LineDiff
     private static List<DiffRow> Rows<T, TKind>(T[] left, T[] right, IEqualityComparer<T> same, Func<T, TKind> kind) where T : notnull where TKind : notnull
     {
         var rows = new List<DiffRow>();
-        int l = 0, r = 0;
-        int[] pairs = Pairs(left, right, same);
-        for (int at = 0; at <= left.Length; at++)
+        foreach (var (l, at, r, to, paired) in Stretches(left, right, same))
         {
-            bool end = at == left.Length;
-            if (!end && pairs[at] < 0) continue;
-            int to = end ? right.Length : pairs[at];
-            Between(rows, l, r, left[l..at].Select(kind).ToArray(), right[r..to].Select(kind).ToArray());
-            if (!end) rows.Add(new(at, to, DiffKind.Same));
-            (l, r) = (at + 1, to + 1);
+            Between(rows, l, r, [.. left[l..at].Select(kind)], [.. right[r..to].Select(kind)]);
+            if (paired) rows.Add(new(at, to, DiffKind.Same));
         }
         return rows;
     }
 
     private static void Between<TKind>(List<DiffRow> rows, int leftFrom, int rightFrom, TKind[] left, TKind[] right) where TKind : notnull
     {
-        int l = 0, r = 0;
-        int[] pairs = Pairs(left, right, EqualityComparer<TKind>.Default);
-        for (int at = 0; at <= left.Length; at++)
+        foreach (var (l, at, r, to, paired) in Stretches(left, right, EqualityComparer<TKind>.Default))
         {
-            bool end = at == left.Length;
-            if (!end && pairs[at] < 0) continue;
-            int to = end ? right.Length : pairs[at];
             for (int k = 0; k < Math.Max(at - l, to - r); k++)
                 rows.Add(new(l + k < at ? leftFrom + l + k : -1, r + k < to ? rightFrom + r + k : -1, DiffKind.Apart));
-            if (!end) rows.Add(new(leftFrom + at, rightFrom + to, DiffKind.Changed));
+            if (paired) rows.Add(new(leftFrom + at, rightFrom + to, DiffKind.Changed));
+        }
+    }
+
+    private static IEnumerable<(int Left, int LeftEnd, int Right, int RightEnd, bool Paired)> Stretches<T>(T[] left, T[] right, IEqualityComparer<T> same) where T : notnull
+    {
+        int l = 0, r = 0;
+        int[] pairs = Pairs(left, right, same);
+        for (int at = 0; at <= left.Length; at++)
+        {
+            bool paired = at < left.Length;
+            if (paired && pairs[at] < 0) continue;
+            int to = paired ? pairs[at] : right.Length;
+            yield return (l, at, r, to, paired);
             (l, r) = (at + 1, to + 1);
         }
     }

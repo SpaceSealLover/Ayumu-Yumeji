@@ -212,7 +212,6 @@ public static class GraphExport
 
     private const float NodeWide = MapArrangement.NodeWidth, NodeTall = MapArrangement.NodeHeight, Frame = 2f, Arrow = 10f, Lane = 5f;
     private const int NameLimit = 22;
-    private static readonly char[] Blanks = [' ', (char)0x3000];
     private const string Ground = "#0c0d11", LineColour = "#8c95a6", NameColour = "#d0d5de", EmptyColour = "#1a1c23";
 
     public static byte[] Svg(ExportGraph graph, IReadOnlyDictionary<int, Picture>? pictures = null)
@@ -403,19 +402,13 @@ public static class GraphExport
                 if (map.Faint) xml.WriteAttributeString("opacity", "0.3");
                 xml.WriteElementString("title", Clean($"{map.Id:0000} {map.Name}".TrimEnd()));
                 xml.WriteStartElement("rect");
-                xml.WriteAttributeString("x", Number(map.X - half[i].X));
-                xml.WriteAttributeString("y", Number(map.Y - half[i].Y));
-                xml.WriteAttributeString("width", Number(half[i].X * 2f));
-                xml.WriteAttributeString("height", Number(half[i].Y * 2f));
+                Box(xml, map.X, map.Y, half[i].X, half[i].Y, 0f);
                 xml.WriteAttributeString("fill", Colour(map.Colour));
                 xml.WriteEndElement();
                 if (pictures != null && pictures.TryGetValue(map.Id, out var picture) && picture.Width > 0 && picture.Height > 0)
                 {
                     xml.WriteStartElement("image");
-                    xml.WriteAttributeString("x", Number(map.X - half[i].X + Frame));
-                    xml.WriteAttributeString("y", Number(map.Y - half[i].Y + Frame));
-                    xml.WriteAttributeString("width", Number(half[i].X * 2f - Frame * 2f));
-                    xml.WriteAttributeString("height", Number(half[i].Y * 2f - Frame * 2f));
+                    Box(xml, map.X, map.Y, half[i].X, half[i].Y, Frame);
                     xml.WriteAttributeString("preserveAspectRatio", "none");
                     xml.WriteAttributeString("xlink", "href", xlink, "data:image/png;base64," + Convert.ToBase64String(PngWriter.Encode(picture.Pixels, picture.Width, picture.Height)));
                     xml.WriteEndElement();
@@ -423,10 +416,7 @@ public static class GraphExport
                 else
                 {
                     xml.WriteStartElement("rect");
-                    xml.WriteAttributeString("x", Number(map.X - half[i].X + Frame));
-                    xml.WriteAttributeString("y", Number(map.Y - half[i].Y + Frame));
-                    xml.WriteAttributeString("width", Number(half[i].X * 2f - Frame * 2f));
-                    xml.WriteAttributeString("height", Number(half[i].Y * 2f - Frame * 2f));
+                    Box(xml, map.X, map.Y, half[i].X, half[i].Y, Frame);
                     xml.WriteAttributeString("fill", EmptyColour);
                     xml.WriteEndElement();
                 }
@@ -499,6 +489,14 @@ public static class GraphExport
         return stream.ToArray();
     }
 
+    private static void Box(XmlWriter xml, float x, float y, float halfWide, float halfHigh, float inset)
+    {
+        xml.WriteAttributeString("x", Number(x - halfWide + inset));
+        xml.WriteAttributeString("y", Number(y - halfHigh + inset));
+        xml.WriteAttributeString("width", Number(halfWide * 2f - inset * 2f));
+        xml.WriteAttributeString("height", Number(halfHigh * 2f - inset * 2f));
+    }
+
     private static List<string> Wrap(string text)
     {
         int total = 0;
@@ -506,10 +504,7 @@ public static class GraphExport
         if (total <= NameLimit) return [text];
         int fits = 0, used = 0;
         while (fits < text.Length && used + GameText.Width(text[fits]) <= NameLimit) used += GameText.Width(text[fits++]);
-        if (fits > 1 && char.IsHighSurrogate(text[fits - 1])) fits--;
-        int blank = text.LastIndexOfAny(Blanks, fits - 1);
-        if (blank >= fits / 2 && blank > 0) fits = blank;
-        string first = text[..fits].TrimEnd(Blanks), rest = text[fits..].TrimStart(Blanks);
+        var (first, rest) = Words.Broken(text, fits);
         used = 0;
         for (int i = 0; i < rest.Length; i++) used += GameText.Width(rest[i]);
         if (used > NameLimit)
@@ -518,7 +513,7 @@ public static class GraphExport
             used = 0;
             while (keep < rest.Length && used + GameText.Width(rest[keep]) <= NameLimit - 3) used += GameText.Width(rest[keep++]);
             if (keep > 0 && char.IsHighSurrogate(rest[keep - 1])) keep--;
-            rest = rest[..keep].TrimEnd(Blanks) + "...";
+            rest = rest[..keep].TrimEnd(Words.Blanks) + "...";
         }
         return rest.Length == 0 ? [first] : [first, rest];
     }

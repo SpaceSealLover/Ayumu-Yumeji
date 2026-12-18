@@ -392,9 +392,7 @@ internal sealed partial class TranslationTab(Workspace work) : ITab
         Pick("##tr_show", ref work.Settings.TranslationShow, ShowNames, ShowKeys, ComboWidth(ShowNames));
         bar.Place(Glyphs.Width("Save file", Glyph.Save));
         ImGui.BeginDisabled(!po.Dirty || work.ReadOnly);
-        var io = ImGui.GetIO();
-        bool keySave = io.KeyCtrl && !io.WantTextInput && ImGui.IsKeyPressed(ImGuiKey.S, false) && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
-        if (Glyphs.Button("Save file", Glyph.Save, filled: true) || keySave && po.Dirty) Save(po);
+        if (Glyphs.Button("Save file", Glyph.Save, filled: true) || SavePressed() && po.Dirty) Save(po);
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             WrappedTooltip(work.ReadOnly ? "The game is open read-only." : "Saves this file's changed entries. The original file is kept as .bak.");

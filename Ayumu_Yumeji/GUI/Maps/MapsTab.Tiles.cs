@@ -61,9 +61,20 @@ internal sealed partial class MapsTab
         return brush.Tiles[i + j * brush.Width];
     }
 
+    private static void DrawPalette(ImDrawListPtr dl, Texture palette, Vector2 origin, Vector2 size)
+    {
+        dl.AddRectFilled(origin, origin + size, GameArt.Back);
+        Sampling.Pixel(dl);
+        dl.AddImage(palette.Ref, origin, origin + size);
+        Sampling.Smooth(dl);
+    }
+
+    private static (int Left, int Top, int Right, int Bottom) Between((int X, int Y) from, (int X, int Y) to) =>
+        (Math.Min(from.X, to.X), Math.Min(from.Y, to.Y), Math.Max(from.X, to.X), Math.Max(from.Y, to.Y));
+
     private void FillRectangle(Map map, (int X, int Y) from, (int X, int Y) to, bool exact)
     {
-        int x0 = Math.Min(from.X, to.X), x1 = Math.Max(from.X, to.X), y0 = Math.Min(from.Y, to.Y), y1 = Math.Max(from.Y, to.Y);
+        var (x0, y0, x1, y1) = Between(from, to);
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) SetTile(map, x, y, BrushAt(x, y));
         if (!exact) Join(map, x0, y0, x1, y1);
@@ -71,7 +82,7 @@ internal sealed partial class MapsTab
 
     private void FillOval(Map map, (int X, int Y) from, (int X, int Y) to, bool exact)
     {
-        int x0 = Math.Min(from.X, to.X), x1 = Math.Max(from.X, to.X), y0 = Math.Min(from.Y, to.Y), y1 = Math.Max(from.Y, to.Y);
+        var (x0, y0, x1, y1) = Between(from, to);
         var rows = Oval(x1 - x0 + 1, y1 - y0 + 1);
         for (int j = 0; j < rows.Length; j++)
             for (int x = x0 + rows[j].First; x <= x0 + rows[j].Last; x++) SetTile(map, x, y0 + j, BrushAt(x, y0 + j));
@@ -243,7 +254,7 @@ internal sealed partial class MapsTab
         var brush = Current;
         (int X, int Y)? from = _stroking ? _strokeStart : stretchedFrom;
         (int x0, int y0, int x1, int y1) = from is { } start && _tool is Tool.Rectangle or Tool.Oval
-            ? (Math.Min(start.X, at.X), Math.Min(start.Y, at.Y), Math.Max(start.X, at.X), Math.Max(start.Y, at.Y))
+            ? Between(start, at)
             : _tool == Tool.Pencil && !Scattered ? (at.X, at.Y, at.X + brush.Width - 1, at.Y + brush.Height - 1)
             : (at.X, at.Y, at.X, at.Y);
         Vector2 min = topLeft + new Vector2(x0, y0) * tile, max = topLeft + new Vector2(x1 + 1, y1 + 1) * tile;
@@ -281,10 +292,7 @@ internal sealed partial class MapsTab
         ImGui.InvisibleButton("##palette", size, ImGuiButtonFlags.EnableNav);
         bool keys = _paletteCursor.Update(MapScene.PaletteColumns, palette.Height / TileSet.Size, GridCursor.Shift.Stretches);
         var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(origin, origin + size, Rgba(12, 13, 17));
-        Sampling.Pixel(dl);
-        dl.AddImage(palette.Ref, origin, origin + size);
-        Sampling.Smooth(dl);
+        DrawPalette(dl, palette, origin, size);
 
         int count = upper ? TileId.UpperCount : TileId.LowerKinds, rows = palette.Height / TileSet.Size;
         var mouse = ImGui.GetIO().MousePos;
@@ -337,7 +345,7 @@ internal sealed partial class MapsTab
     {
         bool block = upper || (Math.Min(from.Y, to.Y) * MapScene.PaletteColumns + Math.Min(from.X, to.X)) >= 18;
         if (!block) to = from;
-        int x0 = Math.Min(from.X, to.X), x1 = Math.Max(from.X, to.X), y0 = Math.Min(from.Y, to.Y), y1 = Math.Max(from.Y, to.Y);
+        var (x0, y0, x1, y1) = Between(from, to);
         var tiles = new ushort[(x1 - x0 + 1) * (y1 - y0 + 1)];
         for (int y = y0; y <= y1; y++)
             for (int x = x0; x <= x1; x++) tiles[x - x0 + (y - y0) * (x1 - x0 + 1)] = TileAt(upper, count, (x, y));

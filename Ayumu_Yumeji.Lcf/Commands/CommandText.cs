@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using static Ayumu_Yumeji.Lcf.Words;
 
 namespace Ayumu_Yumeji.Lcf;
 
@@ -100,8 +101,6 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
 
     public string Node(int map) => $"{map:0000}:{TreeName(map)}";
 
-    private static string At(string[] names, int index) => index >= 0 && index < names.Length ? names[index] : index.ToString();
-
     public static string EventName(int id) => id switch
     {
         10001 => "Player", 10002 => "Boat", 10003 => "Ship", 10004 => "Airship", 10005 => "This event", _ => $"EV{id:0000}",
@@ -147,8 +146,8 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         }
         if (c.Args.Length > 29)
         {
-            if (A(27) != 7) parts.Add("On map, " + At(MapLayers, A(27)));
-            if (A(28) != 0) parts.Add("During battle, " + At(BattleLayers, A(28)));
+            if (A(27) != 7) parts.Add("On map, " + Named(MapLayers, A(27)));
+            if (A(28) != 0) parts.Add("During battle, " + Named(BattleLayers, A(28)));
             int normal = CommandForms.Of(Cmd.ShowPicture, true)!.Absent(c.Args, 29);
             foreach (var (bit, changed) in PictureFlags)
                 if (((A(29) ^ normal) & bit) != 0) parts.Add(changed);
@@ -160,8 +159,8 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
     {
         int A(int i) => c.Arg(i);
         var parts = new List<string>();
-        if (A(1) >> 8 != 0) parts.Add("Origin " + At(CommandForms.Origins.Split(';'), A(1) >> 8));
-        if ((A(flagsAt) >> 8 & 3) != 0) parts.Add(At(["Normal", "Multiply", "Add", "Overlay"], A(flagsAt) >> 8 & 3));
+        if (A(1) >> 8 != 0) parts.Add("Origin " + Named(CommandForms.Origins.Split(';'), A(1) >> 8));
+        if ((A(flagsAt) >> 8 & 3) != 0) parts.Add(Named(["Normal", "Multiply", "Add", "Overlay"], A(flagsAt) >> 8 & 3));
         if ((A(flagsAt) >> 12 & 1) != 0) parts.Add("Flip horizontally");
         if ((A(flagsAt) >> 12 & 2) != 0) parts.Add("Flip vertically");
         return parts.Count == 0 ? "" : ", " + string.Join(", ", parts);
@@ -182,6 +181,29 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         var lines = new string[commands.Length];
         for (int i = 0; i < commands.Length; i++) lines[i] = Describe(commands[i], shown[i] ?? commands[i].Text(encoding));
         return lines;
+    }
+
+    public string Unsaid(EventCommand said, EventCommand mine, EventCommand other)
+    {
+        string text = said.Text(encoding), line = Describe(said, text);
+        var parts = new List<string>();
+        var (meant, whole) = (new HashSet<int>(), new HashSet<int>());
+        if (CommandForms.Of(said.Code, db.Is2003) is { } def)
+            foreach (var (param, index, label, value) in CommandScript.Meant(def, said.Args, db.Is2003, db))
+            {
+                meant.Add(index);
+                int bits = param.Bits, here = mine.Arg(index) & bits, there = other.Arg(index) & bits;
+                if (bits == -1 && !whole.Add(index) || index >= said.Args.Length || !param.Used(other.Args)) continue;
+                if (param.Kind == ParamKind.Flag ? here != 0 == (there != 0) : here == there) continue;
+                int[] args = [.. said.Args];
+                args[index] = args[index] & ~bits | there;
+                if (Describe(new EventCommand(said.Code, said.Indent, said.RawText, args), text) == line)
+                    parts.Add(param.Kind == ParamKind.Flag ? $"{label}: {value}" : $"{label} {value.Replace(" %", "%")}");
+            }
+        if (parts.Count == 0 && Describe(mine, mine.Text(encoding)) == Describe(other, other.Text(encoding)))
+            for (int i = 0; i < said.Args.Length; i++)
+                if (i >= other.Args.Length || mine.Arg(i) != other.Args[i]) parts.Add($"Number {i + 1}{(meant.Contains(i) ? "" : ", not used here")}: {said.Args[i]}");
+        return string.Concat(parts.Select(part => ", " + part));
     }
 
     public static bool Translatable(int code) =>
@@ -256,7 +278,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.Script: return Results(c) is { Length: > 0 } results ? Line($"{s}, Results: {results}") : Line(s);
             case Cmd.CommentLine or Cmd.MessageLine or Cmd.ScriptLine: return ": " + s;
             case Cmd.MessageOptions:
-                return Line($"{(A(0) == 0 ? "Normal" : "Transparent")}, {At(["Top", "Middle", "Bottom"], A(1))}");
+                return Line($"{(A(0) == 0 ? "Normal" : "Transparent")}, {Named(["Top", "Middle", "Bottom"], A(1))}");
             case Cmd.ChangeFace: return Line(s.Length == 0 ? "Erase" : $"{Graphic(s, A(0))}, {(A(1) == 0 ? "Left" : "Right")}" + (A(2) != 0 ? ", Flip horizontally" : ""));
             case Cmd.ShowChoice: return Line(s);
             case Cmd.ChoiceCase: return c.Arg(0) == 4 && s.Length == 0 ? "When cancel" : $"When [{s}]";
@@ -271,7 +293,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
                     1 => $"[{A(1):0000}..{A(2):0000}]",
                     _ => "Variable " + Variable(A(1)),
                 };
-                return Line($"{what} {At(["= ON", "= OFF", "Toggle ON/OFF"], A(3))}");
+                return Line($"{what} {Named(["= ON", "= OFF", "Toggle ON/OFF"], A(3))}");
             }
             case Cmd.Variable:
             {
@@ -283,7 +305,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
                     3 => $"[Variable ID {Variable(A(1))}..{Variable(A(2))}]",
                     _ => Expression(p, A(1) + 1, A(A(1)), false),
                 };
-                return Line($"{what} {At(Operators, A(3))} {VariableOperand(c)}");
+                return Line($"{what} {Named(Operators, A(3))} {VariableOperand(c)}");
             }
             case Cmd.Timer:
                 return Line((A(5) != 0 ? "Timer 2, " : "") + A(0) switch
@@ -296,11 +318,11 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.Item: return Line($"{(A(1) == 0 ? Item(A(2)) : "Variable " + Variable(A(2)))} {Sign(A(0))} {Operand(A(3), A(4))}");
             case Cmd.Party: return Line($"{(A(0) == 0 ? "Add" : "Remove")} {(A(1) == 0 ? Actor(A(2)) : "Variable " + Variable(A(2)))}");
             case Cmd.Exp or Cmd.Level or Cmd.Hp or Cmd.Sp: return Line($"{Who(c)}, {Sign(A(2))} {Operand(A(3), A(4))}");
-            case Cmd.Parameters: return Line($"{Who(c)}, {At(Parameters, A(3))} {Sign(A(2))} {Operand(A(4), A(5))}");
+            case Cmd.Parameters: return Line($"{Who(c)}, {Named(Parameters, A(3))} {Sign(A(2))} {Operand(A(4), A(5))}");
             case Cmd.Skills: return Line($"{Who(c)}, {(A(2) == 0 ? "Learn" : "Forget")} {(A(3) == 0 ? Skill(A(4)) : "Variable " + Variable(A(4)))}");
             case Cmd.Equipment:
                 return Line(A(2) == 0 ? $"{Who(c)}, Change {(A(3) == 0 ? Item(A(4)) : "Variable " + Variable(A(4)))}"
-                                      : $"{Who(c)}, Remove {At(RemoveTypes, A(3))}");
+                                      : $"{Who(c)}, Remove {Named(RemoveTypes, A(3))}");
             case Cmd.Condition: return Line($"{Who(c)}, {(A(2) == 0 ? "Add" : "Remove")} {Record(DbSections.States, A(3))}");
             case Cmd.FullHeal: return Line(Who(c));
             case Cmd.SimulatedAttack: return Line($"{Who(c)}, Attack {A(2)}, Defense {A(3)}%, Mind {A(4)}%, Variance {A(5)}");
@@ -308,11 +330,11 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.HeroName or Cmd.HeroTitle: return Line($"{Actor(A(0))}, {s}");
             case Cmd.HeroSprite: return Line($"{Actor(A(0))}, {Graphic(s, A(1))}" + (A(2) != 0 ? ", Transparent" : ""));
             case Cmd.HeroFace: return Line($"{Actor(A(0))}, {Graphic(s, A(1))}");
-            case Cmd.VehicleGraphic: return Line($"{At(Vehicles, A(0))}, {Graphic(s, A(1))}");
-            case Cmd.SystemBgm: return Line($"{At(SystemBgms, A(0))}, {s}");
-            case Cmd.SystemSe: return Line($"{At(SystemSes, A(0))}, {s}");
+            case Cmd.VehicleGraphic: return Line($"{Named(Vehicles, A(0))}, {Graphic(s, A(1))}");
+            case Cmd.SystemBgm: return Line($"{Named(SystemBgms, A(0))}, {s}");
+            case Cmd.SystemSe: return Line($"{Named(SystemSes, A(0))}, {s}");
             case Cmd.SystemGraphic: return Line(File(s));
-            case Cmd.ScreenTransition: return Line($"{At(TransitionTypes, A(0))}, {Blocks(At(A(0) % 2 == 0 ? Hides : Shows, A(1)))}");
+            case Cmd.ScreenTransition: return Line($"{Named(TransitionTypes, A(0))}, {Blocks(Named(A(0) % 2 == 0 ? Hides : Shows, A(1)))}");
             case Cmd.EnterHeroName: return Line(Actor(A(0)));
 
             case Cmd.EnemyEncounter: return Line(A(0) == 0 ? Record(DbSections.Troops, A(1)) : "Variable " + Variable(A(1)));
@@ -321,7 +343,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.BattleDefeat: return "If defeated";
             case Cmd.BattleEnd or Cmd.ShopEnd or Cmd.InnEnd or Cmd.EndBranch or Cmd.BattleEndBranch: return "Branch end";
             case Cmd.OpenShop:
-                return Line(At(["Normal", "Buy only", "Sell only"], A(0)) + string.Concat(p.Skip(4).Select(item => ", " + Item(item))));
+                return Line(Named(["Normal", "Buy only", "Sell only"], A(0)) + string.Concat(p.Skip(4).Select(item => ", " + Item(item))));
             case Cmd.ShopTransaction: return "Transaction";
             case Cmd.ShopNoTransaction: return "No transaction";
             case Cmd.ShowInn: return Line($"Cost {A(1)}");
@@ -332,14 +354,14 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.MemorizeLocation or Cmd.RecallLocation: return Line($"{Variable(A(0))}, {Variable(A(1))}, {Variable(A(2))}");
             case Cmd.EnterExitVehicle: return name;
             case Cmd.SetVehicleLocation:
-                return Line($"{(A(0) == -1 ? "Player" : At(Vehicles, A(0)))}, " +
+                return Line($"{(A(0) == -1 ? "Player" : Named(Vehicles, A(0)))}, " +
                             (A(1) == 0 ? Place(A(2), A(3), A(4)) : $"Variable {Variable(A(2))}, {Variable(A(3))}, {Variable(A(4))}"));
             case Cmd.SetEventLocation: return Line($"{EventName(A(0))}, {Coordinates(A(1), A(2), A(3))}");
             case Cmd.SwapEventLocations: return Line($"{EventName(A(0))}, {EventName(A(1))}");
             case Cmd.StoreTerrainId or Cmd.StoreEventId: return Line($"{Coordinates(A(0), A(1), A(2))}, {Variable(A(3))}");
 
-            case Cmd.EraseScreen: return Line(A(0) < 0 ? "Default" : Blocks(At(Hides, A(0))));
-            case Cmd.ShowScreen: return Line(A(0) < 0 ? "Default" : Blocks(At(Shows, A(0))));
+            case Cmd.EraseScreen: return Line(A(0) < 0 ? "Default" : Blocks(Named(Hides, A(0))));
+            case Cmd.ShowScreen: return Line(A(0) < 0 ? "Default" : Blocks(Named(Shows, A(0))));
             case Cmd.TintScreen: return Line($"(R{A(0)},G{A(1)},B{A(2)},S{A(3)}), {Seconds(A(4))}{Wait(A(5))}");
             case Cmd.FlashScreen: return Line($"(R{A(0)},G{A(1)},B{A(2)},V{A(3)}), {Seconds(A(4))}{Wait(A(5))}");
             case Cmd.ShakeScreen: return Line($"Power {A(0)}, Speed {A(1)}, {Seconds(A(2))}{Wait(A(3))}");
@@ -348,10 +370,10 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
                 {
                     0 => "Fix",
                     1 => "Unfix",
-                    2 => $"{At(EventPage.DirectionNames, A(1))} {A(2)}, Speed {A(3)}{Wait(A(4))}",
+                    2 => $"{Named(EventPage.DirectionNames, A(1))} {A(2)}, Speed {A(3)}{Wait(A(4))}",
                     _ => $"Return to origin, Speed {A(3)}{Wait(A(4))}",
                 });
-            case Cmd.Weather: return Line(At(Weathers, A(0)) + (A(0) != 0 ? ", " + At(Powers, A(1)) : ""));
+            case Cmd.Weather: return Line(Named(Weathers, A(0)) + (A(0) != 0 ? ", " + Named(Powers, A(1)) : ""));
             case Cmd.ShowPicture:
                 return Line($"{Valued(A(17) & 15, A(0))}, {((A(17) >> 8 & 15) == 0 ? File(s) : StringSide(A(17) >> 8 & 15, A(30), s))}, " +
                             $"{Coordinates(A(1) & 255, A(2), A(3))}, Zoom {Percent(A(20) & 15, A(5))}, " +
@@ -372,7 +394,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             case Cmd.BattleAnimation: return Line($"{Record(DbSections.Animations, A(0))}, {EventName(A(1))}{Wait(A(2))}");
             case Cmd.HeroTransparency: return Line(A(0) == 0 ? "Transparency ON" : "Transparency OFF");
             case Cmd.FlashSprite: return Line($"{EventName(A(0))}, (R{A(1)},G{A(2)},B{A(3)},V{A(4)}), {Seconds(A(5))}{Wait(A(6))}");
-            case Cmd.MoveEvent: return Line($"{EventName(A(0))}, {RouteText(p)}");
+            case Cmd.MoveEvent: return Line($"{EventName(A(0))}, {RouteText(MoveRoute.StepsFromArgs(p, 4, encoding))}");
             case Cmd.ProceedWithMovement or Cmd.HaltAllMovement: return name;
             case Cmd.Wait: return p.Length > 1 && A(1) != 0 ? Line("Key input") : Line(Seconds(A(0)));
 
@@ -478,7 +500,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         0 => "Switch " + Switch(result.Id),
         2 => "Variable " + Variable(result.Id),
         4 => "String " + Record(DbSections.StringVariables, result.Id),
-        1 or 3 or 5 => $"{At(CommandForms.ResultNames, result.Type)} {Variable(result.Id)}",
+        1 or 3 or 5 => $"{Named(CommandForms.ResultNames, result.Type)} {Variable(result.Id)}",
         _ => $"{result.Type} {result.Id}",
     }));
 
@@ -497,7 +519,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
 
     private string Shown(ParamDef param, int value) => param.Kind switch
     {
-        ParamKind.Choice or ParamKind.Options => At(param.Choices, value - param.First),
+        ParamKind.Choice or ParamKind.Options => Named(param.Choices, value - param.First),
         _ when param.Zero.Length > 0 && value == param.ZeroIs && param.Kind != ParamKind.Actor => "(none)",
         ParamKind.CommonEvent => Record(DbSections.CommonEvents, value),
         ParamKind.Tileset => Record(DbSections.Tilesets, value),
@@ -519,8 +541,8 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             1 => First() + " times",
             2 => $"Count up from {First()} to {Second()}",
             3 => $"Count down from {First()} to {Second()}",
-            4 => $"While {First()} {At(Compares, A(1) >> 8)} {Second()}",
-            5 => $"Do while {First()} {At(Compares, A(1) >> 8)} {Second()}",
+            4 => $"While {First()} {Named(Compares, A(1) >> 8)} {Second()}",
+            5 => $"Do while {First()} {Named(Compares, A(1) >> 8)} {Second()}",
             _ => "",
         };
         return A(4) > 0 ? $"{text}, Store count in variable {Variable(A(4))}" : text;
@@ -556,11 +578,11 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             2 => "Variable ID " + Variable(A(5)),
             3 => $"Random [{Part(7, 0, 5)}..{Part(7, 1, 6)}]",
             4 => $"Item {Picked(A(7), A(5), Item)} {(A(6) == 0 ? "in inventory" : "equipped")}",
-            5 => $"Actor {Picked(A(7), A(5), Actor)}'s {At(ActorFields, A(6))}",
-            6 => $"{Picked(A(7), A(5), EventName)}'s {At(EventFields, A(6))}",
-            7 => At(db.Is2003 ? OtherFields2003 : OtherFields, A(5)),
-            8 => $"Enemy {Picked(A(7), A(5) + 1, id => id.ToString())}'s {At(EnemyFields, A(6))}",
-            9 => $"Party member {Valued(A(7), A(5))}'s {At(ActorFields, A(6))}",
+            5 => $"Actor {Picked(A(7), A(5), Actor)}'s {Named(ActorFields, A(6))}",
+            6 => $"{Picked(A(7), A(5), EventName)}'s {Named(EventFields, A(6))}",
+            7 => Named(db.Is2003 ? OtherFields2003 : OtherFields, A(5)),
+            8 => $"Enemy {Picked(A(7), A(5) + 1, id => id.ToString())}'s {Named(EnemyFields, A(6))}",
+            9 => $"Party member {Valued(A(7), A(5))}'s {Named(ActorFields, A(6))}",
             10 => A(6) == 0 ? "Switch " + Switch(A(5)) : "Switch ID " + Variable(A(5)),
             11 => $"pow({Part(7, 0, 5)}, {Part(7, 1, 6)})",
             12 => $"sqrt({Part(7, 0, 5)}) x {A(6)}",
@@ -570,8 +592,8 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
             16 => $"min({Part(7, 0, 5)}, {Part(7, 1, 6)})",
             17 => $"max({Part(7, 0, 5)}, {Part(7, 1, 6)})",
             18 => $"abs({Part(6, 0, 5)})",
-            19 => $"{Part(8, 0, 6)} {At(BinarySigns, A(5) - 1)} {Part(8, 1, 7)}",
-            20 => $"{Part(10, 0, 6)} {At(Compares, A(5))} {Part(10, 1, 7)} ? {Part(10, 2, 8)} : {Part(10, 3, 9)}",
+            19 => $"{Part(8, 0, 6)} {Named(BinarySigns, A(5) - 1)} {Part(8, 1, 7)}",
+            20 => $"{Part(10, 0, 6)} {Named(Compares, A(5))} {Part(10, 1, 7)} ? {Part(10, 2, 8)} : {Part(10, 3, 9)}",
             21 => Expression(c.Args, 6, A(5), false),
             22 => $"lerp({Part(5, 0, 6)}, {Part(5, 1, 7)}, {Part(5, 2, 8)}, {Part(5, 3, 9)})",
             23 => $"sum({Part(5, 0, 6)}, {Part(5, 1, 7)})",
@@ -587,7 +609,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         switch (A(0))
         {
             case 0: return $"Switch {Switch(A(1))} is {(A(2) == 0 ? "ON" : "OFF")}";
-            case 1: return $"Variable {Variable(A(1))} {At(Compares, A(4))} {Valued(A(2), A(3))}";
+            case 1: return $"Variable {Variable(A(1))} {Named(Compares, A(4))} {Valued(A(2), A(3))}";
             case 2 or 10: return $"{(A(0) == 10 ? "Timer 2" : db.Is2003 ? "Timer 1" : "Timer")} {Minutes(A(1))} {(A(2) == 0 ? "or more" : "or less")}";
             case 3: return $"Money {A(1)} {(A(2) == 0 ? "or more" : "or less")}";
             case 4: return $"Item {Picked(A(3), A(1), Item)} is {(A(2) == 0 ? "in inventory" : "not in inventory")}";
@@ -606,15 +628,15 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
                     _ => $"{who}, {A(2)}, {A(3)}",
                 };
             }
-            case 6: return A(4) == 1 ? $"{Picked(A(3), A(1), EventName)} exists" : $"{Picked(A(3), A(1), EventName)} is facing {At(EventPage.DirectionNames, A(2))}";
-            case 7: return $"{At(Vehicles, A(1))} is driven";
+            case 6: return A(4) == 1 ? $"{Picked(A(3), A(1), EventName)} exists" : $"{Picked(A(3), A(1), EventName)} is facing {Named(EventPage.DirectionNames, A(2))}";
+            case 7: return $"{Named(Vehicles, A(1))} is driven";
             case 8: return "Event was triggered by decision key";
             case 9: return "Current BGM has completed a loop";
-            case 11: return At(Others, A(1));
-            case 12: return At(SystemChecks, A(1));
+            case 11: return Named(Others, A(1));
+            case 12: return Named(SystemChecks, A(1));
             case 13: return $"Switch ID {Variable(A(1))} is {(A(2) == 0 ? "ON" : "OFF")}";
-            case 14: return $"Variable ID {Variable(A(1))} {At(Compares, A(4))} {Valued(A(2), A(3))}";
-            case 15: return $"{StringSide((A(1) & 15) + 1, A(2), "")} {At(StringChecks, A(4) & 3)} {StringSide(A(1) >> 4 & 15, A(3), s)}";
+            case 14: return $"Variable ID {Variable(A(1))} {Named(Compares, A(4))} {Valued(A(2), A(3))}";
+            case 15: return $"{StringSide((A(1) & 15) + 1, A(2), "")} {Named(StringChecks, A(4) & 3)} {StringSide(A(1) >> 4 & 15, A(3), s)}";
             case 16: return Expression(c.Args, 6, c.Args.Length - 6, false);
             default: return string.Join(", ", c.Args.Take(5));
         }
@@ -626,7 +648,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         return A(0) switch
         {
             0 => $"Switch {Switch(A(1))} is {(A(2) == 0 ? "ON" : "OFF")}",
-            1 => $"Variable {Variable(A(1))} {At(Compares, A(4))} {Operand(A(2), A(3))}",
+            1 => $"Variable {Variable(A(1))} {Named(Compares, A(4))} {Operand(A(2), A(3))}",
             2 => $"Actor {Actor(A(1))} can move",
             3 => $"Enemy {A(1) + 1} can move",
             4 => $"Enemy {A(1) + 1} is the target",
@@ -635,19 +657,19 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         };
     }
 
-    private string RouteText(int[] p)
+    public static string RouteText(IEnumerable<MoveStep> steps)
     {
-        var steps = new List<(string Step, int Times)>();
-        foreach (var step in MoveRoute.StepsFromArgs(p, 4, encoding))
+        var said = new List<(string Step, int Times)>();
+        foreach (var step in steps)
         {
             string text = StepText(step);
-            if (steps.Count > 0 && steps[^1].Step == text) steps[^1] = (text, steps[^1].Times + 1);
-            else steps.Add((text, 1));
+            if (said.Count > 0 && said[^1].Step == text) said[^1] = (text, said[^1].Times + 1);
+            else said.Add((text, 1));
         }
-        return string.Join(", ", steps.Select(s => s.Times == 1 ? s.Step : $"{s.Step} x{s.Times}"));
+        return string.Join(", ", said.Select(s => s.Times == 1 ? s.Step : $"{s.Step} x{s.Times}"));
     }
 
-    public string StepText(MoveStep step) => step.Code switch
+    private static string StepText(MoveStep step) => step.Code switch
     {
         MoveStep.SwitchOn or MoveStep.SwitchOff => $"{MoveRoute.StepName(step.Code)}: {step.A:0000}",
         MoveStep.ChangeGraphic => $"{MoveRoute.StepName(step.Code)}: {Graphic(step.Text, step.A)}",
@@ -661,7 +683,7 @@ public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Tr
         if ((c.Flags & Lcf.PageCondition.UsesSwitchA) != 0) parts.Add($"Switch {Switch(c.SwitchA)} is ON");
         if ((c.Flags & Lcf.PageCondition.UsesSwitchB) != 0) parts.Add($"Switch {Switch(c.SwitchB)} is ON");
         if ((c.Flags & Lcf.PageCondition.UsesVariable) != 0)
-            parts.Add(db.Is2003 ? $"Variable {Variable(c.Variable)} {At(Compares, c.Operator)} {c.Value}" : $"Variable {Variable(c.Variable)} is {c.Value} or above");
+            parts.Add(db.Is2003 ? $"Variable {Variable(c.Variable)} {Named(Compares, c.Operator)} {c.Value}" : $"Variable {Variable(c.Variable)} is {c.Value} or above");
         if ((c.Flags & Lcf.PageCondition.UsesItem) != 0) parts.Add($"Item {Item(c.Item)} exists");
         if ((c.Flags & Lcf.PageCondition.UsesActor) != 0) parts.Add($"Actor {Actor(c.Actor)} exists");
         if ((c.Flags & Lcf.PageCondition.UsesTimer) != 0) parts.Add($"{(db.Is2003 ? "Timer 1" : "Timer")} {Minutes(c.Timer)} or less");

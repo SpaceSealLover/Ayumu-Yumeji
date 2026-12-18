@@ -842,10 +842,10 @@ internal sealed partial class ExplorerTab
         ImGui.SeparatorText(colour == "distance" ? "Colour: distance from the Start/Center" : "Colour: map tree folder");
         if (colour == "distance")
         {
-            if (graph.Reached < graph.Count) Swatch(dl, _unreached, side, gap, "Not reached from the Start/Center");
+            if (graph.Reached < graph.Count) Coloured(_unreached, "Not reached from the Start/Center");
             if (graph.Farthest == 0)
             {
-                if (graph.Center >= 0) Swatch(dl, Shade(0f), side, gap, "The Start/Center");
+                if (graph.Center >= 0) Coloured(Shade(0f), "The Start/Center");
                 return;
             }
             string far = graph.Farthest.ToString();
@@ -862,16 +862,13 @@ internal sealed partial class ExplorerTab
             ImGui.TextUnformatted(far);
             return;
         }
-        foreach (var (folder, maps, color) in _folders) Swatch(dl, color, side, gap, $"{work.MapName(game.Tree.Name(folder))}  ({Words.Counted(maps, "map")})");
-        if (_otherMaps > 0) Swatch(dl, Apart, side, gap, _folders.Count == 0 ? "No folder holds more than one map" : $"{Words.Counted(_otherFolders, "other folder")}  ({Words.Counted(_otherMaps, "map")})");
+        foreach (var (folder, maps, color) in _folders) Coloured(color, $"{work.MapName(game.Tree.Name(folder))}  ({Words.Counted(maps, "map")})");
+        if (_otherMaps > 0) Coloured(Apart, _folders.Count == 0 ? "No folder holds more than one map" : $"{Words.Counted(_otherFolders, "other folder")}  ({Words.Counted(_otherMaps, "map")})");
     }
 
-    private static void Swatch(ImDrawListPtr dl, uint color, float side, float gap, string text)
+    private static void Coloured(uint color, string text)
     {
-        Vector2 at = ImGui.GetCursorScreenPos();
-        ImGui.Dummy(new Vector2(side, side));
-        dl.AddRectFilled(at + new Vector2(2f), at + new Vector2(side - 2f), color);
-        ImGui.SameLine(0, gap);
+        Swatch(color);
         TextFitted(text);
     }
 }

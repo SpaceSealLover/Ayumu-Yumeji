@@ -38,7 +38,7 @@ public static class GameCompare
         for (int i = 0; !sized && i < here.Lower.Length; i++)
             if (here.Lower[i] != there.Lower[i] || here.Upper[i] != there.Upper[i]) tiles++;
         var deeds = here.Events.Keys.Union(there.Events.Keys).Select(id => MapMerge.Deed(here.Events.GetValueOrDefault(id), there.Events.GetValueOrDefault(id)));
-        var said = Counted(tiles, here.Settings != there.Settings, [.. deeds.OfType<EventDeed>()], where);
+        var said = Counted(tiles, MapMerge.Differing(here, there).Exists(field => field != MapField.Size), [.. deeds.OfType<EventDeed>()], where);
         if (sized) said.Insert(0, $"{there.Width} x {there.Height}{where}");
         return said;
     }

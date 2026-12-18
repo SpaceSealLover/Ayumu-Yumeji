@@ -63,7 +63,31 @@ public static class DbSections
         section == Actors || section == Items || section == Skills || section == Terrain ? PlayerLimits.MostShort : FileLimits.Names;
 }
 
-public sealed class Database
+public static class NumberedList
+{
+    public static T At<T>(this T[] all, int id, T none) => id > 0 && id < all.Length ? all[id] : none;
+}
+
+public abstract class DatabaseLists
+{
+    public string[] SwitchNames { get; protected set; } = [""];
+    public string[] VariableNames { get; protected set; } = [""];
+    public SortedDictionary<int, ItemInfo> Items { get; protected set; } = [];
+    public SortedDictionary<int, ActorInfo> Actors { get; protected set; } = [];
+    public SortedDictionary<int, string> Skills { get; protected set; } = [];
+    public SortedDictionary<int, CommonEvent> CommonEvents { get; protected set; } = [];
+    public SortedDictionary<int, Chipset> Chipsets { get; protected set; } = [];
+    public bool Is2003 { get; protected set; }
+
+    public int SwitchCount => SwitchNames.Length - 1;
+    public int VariableCount => VariableNames.Length - 1;
+
+    public string SwitchName(int id) => SwitchNames.At(id, "");
+    public string VariableName(int id) => VariableNames.At(id, "");
+    public string ItemName(int id) => Items.TryGetValue(id, out var item) ? item.Name : "";
+}
+
+public sealed class Database : DatabaseLists
 {
     private LcfFile _file = null!;
     private Encoding _encoding = Encoding.UTF8;
@@ -77,30 +101,16 @@ public sealed class Database
     public ChunkList Raw => _file.Top;
     public Encoding Encoding => _encoding;
 
-    public string[] SwitchNames { get; private set; } = [""];
-    public string[] VariableNames { get; private set; } = [""];
-    public SortedDictionary<int, ItemInfo> Items { get; private set; } = [];
-    public SortedDictionary<int, ActorInfo> Actors { get; private set; } = [];
-    public SortedDictionary<int, string> Skills { get; private set; } = [];
-    public SortedDictionary<int, CommonEvent> CommonEvents { get; private set; } = [];
-    public SortedDictionary<int, Chipset> Chipsets { get; private set; } = [];
     public string[] BattleCommandNames { get; private set; } = [""];
-    public bool Is2003 { get; private set; }
     public IPageState NewGame { get; private set; } = null!;
 
     public static int[] InitialParty(ReadOnlyMemory<byte>? field) => field is { } party ? [.. LcfIO.Numbers<short>(party).Select(id => (int)id)] : [1];
 
-    public int SwitchCount => SwitchNames.Length - 1;
-    public int VariableCount => VariableNames.Length - 1;
-
-    public string SwitchName(int id) => id > 0 && id < SwitchNames.Length ? SwitchNames[id] : "";
-    public string VariableName(int id) => id > 0 && id < VariableNames.Length ? VariableNames[id] : "";
-    public string ItemName(int id) => Items.TryGetValue(id, out var item) ? item.Name : "";
     public string ActorName(int id) => Actors.TryGetValue(id, out var actor) ? actor.Name : "";
     public string SkillName(int id) => Skills.GetValueOrDefault(id, "");
     public string CommonEventName(int id) => CommonEvents.TryGetValue(id, out var ce) ? ce.Name : "";
     public int BattleCommandCount => BattleCommandNames.Length - 1;
-    public string BattleCommandName(int id) => id > 0 && id < BattleCommandNames.Length ? BattleCommandNames[id] : "";
+    public string BattleCommandName(int id) => BattleCommandNames.At(id, "");
 
     public static Database Load(string path, Encoding encoding)
     {

@@ -17,7 +17,7 @@ internal sealed partial class MainWindow
     [
         ("problems", "Problems tab", "Checks the game for broken teleports, doors with no way back, missing files, and unused switches and variables."),
         ("effects", "Effects tab", "Lists the game's effects, where each is given and checked, and creates new ones."),
-        ("contributions", "Contributions tab", "Saves your changes to a delta folder, merges other people's delta folders, compares another copy of the game, imports maps from it, and tracks each contributor's number ranges."),
+        ("contributions", "Collaboration tab", "Saves your changes to a delta folder, merges other people's delta folders, compares another copy of the game, imports maps from it, and tracks each contributor's number ranges."),
         ("yume2kki", "Yume 2kki tab", "Shows an open Yume 2kki save's progress the way the game counts it, what is missing and where, and unlocks it."),
         ("dream_start", "Add a dream start", "A button on the Game tab that adds a bedroom, a dream room, a nexus, and a first world."),
         ("commands_as_text", "Commands as TKcode", "An As TKcode button and Add from TKcode... above every command list, to read, edit and write commands in TkoolBridge's TKcode."),
@@ -96,7 +96,7 @@ internal sealed partial class MainWindow
         Side("Explorer", _settings.ExplorerPane);
         HelpMarker("The side the Explorer's Properties are on.");
         Side("Compared maps", _settings.ComparePane);
-        HelpMarker("The side the changes are on when you compare a map in Contributions.");
+        HelpMarker("The side the changes are on when you compare a map in Collaboration.");
         EndCard();
 
         void Side(string name, SidePane pane)

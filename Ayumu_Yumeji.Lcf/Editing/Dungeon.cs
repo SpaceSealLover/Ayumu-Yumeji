@@ -157,14 +157,17 @@ public static class Dungeon
     private static void Join(bool[,] cells, int edge, int i, int j, int ni, int nj) =>
         cells[edge + i + ni, edge + j + nj] = true;
 
+    private static bool Fits(bool[,] cells, int edge, out int across, out int down)
+    {
+        (across, down) = Nodes(cells, edge);
+        if (across >= 1 && down >= 1) return true;
+        OpenRoom(cells, new bool[cells.GetLength(0), cells.GetLength(1)], edge);
+        return false;
+    }
+
     private static void Maze(bool[,] cells, int edge, Random rng)
     {
-        var (across, down) = Nodes(cells, edge);
-        if (across < 1 || down < 1)
-        {
-            OpenRoom(cells, new bool[cells.GetLength(0), cells.GetLength(1)], edge);
-            return;
-        }
+        if (!Fits(cells, edge, out int across, out int down)) return;
         var seen = new bool[across, down];
         var stack = new Stack<(int I, int J)>();
         (int I, int J) at = (rng.Next(across), rng.Next(down));
@@ -198,12 +201,7 @@ public static class Dungeon
 
     private static void Winding(bool[,] cells, int edge, Random rng)
     {
-        var (across, down) = Nodes(cells, edge);
-        if (across < 1 || down < 1)
-        {
-            OpenRoom(cells, new bool[cells.GetLength(0), cells.GetLength(1)], edge);
-            return;
-        }
+        if (!Fits(cells, edge, out int across, out int down)) return;
         List<(int I, int J)> best = [];
         for (int attempt = 0; attempt < 40; attempt++)
         {

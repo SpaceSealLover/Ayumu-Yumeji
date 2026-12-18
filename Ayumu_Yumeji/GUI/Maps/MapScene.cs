@@ -73,20 +73,27 @@ internal sealed class MapScene : IDisposable
             for (int cx = 0; cx < _chunksX; cx++) ScanBlock(cx, cy);
     }
 
+    private (int Across, int Down) TilesIn(int cx, int cy) => (Math.Min(ChunkTiles, Map.Width - cx * ChunkTiles), Math.Min(ChunkTiles, Map.Height - cy * ChunkTiles));
+
+    private IEnumerable<(int At, int Square)> SquaresIn(int cx, int cy)
+    {
+        var (across, down) = TilesIn(cx, cy);
+        for (int ty = 0; ty < down; ty++)
+            for (int tx = 0; tx < across; tx++) yield return (tx + ty * ChunkTiles, cx * ChunkTiles + tx + (cy * ChunkTiles + ty) * Map.Width);
+    }
+
     private readonly List<int> _scanWater = [], _scanAnimated = [];
 
     private void ScanBlock(int cx, int cy)
     {
         _scanWater.Clear();
         _scanAnimated.Clear();
-        int tilesX = Math.Min(ChunkTiles, Map.Width - cx * ChunkTiles), tilesY = Math.Min(ChunkTiles, Map.Height - cy * ChunkTiles);
-        for (int ty = 0; ty < tilesY; ty++)
-            for (int tx = 0; tx < tilesX; tx++)
-            {
-                int id = Map.Lower[cx * ChunkTiles + tx + (cy * ChunkTiles + ty) * Map.Width];
-                if (TileId.IsWater(id)) _scanWater.Add(tx + ty * ChunkTiles);
-                else if (TileId.IsAnimated(id)) _scanAnimated.Add(tx + ty * ChunkTiles);
-            }
+        foreach (var (at, square) in SquaresIn(cx, cy))
+        {
+            int id = Map.Lower[square];
+            if (TileId.IsWater(id)) _scanWater.Add(at);
+            else if (TileId.IsAnimated(id)) _scanAnimated.Add(at);
+        }
         int index = cx + cy * _chunksX;
         _waterCells[index] = [.. _scanWater];
         _animatedCells[index] = [.. _scanAnimated];
@@ -109,13 +116,7 @@ internal sealed class MapScene : IDisposable
             for (int cx = left / ChunkTiles; cx <= Math.Min(_chunksX - 1, (left + wide - 1) / ChunkTiles); cx++)
             {
                 cancel.ThrowIfCancellationRequested();
-                int tilesX = Math.Min(ChunkTiles, Map.Width - cx * ChunkTiles), tilesY = Math.Min(ChunkTiles, Map.Height - cy * ChunkTiles);
-                for (int ty = 0; ty < tilesY; ty++)
-                    for (int tx = 0; tx < tilesX; tx++)
-                    {
-                        int square = cx * ChunkTiles + tx + (cy * ChunkTiles + ty) * Map.Width;
-                        Square(Map.Lower[square], Map.Upper[square], 0, 0);
-                    }
+                foreach (var (_, square) in SquaresIn(cx, cy)) Square(Map.Lower[square], Map.Upper[square], 0, 0);
             }
     }
 
@@ -197,7 +198,7 @@ internal sealed class MapScene : IDisposable
     private int Paint(Block block, int cx, int cy, int detail, int[]? only, int waterFrame, int animatedFrame)
     {
         if (_card) return PaintOnCard(block, cx, cy, detail, only, waterFrame, animatedFrame);
-        int tilesX = Math.Min(ChunkTiles, Map.Width - cx * ChunkTiles), tilesY = Math.Min(ChunkTiles, Map.Height - cy * ChunkTiles);
+        var (tilesX, tilesY) = TilesIn(cx, cy);
         int side = Side(detail), width = tilesX * side, height = tilesY * side;
         if (block.Below == null)
         {
@@ -210,9 +211,7 @@ internal sealed class MapScene : IDisposable
         int count = only?.Length ?? tilesX * tilesY, left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
         for (int n = 0; n < count; n++)
         {
-            int at = only?[n] ?? n % tilesX + n / tilesX * ChunkTiles, tx = at % ChunkTiles, ty = at / ChunkTiles;
-            int square = cx * ChunkTiles + tx + (cy * ChunkTiles + ty) * Map.Width, lower = Map.Lower[square];
-            int slot = Square(lower, Map.Upper[square], TileId.IsWater(lower) ? waterFrame : 0, TileId.IsAnimated(lower) ? animatedFrame : 0);
+            var (tx, ty, slot) = SquareOf(cx, cy, only, n, waterFrame, animatedFrame);
             Put(_squarePixels.AsSpan(slot * 2 * SquarePixels, SquarePixels), below, width, tx * side, ty * side, detail);
             if (block.Above == null && _squareAbove[slot])
             {
@@ -232,20 +231,25 @@ internal sealed class MapScene : IDisposable
         return count * (side * side + 1);
     }
 
+    private (int X, int Y, int Slot) SquareOf(int cx, int cy, int[]? only, int n, int waterFrame, int animatedFrame)
+    {
+        int tilesX = TilesIn(cx, cy).Across, at = only?[n] ?? n % tilesX + n / tilesX * ChunkTiles;
+        int tx = at % ChunkTiles, ty = at / ChunkTiles, square = cx * ChunkTiles + tx + (cy * ChunkTiles + ty) * Map.Width, lower = Map.Lower[square];
+        return (tx, ty, Square(lower, Map.Upper[square], TileId.IsWater(lower) ? waterFrame : 0, TileId.IsAnimated(lower) ? animatedFrame : 0));
+    }
+
     private const int CardSquare = 64, CardBlock = 128;
 
     private int PaintOnCard(Block block, int cx, int cy, int detail, int[]? only, int waterFrame, int animatedFrame)
     {
-        int tilesX = Math.Min(ChunkTiles, Map.Width - cx * ChunkTiles), tilesY = Math.Min(ChunkTiles, Map.Height - cy * ChunkTiles);
+        var (tilesX, tilesY) = TilesIn(cx, cy);
         int side = Side(detail), width = tilesX * side, height = tilesY * side;
         int count = only?.Length ?? tilesX * tilesY;
         if (_cells.Length < count * 3) _cells = new int[count * 3];
         bool above = false;
         for (int n = 0; n < count; n++)
         {
-            int at = only?[n] ?? n % tilesX + n / tilesX * ChunkTiles, tx = at % ChunkTiles, ty = at / ChunkTiles;
-            int square = cx * ChunkTiles + tx + (cy * ChunkTiles + ty) * Map.Width, lower = Map.Lower[square];
-            int slot = Square(lower, Map.Upper[square], TileId.IsWater(lower) ? waterFrame : 0, TileId.IsAnimated(lower) ? animatedFrame : 0);
+            var (tx, ty, slot) = SquareOf(cx, cy, only, n, waterFrame, animatedFrame);
             (_cells[n * 3], _cells[n * 3 + 1], _cells[n * 3 + 2]) = (tx, ty, slot);
             above |= _squareAbove[slot];
         }

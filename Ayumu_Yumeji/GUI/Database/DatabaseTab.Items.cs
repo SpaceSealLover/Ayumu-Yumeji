@@ -288,14 +288,7 @@ internal sealed partial class DatabaseTab
         ImGui.EndDisabled();
         ImGui.EndChild();
         EndBox();
-        if (change < 0) return;
-        var all = new byte[Math.Max(count, set.Length)];
-        Array.Fill(all, (byte)1);
-        set.CopyTo(all);
-        all[change] = (byte)(all[change] != 0 ? 0 : 1);
-        if (field.CountId > 0) item.Record.SetInt(field.CountId, all.Length);
-        item.Record.Set(field.Id, all);
-        _form.Touched = true;
+        if (change >= 0) Flip(item, field, set, count, change);
     }
 
     private void DrawItemSets(Bound item, int line)

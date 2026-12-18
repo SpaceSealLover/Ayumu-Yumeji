@@ -27,16 +27,8 @@ public sealed class TreeView
     public string Name(int id) => Maps.TryGetValue(id, out var node) ? node.Name : "";
 }
 
-public sealed class DatabaseView
+public sealed class DatabaseView : DatabaseLists
 {
-    public SortedDictionary<int, CommonEvent> CommonEvents { get; }
-    public SortedDictionary<int, ItemInfo> Items { get; }
-    public SortedDictionary<int, ActorInfo> Actors { get; }
-    public SortedDictionary<int, string> Skills { get; }
-    public SortedDictionary<int, Chipset> Chipsets { get; }
-    public string[] SwitchNames { get; }
-    public string[] VariableNames { get; }
-    public bool Is2003 { get; }
     public ReadOnlyMemory<byte>? Troops { get; }
     public IReadOnlyDictionary<int, ReadOnlyMemory<byte>?> Parts { get; }
 
@@ -52,12 +44,6 @@ public sealed class DatabaseView
         troop != null && LcfIO.ReadItems(troop.Get(0x0B)).FirstOrDefault(item => item.Key == page).Value is { } chunks
             ? EventCommand.ReadList(chunks.Get(0x0C))
             : null;
-
-    public int SwitchCount => SwitchNames.Length - 1;
-    public int VariableCount => VariableNames.Length - 1;
-    public string SwitchName(int id) => id > 0 && id < SwitchNames.Length ? SwitchNames[id] : "";
-    public string VariableName(int id) => id > 0 && id < VariableNames.Length ? VariableNames[id] : "";
-    public string ItemName(int id) => Items.TryGetValue(id, out var item) ? item.Name : "";
 }
 
 public sealed class GameSnapshot

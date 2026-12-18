@@ -131,7 +131,7 @@ internal sealed partial class DatabaseTab
             {
                 1 => _form.LineOf("Skill", pattern.Int("skill_id")),
                 2 => "Transform " + _form.LineOf("Enemy", pattern.Int("enemy_id")),
-                _ => basic >= 0 && basic < EnemyBasics.Length ? EnemyBasics[basic] : basic.ToString(),
+                _ => Words.Named(EnemyBasics, basic),
             };
             int a = pattern.Int("condition_param1"), b = pattern.Int("condition_param2");
             string[] names = EnemyConditionNames;

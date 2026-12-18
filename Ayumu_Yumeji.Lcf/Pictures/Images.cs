@@ -102,12 +102,16 @@ public static class PictureFile
             throw new InvalidDataException("The picture's size is out of range.");
     }
 
+    private static (int Width, int Height, byte[] Raw) XyzParts(byte[] data)
+    {
+        int width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(4)), height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(6));
+        CheckSize(width, height);
+        return (width, height, Inflate(data.AsSpan(8), 768 + width * height));
+    }
+
     private static Picture Xyz(byte[] data, bool keyed)
     {
-        int width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(4));
-        int height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(6));
-        CheckSize(width, height);
-        byte[] raw = Inflate(data.AsSpan(8), 768 + width * height);
+        var (width, height, raw) = XyzParts(data);
         var palette = new uint[256];
         for (int i = 0; i < 256; i++) palette[i] = Picture.Rgba(raw[i * 3], raw[i * 3 + 1], raw[i * 3 + 2]);
         if (keyed) palette[0] &= 0x00FFFFFF;
@@ -122,10 +126,7 @@ public static class PictureFile
         if (data.Length <= 8 || data[0] != 'X' || data[1] != 'Y' || data[2] != 'Z' || data[3] != '1') return null;
         try
         {
-            int width = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(4));
-            int height = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(6));
-            CheckSize(width, height);
-            byte[] raw = Inflate(data.AsSpan(8), 768 + width * height);
+            var (width, height, raw) = XyzParts(data);
             return PngWriter.EncodeIndexed(raw.AsSpan(768), raw.AsSpan(0, 768), width, height);
         }
         catch (Exception ex) when (ex is InvalidDataException or IndexOutOfRangeException or ArgumentException or OverflowException)
@@ -381,16 +382,7 @@ public static class PngWriter
                 deflate.Write(row);
             }
         }
-        using var png = new MemoryStream();
-        png.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-        var header = new byte[13];
-        BinaryPrimitives.WriteInt32BigEndian(header, width);
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
-        (header[8], header[9]) = (8, 6);
-        Chunk(png, "IHDR", header);
-        Chunk(png, "IDAT", raw.ToArray());
-        Chunk(png, "IEND", []);
-        return png.ToArray();
+        return Assembled(raw, width, height, colours: 6, palette: null);
     }
 
     public static byte[] EncodeIndexed(ReadOnlySpan<byte> indices, ReadOnlySpan<byte> palette, int width, int height)
@@ -404,15 +396,20 @@ public static class PngWriter
                 deflate.Write(indices.Slice(y * width, width));
             }
         }
+        return Assembled(raw, width, height, colours: 3, palette.ToArray());
+    }
+
+    private static byte[] Assembled(MemoryStream rows, int width, int height, byte colours, byte[]? palette)
+    {
         using var png = new MemoryStream();
         png.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
         var header = new byte[13];
         BinaryPrimitives.WriteInt32BigEndian(header, width);
         BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
-        (header[8], header[9]) = (8, 3);
+        (header[8], header[9]) = (8, colours);
         Chunk(png, "IHDR", header);
-        Chunk(png, "PLTE", palette.ToArray());
-        Chunk(png, "IDAT", raw.ToArray());
+        if (palette != null) Chunk(png, "PLTE", palette);
+        Chunk(png, "IDAT", rows.ToArray());
         Chunk(png, "IEND", []);
         return png.ToArray();
     }

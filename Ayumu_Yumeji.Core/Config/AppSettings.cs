@@ -52,7 +52,8 @@ internal sealed partial class AppSettings
     public bool AnimateTiles = true, AnimateEvents = true, AnimateParallax = true;
     public readonly SidePane ComparePane = new(SidePane.Right);
     public float CompareSidesHeight;
-    public bool CompareOwn = true;
+    public static readonly string[] CompareViews = ["all", "open", "incoming", "own", "left_out", "warnings", "accepted"];
+    public string CompareView = CompareViews[0];
     public bool PlayMapMusic;
     public bool Yume2kkiUnlocker, Yume2kkiShowWhere;
     public bool Yume2kkiOnlyMissing = true;
@@ -107,7 +108,7 @@ internal sealed partial class AppSettings
     }
 
     public List<string> ExperimentsOn = [], ExperimentsOff = [];
-    private static readonly string[] OffAtFirst = ["problems", "effects", "contributions"];
+    private static readonly string[] OffAtFirst = ["problems", "effects"];
     public bool Experiment(string key) => ExperimentsOn.Contains(key) || (!ExperimentsOff.Contains(key) && !OffAtFirst.Contains(key));
 
     public void SetExperiment(string key, bool on)
@@ -279,7 +280,7 @@ internal sealed partial class AppSettings
             Flag("pane_stuck", s => ref s.ComparePane.Stuck),
             Choice("pane_side", s => ref s.ComparePane.Side, SidePane.Left, SidePane.Right),
             Real("sides_height", s => ref s.CompareSidesHeight),
-            Flag("own_changes", s => ref s.CompareOwn),
+            Choice("show", s => ref s.CompareView, CompareViews),
         ]),
         ("play",
         [

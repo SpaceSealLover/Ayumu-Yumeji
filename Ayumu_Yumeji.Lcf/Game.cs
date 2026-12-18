@@ -177,7 +177,7 @@ public sealed partial class Game
     internal string? Discard(string path, bool keepDeleted)
     {
         if (keepDeleted && Delta == null) return SafeWrite.SetAside(path);
-        if (IsBaseFile(path)) throw new IOException($"{Path.GetFileName(path)} is part of the base game, which contribution mode leaves as it is.");
+        if (IsBaseFile(path)) throw new IOException($"{Path.GetFileName(path)} is part of the base game, which collaboration mode leaves as it is.");
         File.Delete(path);
         return null;
     }

@@ -96,6 +96,9 @@ internal sealed partial class ExplorerTab
         Add(compared.Diff.Added, LinkAdded);
     }
 
+    private bool Beyond(int a, int b, float left, float right, float top, float bottom) =>
+        (_x[a] < left && _x[b] < left) || (_x[a] > right && _x[b] > right) || (_y[a] < top && _y[b] < top) || (_y[a] > bottom && _y[b] > bottom);
+
     private void DrawChanges(ImDrawListPtr dl, float arrow, Func<int, Vector2> at, Func<int, Vector2, Vector2, Vector2> leave,
                              float left, float right, float top, float bottom)
     {
@@ -104,8 +107,7 @@ internal sealed partial class ExplorerTab
         {
             int a = change.A, b = change.B;
             if (!_shown[a] || !_shown[b] || !work.Settings.ExplorerLinkKinds[(int)change.Dash]) continue;
-            float ax = _x[a], ay = _y[a], bx = _x[b], by = _y[b];
-            if ((ax < left && bx < left) || (ax > right && bx > right) || (ay < top && by < top) || (ay > bottom && by > bottom)) continue;
+            if (Beyond(a, b, left, right, top, bottom)) continue;
             Vector2 from = at(a), to = at(b);
             if ((to - from).LengthSquared() < 9f) continue;
             Vector2 tail = leave(a, from, to), head = leave(b, to, from);

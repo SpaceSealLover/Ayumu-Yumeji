@@ -164,6 +164,14 @@ public sealed partial class GameIndex
             list.Add(new Use(at, kind, (byte)op, value));
         }
 
+        private EventCommand Entered(EventCommand[] commands, int line)
+        {
+            var c = commands[line];
+            Land(line);
+            if (_branches.Count > 0 || c.Code == Cmd.Branch) Nest(c);
+            return c;
+        }
+
         public void Scan(EventCommand[] commands, int map, int ev, int page, int x, int y, bool root)
         {
             Commands += commands.Length;
@@ -175,10 +183,8 @@ public sealed partial class GameIndex
             _followed = 0;
             for (int line = 0; line < commands.Length; line++)
             {
-                var c = commands[line];
                 var at = new CommandPlace(map, ev, page, line);
-                Land(line);
-                if (_branches.Count > 0 || c.Code == Cmd.Branch) Nest(c);
+                var c = Entered(commands, line);
                 if (c.RawText.Length > 0)
                 {
                     Texts.Add(new TextEntry(at, c.Code, (int)Text.Length, c.RawText.Length));
@@ -578,10 +584,8 @@ public sealed partial class GameIndex
             _version++;
             for (int line = 0; line < commands.Length; line++)
             {
-                var c = commands[line];
                 var at = new CommandPlace(map, ev, page, line);
-                Land(line);
-                if (_branches.Count > 0 || c.Code == Cmd.Branch) Nest(c);
+                var c = Entered(commands, line);
                 if (c.PartyMapVariable > 0)
                 {
                     var (variable, maps, toX, toY) = Destination(c);

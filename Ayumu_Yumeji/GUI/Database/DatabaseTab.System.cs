@@ -1,4 +1,3 @@
-using System.Numerics;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
@@ -122,16 +121,16 @@ internal sealed partial class DatabaseTab
         if (later)
         {
             Box("Screen graphic", 5, 3, 3);
-            if (SystemLine("##screen_graphic", 2))
+            if (PartLine("##screen_graphic", 2))
             {
                 ImGui.TableNextColumn();
-                SystemName("Screen frame");
+                PartName("Screen frame");
                 PictureField(game, system, "Screen frame", "frame_name", "Frame", Rest(Em(4f), 3), keyed: true);
                 system.Check("show_frame", "Display");
                 ImGui.TableNextColumn();
-                SystemName("Battle UI skin");
+                PartName("Battle UI skin");
                 PictureField(game, system, "Battle UI skin", "system2_name", "System2", Rest(Em(4f), 3));
-                EndSystemLine();
+                EndPartLine();
             }
             system.Check("invert_animations", "Flip assets if facing the other direction");
             if (HelpHovered()) WrappedTooltip("Mirrors the battle animations of a back attack.");
@@ -147,7 +146,7 @@ internal sealed partial class DatabaseTab
         if (shown == null || !Nullable.Equals(held, from))
             (from, shown) = (held, [.. LcfValue.Numbers(record, field).Select(value => value + shift).Where(command => command > 0 && command < labels.Length)]);
         int[] list = shown;
-        if (!SystemLine(table, ids.Length)) return;
+        if (!PartLine(table, ids.Length)) return;
         for (int place = 0; place < ids.Length; place++)
         {
             ImGui.TableNextColumn();
@@ -167,7 +166,7 @@ internal sealed partial class DatabaseTab
             LcfValue.SetNumbers(record, field, [.. next.Select(value => value - shift)]);
             _form.Touched = true;
         }
-        EndSystemLine();
+        EndPartLine();
     }
 
     private void DrawSystemWindow(Game game, Bound system)
@@ -176,49 +175,28 @@ internal sealed partial class DatabaseTab
         float settings = extra ? ImGui.GetFrameHeightWithSpacing() * 3f + ImGui.GetTextLineHeightWithSpacing() * 2f : ImGui.GetFrameHeightWithSpacing();
         PictureField(game, system, "Window graphic", "system_name", "System", MathF.Max(Em(4f), ImGui.GetContentRegionAvail().Y - settings));
         if (!extra) return;
-        SystemName("Window background");
+        PartName("Window background");
         DrawSystemChoices(system, "message_stretch", SystemBackgrounds);
-        SystemName("Font");
+        PartName("Font");
         DrawSystemChoices(system, "font_id", SystemFonts);
     }
 
     private void DrawSystemVehicles(Game game, Bound system)
     {
-        if (!SystemLine("##vehicles", SystemVehicles.Length)) return;
+        if (!PartLine("##vehicles", SystemVehicles.Length)) return;
         foreach (var (name, key, index) in SystemVehicles)
         {
             ImGui.TableNextColumn();
-            SystemName(name);
+            PartName(name);
             PartField(game, system, "Vehicle graphic", key, index, GraphicKind.Character, Rest(Em(4f), 1));
         }
-        EndSystemLine();
-    }
-
-    private static bool SystemLine(string id, int fields)
-    {
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(ImGui.GetStyle().CellPadding.X, 0f));
-        if (ImGui.BeginTable(id, fields, ImGuiTableFlags.SizingStretchSame)) return true;
-        ImGui.PopStyleVar();
-        return false;
-    }
-
-    private static void EndSystemLine()
-    {
-        ImGui.EndTable();
-        ImGui.PopStyleVar();
-    }
-
-    private static void SystemName(string name)
-    {
-        Vector2 at = ImGui.GetCursorScreenPos();
-        ImGui.Dummy(new Vector2(TextWidth(name), ImGui.GetTextLineHeight()));
-        ImGui.GetWindowDrawList().AddText(at, ImGui.GetColorU32(Gray), name);
+        EndPartLine();
     }
 
     private static void DrawSystemChoices(Bound system, string key, string[] labels)
     {
         int value = system.Int(key);
-        if (!SystemLine(Id("##", key), labels.Length)) return;
+        if (!PartLine(Id("##", key), labels.Length)) return;
         for (int i = 0; i < labels.Length; i++)
         {
             ImGui.TableNextColumn();
@@ -226,7 +204,7 @@ internal sealed partial class DatabaseTab
             if (ImGui.RadioButton(labels[i], i == value) && i != value) system.Set(key, i);
             ImGui.EndDisabled();
         }
-        EndSystemLine();
+        EndPartLine();
     }
 
     private void DrawSystemParty(ChunkList record, FieldDef field)
@@ -236,7 +214,7 @@ internal sealed partial class DatabaseTab
         int[] party = _systemParty;
         for (int i = 0; i < SystemMembers.Length; i++)
         {
-            SystemName(SystemMembers[i]);
+            PartName(SystemMembers[i]);
             int member = i < party.Length ? party[i] : 0;
             ImGui.BeginDisabled(i > party.Length);
             bool picked = _form.Pick(SystemMemberIds[i], "Actor", ref member, Fill, none: true);
@@ -254,15 +232,15 @@ internal sealed partial class DatabaseTab
         for (int first = 0; first < sounds.Length; first += across)
         {
             ImGui.PushID(first);
-            if (SystemLine("##line", across))
+            if (PartLine("##line", across))
             {
                 for (int i = first; i < first + across && i < sounds.Length; i++)
                 {
                     ImGui.TableNextColumn();
-                    SystemName(sounds[i].Name);
+                    PartName(sounds[i].Name);
                     system.Sound(sounds[i].Key);
                 }
-                EndSystemLine();
+                EndPartLine();
             }
             ImGui.PopID();
         }
@@ -270,9 +248,9 @@ internal sealed partial class DatabaseTab
 
     private void DrawSystemFades(Bound system, string fadeout, string fadein, string[] fadeins, bool easy = false)
     {
-        SystemName("Fadeout screen");
+        PartName("Fadeout screen");
         system.Choice(fadeout, SystemFadeouts);
-        SystemName("Fadein screen");
+        PartName("Fadein screen");
         system.Choice(fadein, fadeins, easy ? EasyRest : Fill);
         if (easy) DrawEasyButton(system, EasySystem);
     }

@@ -260,7 +260,7 @@ public sealed class DeltaMerge
                             { Exact = true, Compares = change.Part == DeltaChange.MapPart };
                     return Conflict(change, sure: true);
                 case DeltaKind.Changed:
-                    if (hash == change.Base) return Auto(change, DeltaAction.Take);
+                    if (hash == change.Base) return Retold(change) is { } told ? Auto(told, DeltaAction.Take) : null;
                     if (here == null) return new DeltaItem(change, DeltaAction.Keep, [DeltaAction.Keep, DeltaAction.Take], $"It was deleted here, but {Theirs} changes it.");
                     string both = $"It was changed both here and in {Theirs}.";
                     return change.Part == DeltaChange.MapPart
@@ -293,6 +293,17 @@ public sealed class DeltaMerge
         var conflict = Conflict(change, sure: false);
         if (keeps) conflict.Action = DeltaAction.Keep;
         return conflict;
+    }
+
+    private DeltaChange? Retold(DeltaChange change)
+    {
+        if (change is not { Part: DeltaChange.MapPart, Detail: DeltaFolder.SavedDifferently }) return change;
+        try
+        {
+            return Load(_game, change.Id) is not { } here || Load(_over, change.Id) is not { } there ? change
+                : GameCompare.MapChanges(here, there, "") is { Count: > 0 } said ? change with { Detail = string.Join(", ", said) } : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException) { return change; }
     }
 
     private string Edited => $"It was merged from {Theirs} before and has been changed here since.";

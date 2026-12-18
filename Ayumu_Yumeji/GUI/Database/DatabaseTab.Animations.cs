@@ -136,28 +136,7 @@ internal sealed partial class DatabaseTab
         EndPage();
     }
 
-    private static bool AnimationLine(string id, int fields)
-    {
-        ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(ImGui.GetStyle().CellPadding.X, 0f));
-        if (ImGui.BeginTable(id, fields, ImGuiTableFlags.SizingStretchSame)) return true;
-        ImGui.PopStyleVar();
-        return false;
-    }
-
-    private static void EndAnimationLine()
-    {
-        ImGui.EndTable();
-        ImGui.PopStyleVar();
-    }
-
-    private static void AnimationName(string name)
-    {
-        Vector2 at = ImGui.GetCursorScreenPos();
-        ImGui.Dummy(new Vector2(TextWidth(name), ImGui.GetTextLineHeight()));
-        ImGui.GetWindowDrawList().AddText(at, ImGui.GetColorU32(Gray), name);
-    }
-
-    private static string AnimationNumber(int number) => number >= 0 && number < AnimationNumbers.Length ? AnimationNumbers[number] : Id(number.ToString(), "");
+    private static string AnimationNumber(int number) => Words.Named(AnimationNumbers, number);
 
     private static float AnimationPercentWidth => -(TextWidth("%") + ImGui.GetStyle().ItemInnerSpacing.X);
 
@@ -619,7 +598,7 @@ internal sealed partial class DatabaseTab
         {
             if (cell.Int(1, 1) == 0) continue;
             var (min, max) = AnimationCellRect(cell, middle, scale, side);
-            if (place.X >= min.X && place.Y >= min.Y && place.X < max.X && place.Y < max.Y) return key;
+            if (Inside(place, min, max)) return key;
         }
         return 0;
     }
@@ -846,7 +825,7 @@ internal sealed partial class DatabaseTab
         bool was = _form.Touched;
         _form.Touched = false;
 
-        if (AnimationLine("##cells", AnimationCells))
+        if (PartLine("##cells", AnimationCells))
         {
             for (int place = 1; place <= AnimationCells; place++)
             {
@@ -858,43 +837,43 @@ internal sealed partial class DatabaseTab
                     _animationCell = place;
                 ImGui.EndDisabled();
             }
-            EndAnimationLine();
+            EndPartLine();
         }
 
         ImGui.BeginDisabled(picked == null || work.ReadOnly);
         ImGui.PushID(_animationFrame * 16 + _animationCell);
-        if (AnimationLine("##place", 3))
+        if (PartLine("##place", 3))
         {
             ImGui.TableNextColumn();
-            AnimationName("Pattern");
+            PartName("Pattern");
             int pattern = cell.Int("cell_id") + 1;
             ImGui.SetNextItemWidth(Fill);
             if (ImGui.InputInt("##pattern", ref pattern, 0, 0)) cell.Set("cell_id", Math.Clamp(pattern, 1, 25) - 1);
             ImGui.TableNextColumn();
-            AnimationName("X");
+            PartName("X");
             cell.Number("x", -PlayerLimits.MostInt, PlayerLimits.MostInt, Fill);
             ImGui.TableNextColumn();
-            AnimationName("Y");
+            PartName("Y");
             cell.Number("y", -PlayerLimits.MostInt, PlayerLimits.MostInt, Fill);
-            EndAnimationLine();
+            EndPartLine();
         }
-        if (AnimationLine("##size", 3))
+        if (PartLine("##size", 3))
         {
             ImGui.TableNextColumn();
-            AnimationName("Zoom");
+            PartName("Zoom");
             cell.Number("zoom", 0, PlayerLimits.MostInt, AnimationPercentWidth);
             AnimationPercent();
             ImGui.TableNextColumn();
-            AnimationName("Transparency");
+            PartName("Transparency");
             cell.Number("transparency", 0, 100, AnimationPercentWidth);
             AnimationPercent();
             ImGui.TableNextColumn();
             ImGui.Dummy(new Vector2(0f, ImGui.GetTextLineHeight()));
             if (ImGui.Button("Delete cell", new Vector2(Fill, 0f)) && picked != null) cell.Set("valid", 0);
-            EndAnimationLine();
+            EndPartLine();
         }
         int move = 0;
-        if (AnimationLine("##order", 2))
+        if (PartLine("##order", 2))
         {
             ImGui.TableNextColumn();
             ImGui.BeginDisabled(_animationCell >= AnimationCells);
@@ -908,7 +887,7 @@ internal sealed partial class DatabaseTab
             if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 WrappedTooltip("Swaps the cell's number with the next one down. Cells with lower numbers are drawn behind.");
             ImGui.EndDisabled();
-            EndAnimationLine();
+            EndPartLine();
         }
         if (RecordForm.OpenRows("##color"))
         {

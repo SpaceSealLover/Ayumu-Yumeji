@@ -229,7 +229,7 @@ internal sealed partial class MapCompare
         return (min, size);
     }
 
-    private bool Shows(MapChange change) => change.Side != MapSide.Here || change.Conflict || work.Settings.CompareOwn;
+    private bool Shows(MapChange change) => _shown.ContainsKey(change);
 
     private List<Mark> MarksAt((int X, int Y) square) =>
         [.. _marks.Where(mark => Shows(mark.Change) && (mark.Squares.Contains(square) || Array.Exists(mark.Spots, spot => (spot.X, spot.Y) == square))).OrderBy(mark => mark.Squares.Count)];
@@ -241,7 +241,7 @@ internal sealed partial class MapCompare
         ImGui.BeginTooltip();
         foreach (var mark in here.Take(MostListed))
         {
-            Swatch(ColorOf(mark.Change), framed: false);
+            Swatch(ImGui.GetColorU32(ColorOf(mark.Change)));
             ImGui.TextUnformatted(NameOf(mark.Change));
             ColoredText(Gray, Summary(mark.Change));
         }
@@ -333,7 +333,7 @@ internal sealed partial class MapCompare
         var names = KeyNames.Where(key => used.Contains(key.Color)).ToList();
         if (names.Count == 0) return;
         Vector2 pad = new(MathF.Round(Em(0.4f)), MathF.Round(Em(0.25f)));
-        float line = ImGui.GetTextLineHeight(), side = MathF.Round(line * 0.6f), gap = MathF.Round(Em(0.3f)), apart = MathF.Round(Em(0.8f));
+        float line = ImGui.GetTextLineHeight(), side = SwatchSide, gap = MathF.Round(Em(0.3f)), apart = MathF.Round(Em(0.8f));
         float wide = names.Sum(key => side + gap + TextWidth(key.Name)) + apart * (names.Count - 1);
         Vector2 box = new(MathF.Round(wide) + pad.X * 2f, line + pad.Y * 2f);
         float top = origin.Y + size.Y - pad.X - box.Y;

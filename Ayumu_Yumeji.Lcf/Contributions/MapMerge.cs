@@ -213,6 +213,9 @@ public sealed class MapMerge
 
     private MapSide LeftAs => Again ? MapSide.Here : MapSide.Delta;
 
+    private string Why(string clash, bool left) =>
+        !left ? clash : Again ? $"You left this out when you merged before, and {Theirs} has changed it since." : $"{clash} You left this out when you merged before.";
+
     private void Add(Func<MapSide, MapChange> change, MapSide side, bool left = false)
     {
         var made = change(side);
@@ -226,27 +229,34 @@ public sealed class MapMerge
 
     private void AddSettings()
     {
-        foreach (var field in Enum.GetValues<MapField>())
+        foreach (var field in Differing(Here, There))
         {
-            if (BackgroundAsOne && field is MapField.ParallaxAcross or MapField.ParallaxDown) continue;
-            object here = Value(Here, field), there = Value(There, field);
-            if (here.Equals(there)) continue;
             var side = MapSide.Unknown;
             if (_original != null)
             {
                 object was = Value(_original.Shape, field);
-                side = SideOf(!was.Equals(here), !was.Equals(there));
+                side = SideOf(!was.Equals(Value(Here, field)), !was.Equals(Value(There, field)));
             }
-            Add(by => new MapSettingChange(field, by, Conflicting(by), by == MapSide.Both ? "Both sides changed it." : ""), side);
+            bool again = side == MapSide.Both && _left.Contains(field.ToString());
+            Add(by => new MapSettingChange(field, by, Conflicting(by), by == MapSide.Both ? Why("Both sides changed it.", again) : "") { AsksAgain = again }, side);
         }
     }
 
     private static readonly int[] KnownSettings =
         [1, 0x0B, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, .. Dungeon.Fields, .. MapOriginal.NotSettings];
 
-    private object Value(Map map, MapField field) => field switch
+    internal static List<MapField> Differing(Map here, Map there)
     {
-        MapField.Parallax when BackgroundAsOne => (map.HasParallax, Background(map), Across(map), Down(map)),
+        bool asOne = here.HasParallax != there.HasParallax;
+        return [.. Enum.GetValues<MapField>().Where(field => !(asOne && field is MapField.ParallaxAcross or MapField.ParallaxDown) &&
+                                                             !Value(here, field, asOne).Equals(Value(there, field, asOne)))];
+    }
+
+    private object Value(Map map, MapField field) => Value(map, field, BackgroundAsOne);
+
+    private static object Value(Map map, MapField field, bool backgroundAsOne) => field switch
+    {
+        MapField.Parallax when backgroundAsOne => (map.HasParallax, Background(map), Across(map), Down(map)),
         MapField.Size => (map.Width, map.Height),
         MapField.Tileset => map.ChipsetId,
         MapField.ScrollType => map.ScrollType,
@@ -331,15 +341,15 @@ public sealed class MapMerge
 
     private void AddEvent(int id, MapEvent? here, MapEvent? there, MapSide side, EventDeed? byHere, EventDeed? byDelta, EventPrint? was, int to = 0, bool left = false)
     {
-        string why = side != MapSide.Both ? "" : _left.Contains($"event {id}") ? $"You left it out when you merged before, and {Theirs} has changed it since."
-            : was == null ? "Both sides added an event here."
-            : $"It was {MapEventChange.Did(byHere!.Value)} here and {MapEventChange.Did(byDelta!.Value)} in {Theirs}.";
+        bool again = side == MapSide.Both && _left.Contains($"event {id}");
+        string why = side != MapSide.Both ? ""
+            : Why(was == null ? "Both sides added an event here." : $"It was {MapEventChange.Did(byHere!.Value)} here and {MapEventChange.Did(byDelta!.Value)} in {Theirs}.", again);
         var (differ, own) = Parts(id, here, there, side, was);
         Add(by => new MapEventChange(here, there, by, Conflicting(by), why, differ, own)
         {
             Id = to > 0 ? to : id, ThereId = id, DeltaId = DeltaId(id),
             ByHere = byHere, ByDelta = by == side ? byDelta : Deed(here, there), Was = was == null ? null : (was.X, was.Y),
-            Original = was == null ? null : Original?.Events[was.Id],
+            Original = was == null ? null : Original?.Events[was.Id], AsksAgain = again,
         }, side, left);
     }
 
@@ -394,17 +404,18 @@ public sealed class MapMerge
                 var (here, there) = (Tiles(Here, x, y), Tiles(There, x, y));
                 if (here == there) continue;
                 var side = was == null ? MapSide.Unknown : was.Holds(x, y) ? SideOf(Tiles(was, x, y) != here, Tiles(was, x, y) != there) : MapSide.Both;
-                bool left = side == LeftAs && _leftSquares.Contains((x, y));
-                cells[x + y * width] = new Cell(left ? MapSide.Delta : side, left);
+                bool left = (side == LeftAs || side == MapSide.Both) && _leftSquares.Contains((x, y));
+                cells[x + y * width] = new Cell(left && side != MapSide.Both ? MapSide.Delta : side, left);
             }
         var retiled = _changes.OfType<MapSettingChange>().FirstOrDefault(change => change is { Field: MapField.Tileset, Conflict: false })?.Side;
         foreach (var ((side, left), squares) in Areas(cells, width, height))
         {
             bool stale = retiled is { } by && by != side && !Conflicting(side);
-            string why = side == MapSide.Both ? "Both sides changed these squares."
+            bool again = left && side == MapSide.Both;
+            string why = side == MapSide.Both ? Why("Both sides changed these squares.", again)
                 : !stale ? "" : side == MapSide.Delta ? $"This game's map has another tileset now, so {Theirs}'s tiles may look wrong on it."
                 : $"{Words.Capital(Theirs)}'s map has another tileset, so this game's tiles may look wrong on it.";
-            Add(of => new MapTileChange(squares, of, stale || Conflicting(of), why), side, left);
+            Add(of => new MapTileChange(squares, of, stale || Conflicting(of), why) { AsksAgain = again }, side, left && !again);
         }
     }
 
@@ -459,11 +470,12 @@ public sealed class MapMerge
         Version++;
     }
 
-    public void ChooseAll(bool delta, bool onlyConflicts = false)
+    public void ChooseAll(bool delta, IEnumerable<MapChange> among)
     {
-        bool news = News;
-        foreach (var change in _changes)
-            if (change.Conflict || !onlyConflicts && change.Side != MapSide.Here && !(delta && news && change.LeftBefore)) change.Take(delta ? MapPick.Delta : MapPick.Here);
+        var asked = among.Where(change => change.Conflict || change.Side != MapSide.Here).ToList();
+        bool back = asked.TrueForAll(change => change.LeftBefore || change.AsksAgain);
+        foreach (var change in asked)
+            if (!delta || back || !change.LeftBefore) change.Take(delta ? MapPick.Delta : MapPick.Here);
         Version++;
     }
 
@@ -592,14 +604,15 @@ public sealed class MapMerge
                 problems.Add(new($"{MapEvent.DefaultName(ev.Id)} at ({ev.X}, {ev.Y}) is outside the map.", ev.Id));
         foreach (var square in result.Events.Values.GroupBy(ev => (ev.X, ev.Y)).Where(square => square.Count() > 1))
             if (!square.All(ev => At(Here, ev)) && !square.All(ev => At(There, ev)))
-                problems.Add(new($"{string.Join(" and ", square.Select(ev => MapEvent.DefaultName(ev.Id)))} share the square ({square.Key.X}, {square.Key.Y}).", square.Last().Id));
+                problems.Add(new($"{string.Join(" and ", square.Select(ev => MapEvent.DefaultName(ev.Id)))} share the square ({square.Key.X}, {square.Key.Y}).",
+                                 [.. square.Select(ev => ev.Id).Reverse()]));
         var gone = Here.Events.Keys.Concat(There.Events.Keys).Concat(_changes.OfType<MapEventChange>().Select(ev => ev.Id))
                        .Where(id => !result.Events.ContainsKey(id)).ToHashSet();
         if (gone.Count > 0)
             foreach (var ev in result.Events.Values)
                 foreach (int lost in Uses([ev]).Distinct().Where(gone.Contains))
                     if (!Lost(Here, ev, lost) && !Lost(There, ev, lost))
-                        problems.Add(new($"{MapEvent.DefaultName(ev.Id)} uses {MapEvent.DefaultName(lost)}, which isn't on the map.", ev.Id));
+                        problems.Add(new($"{MapEvent.DefaultName(ev.Id)} uses {MapEvent.DefaultName(lost)}, which isn't on the map.", ev.Id, lost));
         var numbers = Numbers();
         var arrived = new Dictionary<int, MapEventChange>();
         foreach (var ev in _changes.OfType<MapEventChange>())
@@ -616,7 +629,7 @@ public sealed class MapMerge
         var fresh = result.Events.Keys.Where(id => !Here.Events.ContainsKey(id)).ToHashSet();
         foreach (var ev in result.Events.Values.Where(_ => fresh.Count > 0))
             foreach (int used in OwnPages(ev).SelectMany(page => EventNumbers.Of(page.Commands, Here.Id, _is2003)).Distinct().Where(fresh.Contains))
-                problems.Add(new($"{MapEvent.DefaultName(ev.Id)} uses {MapEvent.DefaultName(used)}, which wasn't on this map before. It's {Theirs}'s event now.", ev.Id));
+                problems.Add(new($"{MapEvent.DefaultName(ev.Id)} uses {MapEvent.DefaultName(used)}, which wasn't on this map before. It's {Theirs}'s event now.", ev.Id, used));
         foreach (var (from, to) in FinalNumbers())
             foreach (var common in Commons.Where(common => EventNumbers.Uses(common.Commands, Here.Id, from, _is2003)))
                 problems.Add(new($"Common event {common.Id:0000} uses {MapEvent.DefaultName(from)}, but {Theirs}'s event is {MapEvent.DefaultName(to)} here.", to));

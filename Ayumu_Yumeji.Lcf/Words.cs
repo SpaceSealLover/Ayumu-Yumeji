@@ -4,6 +4,18 @@ public static class Words
 {
     public static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
+    public static string Named(string[] names, int at) => at >= 0 && at < names.Length ? names[at] : at.ToString();
+
+    public static readonly char[] Blanks = [' ', (char)0x3000];
+
+    public static (string First, string After) Broken(string text, int fits)
+    {
+        if (fits > 1 && char.IsHighSurrogate(text[fits - 1])) fits--;
+        int blank = text.LastIndexOfAny(Blanks, fits - 1);
+        if (blank >= fits / 2 && blank > 0) fits = blank;
+        return (text[..fits].TrimEnd(Blanks), text[fits..].TrimStart(Blanks));
+    }
+
     public static string Listed(IEnumerable<string> names, int most = 8)
     {
         string[] all = [.. names];

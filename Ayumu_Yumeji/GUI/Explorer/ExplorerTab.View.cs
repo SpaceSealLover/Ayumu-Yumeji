@@ -356,8 +356,6 @@ internal sealed partial class ExplorerTab
     private NodeName?[] _names = [];
     private int[] _nameOrder = [];
 
-    private static readonly char[] Blanks = [' ', (char)0x3000];
-
     private NodeName Named(MapGraph graph, int node)
     {
         if (_names[node] is { } known) return known;
@@ -371,10 +369,8 @@ internal sealed partial class ExplorerTab
             if (ImGui.CalcTextSize(text[..middle]).X <= room) fits = middle;
             else most = middle - 1;
         }
-        if (fits > 1 && char.IsHighSurrogate(text[fits - 1])) fits--;
-        int blank = text.LastIndexOfAny(Blanks, fits - 1);
-        if (blank >= fits / 2 && blank > 0) fits = blank;
-        string first = text[..fits].TrimEnd(Blanks), second = Fit(text[fits..].TrimStart(Blanks), room), cut = Fit(text, room);
+        var (first, rest) = Words.Broken(text, fits);
+        string second = Fit(rest, room), cut = Fit(text, room);
         return _names[node] = new NodeName(first, ImGui.CalcTextSize(first).X, second, ImGui.CalcTextSize(second).X, cut, ImGui.CalcTextSize(cut).X);
     }
 
@@ -765,8 +761,7 @@ internal sealed partial class ExplorerTab
             int a = pair.A, b = pair.B;
             if (!pair.Any || !_shown[a] || !_shown[b]) continue;
             if (kind != "all" && pair.TwoWay != (kind == "two-way")) continue;
-            float ax = _x[a], ay = _y[a], bx = _x[b], by = _y[b];
-            if ((ax < left && bx < left) || (ax > right && bx > right) || (ay < top && by < top) || (ay > bottom && by > bottom)) continue;
+            if (Beyond(a, b, left, right, top, bottom)) continue;
             if (a == _hover || b == _hover || a == selected || b == selected) continue;
             if (far && (graph.Degree(a) > ManyLinks || graph.Degree(b) > ManyLinks)) continue;
             Vector2 from = At(a), to = At(b);
@@ -780,6 +775,14 @@ internal sealed partial class ExplorerTab
         if (!alone && selected >= 0 && _shown[selected]) DrawLinksOf(_links, dl, selected, Faded(Lit, 0.55f), kind, arrow, open, At, Leave);
         if (!alone && _hover >= 0 && _hover != selected) DrawLinksOf(_links, dl, _hover, Faded(Lit, 0.9f), kind, arrow, open, At, Leave);
         if (!alone) DrawChanges(dl, arrow, At, Leave, left, right, top, bottom);
+        void RouteLine(int a, int b, Vector2 side, uint color, uint rail)
+        {
+            Vector2 from = At(a), to = At(b), tail = Leave(a, from + side, to + side), head = Leave(b, to + side, from + side);
+            if (Vector2.Dot(head - tail, to - from) <= 0f) return;
+            var (dash, dim) = StepLook(_links, a, b, open);
+            _routeLines.Add((tail, head, dim ? Closed(color) : color, dash, a, b, dim ? ClosedRed : rail, RouteWide));
+        }
+
         _lanes.Clear();
         _routeLines.Clear();
         foreach (var shown in shownRoutes)
@@ -801,23 +804,13 @@ internal sealed partial class ExplorerTab
                 Vector2 from = At(a), to = At(b), side = Vector2.Zero;
                 Vector2 along = a < b ? to - from : from - to;
                 if (sharing > 1 && along.LengthSquared() > 1f) side = Vector2.Normalize(new Vector2(-along.Y, along.X)) * ((taken - (sharing - 1) * 0.5f) * LaneStep);
-                Vector2 tail = Leave(a, from + side, to + side), head = Leave(b, to + side, from + side);
-                if (Vector2.Dot(head - tail, to - from) <= 0f) continue;
-                var (dash, dim) = StepLook(_links, a, b, open);
-                _routeLines.Add((tail, head, dim ? Closed(color) : color, dash, a, b, dim ? ClosedRed : color, RouteWide));
+                RouteLine(a, b, side, color, color);
             }
         }
         if (_previewRoute is { Ticked: false } preview && !alone)
         {
             uint color = Faded(RouteColour(preview.Number), 0.85f), rail = RouteColour(preview.Number);
-            for (int step = 0; step + 1 < preview.Nodes.Length; step++)
-            {
-                int a = preview.Nodes[step], b = preview.Nodes[step + 1];
-                Vector2 from = At(a), to = At(b), tail = Leave(a, from, to), head = Leave(b, to, from);
-                if (Vector2.Dot(head - tail, to - from) <= 0f) continue;
-                var (dash, dim) = StepLook(_links, a, b, open);
-                _routeLines.Add((tail, head, dim ? Closed(color) : color, dash, a, b, dim ? ClosedRed : rail, RouteWide));
-            }
+            for (int step = 0; step + 1 < preview.Nodes.Length; step++) RouteLine(preview.Nodes[step], preview.Nodes[step + 1], Vector2.Zero, color, rail);
         }
 
         if (links) DrawConnections(selected, At, Leave);

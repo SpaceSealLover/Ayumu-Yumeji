@@ -327,14 +327,6 @@ public static class CommandEdit
 
     public static bool Extended(int code) => IsManiac(code) || IsEasyRpg(code);
 
-    private static readonly int[] BattleCodes =
-    [
-        Cmd.ShowMessage, Cmd.ChangeFace, Cmd.ShowChoice, Cmd.InputNumber, Cmd.Switch, Cmd.Variable, Cmd.Item, Cmd.Party, Cmd.Skills,
-        Cmd.Equipment, Cmd.Hp, Cmd.Sp, Cmd.Condition, Cmd.FullHeal, Cmd.ChangeEnemyHp, Cmd.ChangeEnemyMp, Cmd.ChangeEnemyState,
-        Cmd.EnemyAppears, Cmd.ChangeBattleBackground, Cmd.TintScreen, Cmd.FlashScreen, Cmd.ShakeScreen, Cmd.BattleShowAnimation, Cmd.Wait,
-        Cmd.PlayBgm, Cmd.FadeOutBgm, Cmd.PlaySound, Cmd.BattleBranch, Cmd.EndEvent, Cmd.Comment, Cmd.GameOver, Cmd.AbortBattle,
-    ];
-
     private static readonly int[] BattleCodes2003 =
     [
         Cmd.ShowMessage, Cmd.ChangeFace, Cmd.ShowChoice, Cmd.InputNumber, Cmd.Switch, Cmd.Variable, Cmd.Gold, Cmd.Item, Cmd.Party, Cmd.Level,
@@ -342,6 +334,11 @@ public static class CommandEdit
         Cmd.EnemyAppears, Cmd.ChangeBattleBackground, Cmd.TintScreen, Cmd.FlashScreen, Cmd.ShakeScreen, Cmd.ShowPicture, Cmd.MovePicture,
         Cmd.ErasePicture, Cmd.BattleShowAnimation, Cmd.EnableCombo, Cmd.ForceFlee, Cmd.Wait, Cmd.PlayBgm, Cmd.FadeOutBgm, Cmd.PlaySound,
         Cmd.BattleBranch, Cmd.EndEvent, Cmd.BattleCallCommonEvent, Cmd.Comment, Cmd.GameOver, Cmd.AbortBattle,
+    ];
+
+    private static readonly int[] BattleCodes =
+    [
+        .. BattleCodes2003.Except([Cmd.Gold, Cmd.Level, Cmd.ShowPicture, Cmd.MovePicture, Cmd.ErasePicture, Cmd.EnableCombo, Cmd.ForceFlee, Cmd.BattleCallCommonEvent]),
     ];
 
     public static IReadOnlyList<(int Code, string Name, string Group)> Addable(bool battle, bool is2003)

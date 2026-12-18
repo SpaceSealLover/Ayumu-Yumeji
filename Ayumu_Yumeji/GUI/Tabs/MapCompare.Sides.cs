@@ -67,8 +67,14 @@ internal sealed partial class MapCompare
             bool old = (here ? hereOld : thereOld)?[line] ?? here == delta;
             return old ? LineMark.Removed : LineMark.Added;
         }
-        _hereList.Align(_pair, [.. rows.Select(row => row.Left)], [.. rows.Select(row => Mark(row, here: true))]);
-        _thereList.Align(_pair, [.. rows.Select(row => row.Right)], [.. rows.Select(row => Mark(row, here: false))]);
+        string Unsaid(DiffRow row, bool here)
+        {
+            if (row.Kind != DiffKind.Changed) return "";
+            var (mine, other) = (_herePage.Commands[row.Left], _therePage.Commands[row.Right]);
+            return here ? _ourText!.Unsaid(mine, mine, other) : _theirText!.Unsaid(_thereCommands[row.Right], other, mine);
+        }
+        _hereList.Align(_pair, [.. rows.Select(row => row.Left)], [.. rows.Select(row => Mark(row, here: true))], [.. rows.Select(row => Unsaid(row, here: true))]);
+        _thereList.Align(_pair, [.. rows.Select(row => row.Right)], [.. rows.Select(row => Mark(row, here: false))], [.. rows.Select(row => Unsaid(row, here: false))]);
         _pair.Reveal(Math.Max(0, rows.FindIndex(row => row.Kind != DiffKind.Same)));
     }
 
@@ -99,29 +105,28 @@ internal sealed partial class MapCompare
         Page("Trigger", page => page.TriggerName);
         Page("Priority", page => page.LayerName);
         if (one) return;
-        Page("Movement type", page => Named(EventPage.MoveTypeNames, page.MoveType));
+        Page("Movement type", page => Words.Named(EventPage.MoveTypeNames, page.MoveType));
         Page("Frequency", page => page.MoveFrequency.ToString());
-        Page("Custom route", page => page.MoveType == EventPage.CustomRoute ? RouteText(page) : "");
+        if (RouteText(here!) != RouteText(there!)) Add("Custom route", RouteText(here!), RouteText(made!), always: true);
         Page("Forbid event overlap", page => page.NoOverlap ? "Yes" : "No");
-        Page("Animation type", page => Named(EventPage.AnimationNames, page.AnimationType));
-        Page("Movement speed", page => Named(EventPage.SpeedNames, page.MoveSpeed - 1));
+        Page("Animation type", page => Words.Named(EventPage.AnimationNames, page.AnimationType));
+        Page("Movement speed", page => Words.Named(EventPage.SpeedNames, page.MoveSpeed - 1));
     }
 
-    private static string Named(string[] names, int at) => at >= 0 && at < names.Length ? names[at] : at.ToString();
-
     private static string GraphicText(EventPage page) => (page.UsesTile ? page.CharIndex > 0 ? $"Tile {page.CharIndex}" : "(none)" : $"{page.CharSet} {page.CharIndex + 1}") +
-        $", {Named(EventPage.DirectionNames, page.Direction)}, {Named(EventPage.PatternNames, page.Pattern)}{(page.Translucent ? ", Transparent" : "")}";
+        $", {Words.Named(EventPage.DirectionNames, page.Direction)}, {Words.Named(EventPage.PatternNames, page.Pattern)}{(page.Translucent ? ", Transparent" : "")}";
 
     private string RouteText(EventPage page)
     {
+        if (page.MoveType != EventPage.CustomRoute) return "";
         var route = page.Route(_map!.Encoding);
-        return string.Join(", ", route.Steps.Select(step => MoveRoute.StepName(step.Code) + (step.HasSwitch ? $" {step.A:0000}" : step.HasText ? $" {step.Text}" : ""))) +
-               (route.Repeats ? ", repeats" : "") + (route.Skips ? ", skips if blocked" : "");
+        return string.Join(", ", new[] { CommandText.RouteText(route.Steps), route.Repeats ? "Repeat action" : "", route.Skips ? "Skip if cannot move" : "" }.Where(part => part.Length > 0));
     }
 
     private void DrawSides(Comparison of, MapChange change)
     {
         var style = ImGui.GetStyle();
+        if (Chooses && change.Conflict) DrawOutcome(change);
         if (change is MapEventChange ev && _pages.Count > 1)
         {
             ImGui.AlignTextToFramePadding();
@@ -153,7 +158,35 @@ internal sealed partial class MapCompare
         }
     }
 
-    private bool Ticks(MapChange change, bool here) => Chooses && (change.Conflict || change.Side == MapSide.Here == here);
+    private void DrawOutcome(MapChange change)
+    {
+        ImGui.AlignTextToFramePadding();
+        ColoredText(change.Open ? Yellow : Gray, "Result");
+        ImGui.SameLine(0, OptionGap);
+        var row = new OptionRow();
+        bool mixed = change is MapEventChange { Mixed: true };
+        foreach (var pick in (ReadOnlySpan<MapPick>)[MapPick.Here, MapPick.Delta, MapPick.Both, MapPick.Parts])
+            if (change.Offers(pick) && row.Radio(Words.Capital(Outcome(change, pick)), change.Pick == pick && !mixed)) Choose(() => _map!.Choose(change, pick));
+        if (mixed) row.Radio("Mix both as picked below", active: true);
+        if (change.Why.Length == 0) return;
+        row.Place(TextWidth(change.Why));
+        ImGui.AlignTextToFramePadding();
+        TextFitted(Gray, change.Why);
+    }
+
+    private string Outcome(MapChange change, MapPick pick) => (pick, change) switch
+    {
+        (MapPick.Here, MapEventChange { Here: null, Side: MapSide.Both }) => "leave it removed",
+        (MapPick.Here, MapEventChange { Here: null }) => "leave it out",
+        (MapPick.Here, _) => "keep this game's",
+        (MapPick.Delta, MapEventChange { There: null }) => "remove it",
+        (MapPick.Delta, MapEventChange { Here: null }) => $"add {_map!.Theirs}'s",
+        (MapPick.Delta, _) => $"use {_map!.Theirs}'s",
+        (MapPick.Both, MapEventChange { CopyId: var copy }) => $"keep both as separate events, {_map!.Theirs}'s as {MapEvent.DefaultName(copy)}",
+        _ => "combine both changes",
+    };
+
+    private bool Ticks(MapChange change, bool here) => Chooses && !change.Conflict && change.Side == MapSide.Here == here;
 
     private void DrawTick(MapChange change, bool here)
     {
@@ -165,20 +198,15 @@ internal sealed partial class MapCompare
 
     private void DrawAloneHead(MapEventChange ev)
     {
-        bool first = Ticks(ev, here: true), second = Ticks(ev, here: false);
-        if (first) DrawTick(ev, here: true);
-        if (first && second)
+        bool ticks = Chooses && !ev.Conflict, here = ev.Side == MapSide.Here;
+        if (ticks)
         {
+            DrawTick(ev, here);
             ImGui.SameLine();
-            ImGui.AlignTextToFramePadding();
-            ColoredText(Gray, Did(ev, here: true));
-            ImGui.SameLine(0, OptionGap);
         }
-        if (second) DrawTick(ev, here: false);
-        if (first || second) ImGui.SameLine();
         ImGui.AlignTextToFramePadding();
-        string only = ev.There == null ? "only in this game" : $"only in {_map!.Theirs}";
-        TextFitted(Gray, $"{NameOf(ev)}, {(first || second ? Did(ev, !second) : only)}{Numbered(ev)}");
+        string did = ticks ? ", " + Did(ev, here) : ev.Side == MapSide.Both ? "" : ev.There == null ? ", only in this game" : $", only in {_map!.Theirs}";
+        TextFitted(Gray, NameOf(ev) + did + Numbered(ev));
     }
 
     private static string Did(MapChange change, bool here) => WhatOf(new Row(change, here)).ToLowerInvariant();
@@ -294,7 +322,7 @@ internal sealed partial class MapCompare
         {
             MapField.Size => $"{map.Width} x {map.Height}",
             MapField.Tileset => $"{map.ChipsetId:0000} {game.Database.Chipsets.GetValueOrDefault(map.ChipsetId)?.Name}".TrimEnd(),
-            MapField.ScrollType => Named(MapsTab.ScrollTypes, map.ScrollType),
+            MapField.ScrollType => Words.Named(MapsTab.ScrollTypes, map.ScrollType),
             MapField.Parallax => !map.HasParallax ? "(none)" : map.ParallaxName.Length > 0 ? map.ParallaxName : "(no picture)",
             MapField.ParallaxAcross => Drift(map.ParallaxLoopX, map.ParallaxAutoX, map.ParallaxSpeedX),
             MapField.ParallaxDown => Drift(map.ParallaxLoopY, map.ParallaxAutoY, map.ParallaxSpeedY),

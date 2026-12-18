@@ -16,6 +16,7 @@ public abstract class MapChange(MapSide side, bool conflict, string why)
     public MapPick Pick { get; private protected set; } = conflict ? MapPick.None : side == MapSide.Here ? MapPick.Here : MapPick.Delta;
     public bool Open => Pick == MapPick.None;
     public bool LeftBefore { get; private set; }
+    public bool AsksAgain { get; init; }
     public virtual (int X, int Y)? Square => null;
     internal abstract string Key { get; }
     internal virtual string Trace => Key;
@@ -99,6 +100,8 @@ public sealed class MapEventChange : MapChange
 
     public bool Combines => Side == MapSide.Both && ByPart && !Own().Contains(null);
 
+    public bool Mixed => Pick == MapPick.Parts && _own.Where((own, part) => _differ[part] && own != _parts[part]).Any();
+
     public bool Differs(int part) => part < _differ.Length && _differ[part];
 
     public bool? ChangedByDelta(int part) => part < _own.Length ? _own[part] : null;
@@ -153,4 +156,4 @@ public sealed class MapEventChange : MapChange
     };
 }
 
-public readonly record struct MapProblem(string Text, int Event);
+public readonly record struct MapProblem(string Text, params int[] Events);

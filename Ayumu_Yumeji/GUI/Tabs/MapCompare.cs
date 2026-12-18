@@ -2,6 +2,7 @@ using System.Numerics;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
+using Ayumu_Yumeji.Config;
 using Ayumu_Yumeji.Lcf;
 
 namespace Ayumu_Yumeji.GUI;
@@ -27,9 +28,14 @@ internal sealed partial class MapCompare(Workspace work)
     private int _gameVersion, _mapVersion, _translationVersion;
     private MapChange? _selected;
     private readonly List<Row> _rows = [];
-    private bool _rowsStale, _reveal, _takeKeys;
+    private readonly Dictionary<MapChange, int> _shown = [];
+    private string[] _views = [], _viewNames = [];
+    private bool _rowsStale, _reveal, _takeKeys, _untidy, _listUsed;
+    private float _scrolled;
+    private float? _scrollTo;
     private Row? _focused;
     private IReadOnlyList<(MapProblem Problem, MapEventChange? Change)> _problems = [];
+    private readonly HashSet<MapChange> _warned = [];
     private CommandText? _ourText, _theirText;
 
     private readonly FloatingPane _pane = new("Changes###compare_changes", "##compare_pane", work.Settings.ComparePane);
@@ -70,8 +76,8 @@ internal sealed partial class MapCompare(Workspace work)
         (_ourText, _theirText) = (TextOf(_of!.Here), TextOf(_of.There));
         _selected = _selected == null ? null : map.Find(_selected);
         _marks = [.. map.Changes.Select(MarkOf)];
-        MakeRows();
         Changed();
+        MakeRows();
         Show(_selected);
 
         CommandText TextOf(Game of) => new(of.Database, of.Tree, map.Encoding, work.Translation);
@@ -82,6 +88,7 @@ internal sealed partial class MapCompare(Workspace work)
         DropLayers();
         (_all, _of, _next, _map, _chosen, _selected, _ourText, _theirText, _focused) = ([], null, null, null, null, null, null, null, null);
         _rows.Clear();
+        _shown.Clear();
         _marks = [];
         _problems = [];
     }
@@ -89,23 +96,71 @@ internal sealed partial class MapCompare(Workspace work)
     private void MakeRows()
     {
         _rows.Clear();
-        foreach (var change in _map!.Changes)
+        _shown.Clear();
+        foreach (var (at, change) in _map!.Changes.Index())
         {
-            if (!Shows(change)) continue;
+            if (change != _selected && !Matches(change, View)) continue;
+            _shown[change] = at;
             bool both = Chooses && change.Conflict;
             if (both) _rows.Add(new Row(change, true));
             _rows.Add(new Row(change, !both && change.Side == MapSide.Here));
         }
-        _rowsStale = true;
+        (_rowsStale, _untidy) = (true, false);
+    }
+
+    private void Tidy()
+    {
+        int was = _rows.FindIndex(row => row.Change == _selected);
+        MakeRows();
+        int now = Sorted(SortedAs, _rows.Count, column => RowOrder(column) is { } order ? (a, b) => order(_rows[a], _rows[b]) : null).FindIndex(at => _rows[at].Change == _selected);
+        if (was >= 0 && now >= 0) _scrollTo = MathF.Max(0f, _scrolled + (now - was) * (ImGui.GetFrameHeight() + ImGui.GetStyle().CellPadding.Y * 2f));
     }
 
     private void Changed()
     {
         _mapVersion = _map!.Version;
         RefreshResult();
-        _problems = !Chooses ? []
-            : [.. _map.Problems.Select(problem => (problem, _map.Changes.OfType<MapEventChange>().FirstOrDefault(ev => ev.Id == problem.Event || ev.CopyId == problem.Event)))];
+        var numbered = _map.Changes.OfType<MapEventChange>().SelectMany(ev => new[] { ev.Id, ev.CopyId }, (ev, id) => (Id: id, Change: ev))
+                           .ToLookup(entry => entry.Id, entry => entry.Change);
+        _warned.Clear();
+        _problems = !Chooses ? [] : [.. _map.Problems.Select(problem => (problem, Concerned(problem)))];
+        _views = Chooses && _map.Known ? AppSettings.CompareViews : [.. AppSettings.CompareViews.Where(view => view is not ("incoming" or "own"))];
+        _viewNames = [.. _views.Select(view => $"{NameOfView(view)} ({_map.Changes.Count(change => Matches(change, view))})")];
+        _untidy |= Filtered;
+
+        MapEventChange? Concerned(MapProblem problem)
+        {
+            var changes = problem.Events.SelectMany(id => numbered[id]).ToList();
+            _warned.UnionWith(changes);
+            return changes.FirstOrDefault();
+        }
     }
+
+    private string View => Chooses && _views.Contains(work.Settings.CompareView) ? work.Settings.CompareView : AppSettings.CompareViews[0];
+    private bool Filtered => View != AppSettings.CompareViews[0];
+    private IEnumerable<MapChange> Matching => _map!.Changes.Where(change => Matches(change, View));
+
+    private bool Matches(MapChange change, string view) => view switch
+    {
+        "open" => change.Open,
+        "incoming" => change.Side != MapSide.Here,
+        "own" => change.Side is MapSide.Here or MapSide.Both,
+        "left_out" => change.LeftBefore || change.AsksAgain,
+        "warnings" => _warned.Contains(change),
+        "accepted" => change.Side != MapSide.Here && change.Pick is not (MapPick.None or MapPick.Here),
+        _ => true,
+    };
+
+    private string NameOfView(string view) => view switch
+    {
+        "open" => "Still to choose",
+        "incoming" => $"{Theirs} changes",
+        "own" => "This game's changes",
+        "left_out" => "Left out before",
+        "warnings" => "With warnings",
+        "accepted" => "Accepted changes",
+        _ => "All changes",
+    };
 
     private void Choose(Action choose)
     {
@@ -132,13 +187,15 @@ internal sealed partial class MapCompare(Workspace work)
         var change = row.Change;
         bool other = change.Conflict && Taken(row with { Here = !row.Here });
         var alone = row.Here ? MapPick.Here : MapPick.Delta;
-        var both = change.Offers(MapPick.Parts) ? MapPick.Parts : change.Offers(MapPick.Both) ? MapPick.Both : alone;
-        var pick = on ? other ? both : alone : !change.Conflict || other ? row.Here ? MapPick.Delta : MapPick.Here : MapPick.None;
+        var pick = on ? other ? BothOf(change) ?? alone : alone : !change.Conflict || other ? row.Here ? MapPick.Delta : MapPick.Here : MapPick.None;
         Choose(() => _map!.Choose(change, pick));
     }
 
+    private static MapPick? BothOf(MapChange change) => change.Offers(MapPick.Parts) ? MapPick.Parts : change.Offers(MapPick.Both) ? MapPick.Both : null;
+
     private void Select(MapChange? change, bool look = true)
     {
+        _untidy |= Filtered && change != _selected;
         _selected = change;
         _reveal = true;
         Show(change);
@@ -148,10 +205,11 @@ internal sealed partial class MapCompare(Workspace work)
     private void Step(int by)
     {
         if (_rows.Count == 0) return;
-        var order = _rows.Select(row => row.Change).Distinct().ToList();
+        var order = _rows.Select(row => row.Change).Distinct().Where(change => change == _selected || Matches(change, View)).ToList();
         int at = _selected == null ? by > 0 ? -1 : 0 : order.IndexOf(_selected);
-        Select(order[((at + by) % order.Count + order.Count) % order.Count]);
-        _takeKeys = true;
+        var next = order.Count == 0 ? null : order[((at + by) % order.Count + order.Count) % order.Count];
+        Select(next != null && Matches(next, View) ? next : null);
+        (_takeKeys, _listUsed) = (true, false);
     }
 
     private Comparison Beside(int by)
@@ -323,11 +381,13 @@ internal sealed partial class MapCompare(Workspace work)
     {
         var map = _map!;
         var style = ImGui.GetStyle();
+        if (_untidy && (!_listUsed || _selected != null && !_shown.ContainsKey(_selected))) Tidy();
         int count = map.Changes.Count, open = Chooses ? map.Open : 0;
+        string counted = (_shown.Count < count ? $"{_shown.Count} of " : "") + Words.Counted(count, of.Chooses ? "change" : "difference");
         float square = ImGui.GetFrameHeight(), arrows = square * 2f + style.ItemInnerSpacing.X;
         float right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
         ImGui.AlignTextToFramePadding();
-        TextFitted(open > 0 ? $"{Words.Counted(count, "change")}, {open} to choose" : Words.Counted(count, of.Chooses ? "change" : "difference"), arrows + style.ItemSpacing.X);
+        TextFitted(open > 0 ? $"{counted}, {open} to choose" : counted, arrows + style.ItemSpacing.X);
         ImGui.SameLine(right - arrows);
         ImGui.BeginDisabled(_rows.Count == 0);
         if (Glyphs.Square("<##previous_change", Glyph.Back, "Previous change. F4", square)) Step(-1);
@@ -337,10 +397,11 @@ internal sealed partial class MapCompare(Workspace work)
 
         if (of.Chooses) DrawWhole(of, map);
         if (Chooses && !map.Known) Note(Yellow, "The original map isn't known, so it can't be told which side changed what. Choose a version for each difference.");
+        if (_rows.Count == 0) Note(Gray, View == "open" ? "Nothing is left to choose." : "There are none.");
         Vector2 pad = new(style.CellPadding.X, MathF.Ceiling(style.ItemSpacing.Y * 0.5f) + 1f), room = ImGui.GetContentRegionAvail();
         float problems = _problems.Count == 0 ? 0f
             : MathF.Min(_problems.Sum(entry => Wrapped(entry.Problem.Text, room.X - pad.X * 2f) + style.ItemSpacing.Y) + pad.Y * 2f, room.Y * 0.35f);
-        DrawTable(new Vector2(0f, MathF.Max(Em(5f), ImGui.GetContentRegionAvail().Y - (problems > 0f ? problems + style.ItemSpacing.Y : 0f))));
+        _listUsed = _rows.Count > 0 && DrawTable(new Vector2(0f, MathF.Max(Em(5f), ImGui.GetContentRegionAvail().Y - (problems > 0f ? problems + style.ItemSpacing.Y : 0f))));
         if (problems > 0f) DrawProblems(pad);
     }
 
@@ -358,7 +419,7 @@ internal sealed partial class MapCompare(Workspace work)
             if (ImGui.Selectable(Id("##problem", i.ToString()), false, ImGuiSelectableFlags.None, new Vector2(0f, Wrapped(problem.Text, ImGui.GetContentRegionAvail().X))))
             {
                 if (change != null) Select(change);
-                else if (ResultMap.Events.TryGetValue(problem.Event, out var ev)) LookAt(ev);
+                else if (ResultMap.Events.TryGetValue(problem.Events[0], out var ev)) LookAt(ev);
             }
             ImGui.SetCursorPos(at);
             Note(Yellow, problem.Text);
@@ -384,27 +445,41 @@ internal sealed partial class MapCompare(Workspace work)
             if (ImGui.RadioButton($"{Theirs} map", delta)) Settle(of.TakeWhole!(true));
             return;
         }
-        var row = new OptionRow(ImGui.GetStyle().ItemSpacing.X);
-        ImGui.BeginDisabled(!map.News && map.Changes.All(change => change.Side == MapSide.Here));
+        float gap = ImGui.GetStyle().ItemSpacing.X;
+        var row = new OptionRow(gap);
+        ImGui.BeginDisabled(!Matching.Any(change => change.Conflict || change.Side != MapSide.Here));
         row.Place(ButtonWidth("Accept all"));
-        if (ImGui.Button("Accept all")) Choose(() => map.ChooseAll(delta: true));
+        if (ImGui.Button("Accept all")) Choose(() => map.ChooseAll(delta: true, Matching));
         if (HelpHovered())
-            WrappedTooltip($"Takes everything {map.Theirs} changes. Where both sides changed the same thing, {map.Theirs}'s is used. What you left out at an earlier merge stays out.");
+            WrappedTooltip($"Takes all of {map.Theirs}'s changes in the list. Where both sides changed the same thing, {map.Theirs}'s is used. " +
+                           "What you left out at an earlier merge stays out, unless the list has nothing else.");
         row.Place(ButtonWidth("Reject all"));
-        if (ImGui.Button("Reject all")) Choose(() => map.ChooseAll(delta: false));
-        if (HelpHovered()) WrappedTooltip($"Leaves out everything {map.Theirs} changes. Where both sides changed the same thing, this game's is kept.");
+        if (ImGui.Button("Reject all")) Choose(() => map.ChooseAll(delta: false, Matching));
+        if (HelpHovered()) WrappedTooltip($"Leaves out all of {map.Theirs}'s changes in the list. Where both sides changed the same thing, this game's is kept.");
         ImGui.EndDisabled();
-        if (!map.Changes.Any(change => change.Side == MapSide.Here)) return;
-        row.Place(OptionRow.ControlWidth("This game's changes", null));
-        if (!ImGui.Checkbox("This game's changes", ref work.Settings.CompareOwn)) return;
-        MakeRows();
-        if (_selected != null && !Shows(_selected)) Select(_rows.Count > 0 ? _rows[0].Change : null);
+        row.Place(TextWidth("Show") + gap + ComboWidth(_viewNames));
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted("Show");
+        ImGui.SameLine();
+        if (Pick("##view", ref work.Settings.CompareView, _viewNames, _views, Fill)) Filter();
+        if (HelpHovered()) WrappedTooltip("What the list and the map show. The selected change stays until you go to another one.");
     }
 
-    private void DrawTable(Vector2 size)
+    private void Filter()
+    {
+        if (_selected != null && !Matches(_selected, View)) _selected = null;
+        MakeRows();
+        if (_selected == null) Select(_rows.Count > 0 ? _rows[0].Change : null);
+    }
+
+    private const string SortedAs = "map_changes";
+
+    private bool DrawTable(Vector2 size)
     {
         bool ticks = Chooses;
-        if (!ImGui.BeginTable(Id("##map_changes", By(false)), ticks ? 5 : 3, Grid | ImGuiTableFlags.ScrollY, size)) return;
+        if (_scrollTo is { } to) ImGui.SetNextWindowScroll(new Vector2(-1f, to));
+        _scrollTo = null;
+        if (!ImGui.BeginTable(Id("##map_changes", By(false)), ticks ? 5 : 3, Grid | ImGuiTableFlags.ScrollY, size)) return false;
         ImGui.TableSetupScrollFreeze(0, 1);
         string side = (FileLimits.MapSide - 1).ToString();
         if (ticks) ControlColumn("##ticks", ImGui.GetFrameHeight());
@@ -412,7 +487,7 @@ internal sealed partial class MapCompare(Workspace work)
         TextColumn("Change", TextWidth("Moved and changed") * (ticks && ImGui.GetContentRegionAvail().X < Em(30f) ? 0.7f : 1f));
         TextColumn("At", TextWidth(Id(side, ", ", side)));
         if (ticks) TextColumn("By", MathF.Max(TextWidth(By(true)), TextWidth(By(false))));
-        HeadersRow("map_changes", _rows, _rowsStale, RowOrder);
+        HeadersRow(SortedAs, _rows, _rowsStale, RowOrder);
         _rowsStale = false;
         Row? ticked = null;
         var clipper = ImGui.ImGuiListClipper();
@@ -422,7 +497,7 @@ internal sealed partial class MapCompare(Workspace work)
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
             {
                 var row = _rows[i];
-                ImGui.PushID(i);
+                ImGui.PushID(_shown[row.Change] * 2 + (row.Here ? 1 : 0));
                 ImGui.TableNextRow();
                 bool on = Taken(row);
                 if (ticks)
@@ -453,8 +528,8 @@ internal sealed partial class MapCompare(Workspace work)
                     GridCursor.ScrollTo(ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
                 }
                 ImGui.SameLine(0, 0);
-                Swatch(ColorOf(row.Change), framed: ticks);
-                Text(row, NameOf(row.Change));
+                Swatch(ImGui.GetColorU32(ColorOf(row.Change)), framed: ticks);
+                Text(row, NameOf(row));
                 ImGui.TableNextColumn();
                 Text(row, WhatOf(row));
                 ImGui.TableNextColumn();
@@ -468,8 +543,11 @@ internal sealed partial class MapCompare(Workspace work)
             }
         clipper.End();
         clipper.Destroy();
+        _scrolled = ImGui.GetScrollY();
+        bool used = ImGui.IsAnyItemActive() || ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem) && !ImGui.GetCurrentContext().NavCursorVisible;
         EndGrid();
         if (ticked is { } change) Tick(change, !Taken(change));
+        return used;
 
         void Text(Row row, string text)
         {
@@ -482,29 +560,22 @@ internal sealed partial class MapCompare(Workspace work)
     private string TickHelp(Row row)
     {
         var change = row.Change;
-        if (!change.Conflict) return row.Here ? "This game's change. Untick it to go back to how it was." : $"{Theirs} change. Untick it to leave it out.";
-        string both = change.Offers(MapPick.Parts) ? " Tick both to keep both changes: they touch different parts of the event."
-            : change.Offers(MapPick.Both) ? $" Tick both to keep both: {_map!.Theirs}'s becomes {MapEvent.DefaultName(((MapEventChange)change).CopyId)}." : "";
-        return change.Why + (change.Why.Length > 0 ? " " : "") + (row.Here ? "Tick this to keep this game's." : $"Tick this to use {_map!.Theirs}'s.") + both;
+        bool taken = Taken(row);
+        if (!change.Conflict)
+            return row.Here ? "This game's change. " + (taken ? "Untick it to go back to how it was." : "Tick it to keep it.")
+                : $"{Theirs} change. " + (change.LeftBefore ? "You left it out when you merged before. " : "") + (taken ? "Untick it to leave it out." : "Tick it to take it.");
+        string both = BothOf(change) is { } pick ? $" Tick both to {Outcome(change, pick)}" + (pick == MapPick.Parts ? ": they touch different parts of the event." : ".") : "";
+        return change.Why + (change.Why.Length > 0 ? " " : "") + $"Tick this to {Outcome(change, row.Here ? MapPick.Here : MapPick.Delta)}." + both;
     }
 
     private Comparison<Row>? RowOrder(string column) => column switch
     {
-        "Name" => (a, b) => Natural.Compare(NameOf(a.Change), NameOf(b.Change)),
+        "Name" => (a, b) => Natural.Compare(NameOf(a), NameOf(b)),
         "Change" => (a, b) => Natural.Compare(WhatOf(a), WhatOf(b)),
         "At" => (a, b) => (a.Change.Square ?? (-1, -1)).CompareTo(b.Change.Square ?? (-1, -1)),
         "By" => (a, b) => b.Here.CompareTo(a.Here),
         _ => null,
     };
-
-    private static void Swatch(Vector4 color, bool framed)
-    {
-        float line = framed ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight(), side = MathF.Round(ImGui.GetTextLineHeight() * 0.6f);
-        ImGui.Dummy(new Vector2(side, line));
-        Vector2 min = Snap(ImGui.GetItemRectMin() + new Vector2(0f, (line - side) * 0.5f));
-        ImGui.GetWindowDrawList().AddRectFilled(min, min + new Vector2(side), ImGui.GetColorU32(color));
-        ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
-    }
 
     private static Vector4 ColorOf(MapChange change) =>
         change.Conflict && change.Side != MapSide.Unknown ? Theme.Conflict : change is MapEventChange ev ? ColorOf(ev.Deed) : Theme.Changed;
@@ -516,6 +587,9 @@ internal sealed partial class MapCompare(Workspace work)
         EventDeed.Moved or EventDeed.MovedAndChanged => Theme.Moved,
         _ => Theme.Changed,
     };
+
+    private string NameOf(Row row) => row is { Here: false, Change: MapEventChange { Pick: MapPick.Both } ev } && ResultMap.Events.TryGetValue(ev.CopyId, out var copy)
+        ? MapsTab.EventLabel(copy.Id, work.Term(copy.Name)) : NameOf(row.Change);
 
     private string NameOf(MapChange change) => change switch
     {

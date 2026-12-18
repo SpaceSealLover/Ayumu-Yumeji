@@ -87,8 +87,8 @@ public sealed class EventPage
     public static readonly string[] DirectionNames = ["Up", "Right", "Down", "Left"];
     public static readonly string[] PatternNames = ["Left", "Middle", "Right"];
 
-    public string TriggerName => Trigger >= 0 && Trigger < TriggerNames.Length ? TriggerNames[Trigger] : Trigger.ToString();
-    public string LayerName => Layer >= 0 && Layer < LayerNames.Length ? LayerNames[Layer] : Layer.ToString();
+    public string TriggerName => Words.Named(TriggerNames, Trigger);
+    public string LayerName => Words.Named(LayerNames, Layer);
 
     public static EventPage New() => new() { MoveType = 0 };
 

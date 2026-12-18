@@ -83,12 +83,12 @@ internal sealed partial class ContributionsTab
         string? delta = next.On ? next.Delta : null;
         if (delta == null ? game.Delta == null : game.Delta != null && DeltaFolder.SameFolder(delta, game.Delta))
         {
-            if (Store(work.Data.ContributionMode, next, SettingsJson.Default.Mode, "the contribution mode")) _mode = next;
+            if (Store(work.Data.ContributionMode, next, SettingsJson.Default.Mode, "the collaboration mode")) _mode = next;
             return;
         }
         work.Guard(() =>
         {
-            if (Store(work.Data.ContributionMode, next, SettingsJson.Default.Mode, "the contribution mode")) work.OpenGame(game.Folder, work.ReadOnly);
+            if (Store(work.Data.ContributionMode, next, SettingsJson.Default.Mode, "the collaboration mode")) work.OpenGame(game.Folder, work.ReadOnly);
         });
     }
 
@@ -99,7 +99,7 @@ internal sealed partial class ContributionsTab
             _mode = Load(work.Data.ContributionMode, SettingsJson.Default.Mode) ?? new(false, "");
             (_modeFor, _modeText, _modeProblem) = (game, _mode.Delta, "");
         }
-        BeginCard("##contribution_mode", width, "Contribution mode");
+        BeginCard("##contribution_mode", width, "Collaboration mode");
         var style = ImGui.GetStyle();
         FormLabel("Delta folder", LabelColumn);
         ImGui.SetNextItemWidth(-(Glyphs.Width("Browse...", Glyph.Browse) + OptionRow.ControlWidth("On", null) + style.ItemSpacing.X * 2f));
@@ -477,7 +477,7 @@ internal sealed partial class ContributionsTab
         {
             if (item.Options[0] == DeltaAction.Merge && item.Map is { } map)
             {
-                map.ChooseAll(action == DeltaAction.Take, onlyConflicts: true);
+                map.ChooseAll(action == DeltaAction.Take, map.Changes.Where(change => change.Conflict));
                 item.Pick(DeltaAction.Merge);
             }
             else item.Pick(item.Options.Contains(action) ? action : item.Options[0]);

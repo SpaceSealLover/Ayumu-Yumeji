@@ -69,9 +69,9 @@ internal sealed class RunState
         return hero;
     }
 
-    public bool Switch(int id) => id > 0 && id < Switches.Length && Switches[id];
+    public bool Switch(int id) => Switches.At(id, false);
 
-    public int Variable(int id) => id > 0 && id < Variables.Length ? Variables[id] : 0;
+    public int Variable(int id) => Variables.At(id, 0);
 
     public int Item(int id) => Items.GetValueOrDefault(id);
 

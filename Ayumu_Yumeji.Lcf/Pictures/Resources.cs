@@ -116,7 +116,7 @@ public static class Resources
         var old = Existing(game, folder, name);
         if (old.Count > 0 && !replace) throw new IOException($"{Path.GetFileName(old[0])} already exists in {folder.Name}.");
         if (old.Find(path => game.IsBaseFile(path) && !string.Equals(Path.GetExtension(path), Path.GetExtension(file), StringComparison.OrdinalIgnoreCase)) is { } shadowed)
-            throw new IOException($"The game folder has {Path.GetFileName(shadowed)}. To replace it in contribution mode, import a {Path.GetExtension(shadowed)} file.");
+            throw new IOException($"The game folder has {Path.GetFileName(shadowed)}. To replace it in collaboration mode, import a {Path.GetExtension(shadowed)} file.");
         string target = Path.Combine(game.WriteFolder, folder.Name, file);
         game.Put(Path.Combine(folder.Name, file), bytes, keep);
         foreach (string path in old)

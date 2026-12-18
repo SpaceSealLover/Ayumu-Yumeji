@@ -9,7 +9,7 @@ namespace Ayumu_Yumeji.GUI;
 
 internal sealed partial class ContributionsTab(Workspace work) : ITab
 {
-    public string Title => "Contributions";
+    public string Title => "Collaboration";
     public bool Available => work.Settings.Experiment("contributions");
 
     private Game? _other;
@@ -336,7 +336,7 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
                 if (ImGui.RadioButton("##yours", yours)) mine = yours ? "" : range.Name;
                 ImGui.EndDisabled();
                 if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    WrappedTooltip("New switches and variables you make come from this range, and your contribution carries its name, so a merge keeps your numbers in it.");
+                    WrappedTooltip("New switches and variables you make come from this range, and your delta carries its name, so a merge keeps your numbers in it.");
                 ImGui.TableNextColumn();
                 bool remove = Glyphs.Square("x##remove", Glyph.Delete, "Remove range", ImGui.GetFrameHeight()) || removeRow;
                 ImGui.PopID();

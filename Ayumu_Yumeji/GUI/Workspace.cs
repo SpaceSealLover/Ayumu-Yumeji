@@ -168,7 +168,13 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         Log.LogWarning($"The pasted {what} {(what.EndsWith('s') ? "use" : "uses")} {Words.Listed(lacks, 12)}, which this game doesn't have.");
     }
 
-    public void LogUnpasted(string what) => Log.LogError($"The copied {what} can't be read, so nothing was pasted.");
+    public T Unpacked<T>(Game game, string what, Func<Game, ICollection<string>, ICollection<string>, T> read, out List<string> lost, out List<string> lacks)
+    {
+        (lost, lacks) = ([], []);
+        var content = read(game, lost, lacks);
+        if (content is null) Log.LogError($"The copied {what} can't be read, so nothing was pasted.");
+        return content;
+    }
 
     public void LogSaved(string path, string? backup) =>
         Log.Log($"Saved {Path.GetFileName(path)}" + (backup != null ? $"; the old file is kept as {Path.GetFileName(backup)}." : "."));
@@ -323,7 +329,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
             if (Settings.Experiment("contributions") && ContributionsTab.DeltaOf(data) is { } delta)
             {
                 if (Directory.Exists(delta)) game = Lcf.Game.Open(folder, Settings.CodePage, readOnly, [delta]);
-                else Log.LogWarning($"The delta folder {delta} is missing, so the game opened without contribution mode.");
+                else Log.LogWarning($"The delta folder {delta} is missing, so the game opened without collaboration mode.");
             }
             CloseGame();
             Game = game;
@@ -448,9 +454,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     public void Play((int Map, int X, int Y)? at, bool testMode)
     {
-        if (Game is not { } game || Root(game) is not { } root) return;
-        string? player = Playtest.Player(this, game);
-        string own = Path.Combine(root, "RPG_RT.exe");
+        if (Playing() is not var (game, root, player, own)) return;
         bool easy = player != null;
         if (!easy && (at != null || !File.Exists(own)))
         {
@@ -464,13 +468,21 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
             return;
         }
         if (UnsavedMaps() > 0) Log.LogWarning("The game runs from its saved files, so unsaved changes aren't included.");
+        Launch(player, own, root, folder, arguments, command => $"Started {command}");
+    }
+
+    private (Game Game, string Root, string? Player, string Own)? Playing() =>
+        Game is { } game && Root(game) is { } root ? (game, root, Playtest.Player(this, game), Path.Combine(root, "RPG_RT.exe")) : null;
+
+    private void Launch(string? player, string own, string root, string project, IEnumerable<string> arguments, Func<string, string> started)
+    {
         var start = new System.Diagnostics.ProcessStartInfo(player ?? own) { WorkingDirectory = root, UseShellExecute = false };
-        AddProjectPath(start, player, folder);
-        foreach (string argument in arguments) start.ArgumentList.Add(argument);
+        bool beside = player == null || string.Equals(Path.GetDirectoryName(player), Path.TrimEndingDirectorySeparator(project), StringComparison.OrdinalIgnoreCase);
+        foreach (string argument in beside ? arguments : ["--project-path", project, .. arguments]) start.ArgumentList.Add(argument);
         try
         {
             System.Diagnostics.Process.Start(start)?.Dispose();
-            Log.Log($"Started {Path.GetFileName(start.FileName)} {string.Join(' ', start.ArgumentList)}");
+            Log.Log(started($"{Path.GetFileName(start.FileName)} {string.Join(' ', start.ArgumentList)}"));
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
@@ -478,52 +490,28 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
         }
     }
 
-    private static void AddProjectPath(System.Diagnostics.ProcessStartInfo start, string? player, string root)
-    {
-        if (player == null || string.Equals(Path.GetDirectoryName(player), Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase)) return;
-        start.ArgumentList.Add("--project-path");
-        start.ArgumentList.Add(root);
-    }
-
     public void BattleTest(int troop)
     {
-        if (Game is not { } game || Root(game) is not { } root) return;
-        string? player = Playtest.Player(this, game);
-        string own = Path.Combine(root, "RPG_RT.exe");
+        if (Playing() is not var (game, root, player, own)) return;
         bool easy = player != null;
         if (!easy && !File.Exists(own))
         {
             Log.LogWarning("There is no EasyRPG Player or RPG_RT.exe to run the battle test with. Put Player.exe in the game folder, or choose it in Settings under Game files.");
             return;
         }
-        var start = new System.Diagnostics.ProcessStartInfo(player ?? own) { WorkingDirectory = root, UseShellExecute = false };
-        AddProjectPath(start, player, root);
-        foreach (string argument in easy ? (string[])["--battle-test", troop.ToString()] : ["BattleTest", "HideTitle", Settings.PlayFullscreen ? "FullScreen" : "Window", troop.ToString()])
-            start.ArgumentList.Add(argument);
+        List<string> arguments = easy ? ["--battle-test", troop.ToString()] : ["BattleTest", "HideTitle", Settings.PlayFullscreen ? "FullScreen" : "Window", troop.ToString()];
         if (game.Database.Is2003)
         {
             var system = game.Database.Single(DbSections.System);
             var def = LcfSchema.Struct("System");
             if (LcfValue.Int(system, def.Field("battletest_terrain")!, true) > 0)
                 foreach (string key in (string[])["battletest_formation", "battletest_condition", "battletest_terrain"])
-                    start.ArgumentList.Add(LcfValue.Int(system, def.Field(key)!, true).ToString());
+                    arguments.Add(LcfValue.Int(system, def.Field(key)!, true).ToString());
         }
-        if (easy) start.ArgumentList.Add(Settings.PlayFullscreen ? "--fullscreen" : "--window");
-        if (easy && Translation is { } language)
-        {
-            start.ArgumentList.Add("--language");
-            start.ArgumentList.Add(language.Code);
-        }
-        try
-        {
-            System.Diagnostics.Process.Start(start)?.Dispose();
-            Log.Log($"Started a battle test with troop {troop:0000} {LogText.White(Term(game.Database.Name(DbSections.Troops, troop)))} " +
-                    $"({Path.GetFileName(start.FileName)} {string.Join(' ', start.ArgumentList)}).");
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-        {
-            Log.LogError($"Could not start {start.FileName}: {ex.Message}");
-        }
+        if (easy) arguments.Add(Settings.PlayFullscreen ? "--fullscreen" : "--window");
+        if (easy && Translation is { } language) arguments.AddRange(["--language", language.Code]);
+        Launch(player, own, root, root, arguments,
+               command => $"Started a battle test with troop {troop:0000} {LogText.White(Term(game.Database.Name(DbSections.Troops, troop)))} ({command}).");
     }
 
     private readonly HashSet<int> _changedMaps = [];

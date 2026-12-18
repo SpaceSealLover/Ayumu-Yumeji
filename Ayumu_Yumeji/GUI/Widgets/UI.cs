@@ -761,14 +761,17 @@ internal static class UI
     public static bool MouseOver(ImGuiHoveredFlags flags = ImGuiHoveredFlags.None) =>
         ImGui.IsItemHovered(flags | ImGuiHoveredFlags.NoNavOverride);
 
+    public static bool SavePressed() => ImGui.GetIO() is { KeyCtrl: true, WantTextInput: false } && ImGui.IsKeyPressed(ImGuiKey.S, false) && !ImGui.IsPopupOpen("", ImGuiPopupFlags.AnyPopup);
+
+    public static bool Inside(Vector2 at, Vector2 min, Vector2 max) => at.X >= min.X && at.Y >= min.Y && at.X < max.X && at.Y < max.Y;
+
     public static bool EnterOnItem() => EnterKey() && !ImGui.GetIO().WantTextInput && KeyboardOnItem();
 
     public static bool KeyboardOnItem()
     {
         if (ImGui.IsItemFocused()) return true;
         if (ImGui.GetItemID() != 0 || !KeyboardRect(out var on)) return false;
-        Vector2 middle = (on.Min + on.Max) * 0.5f, min = ImGui.GetItemRectMin(), max = ImGui.GetItemRectMax();
-        return middle.X >= min.X && middle.X < max.X && middle.Y >= min.Y && middle.Y < max.Y;
+        return Inside((on.Min + on.Max) * 0.5f, ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
     }
 
     private static bool KeyboardRect(out ImRect rect)
@@ -948,6 +951,17 @@ internal static class UI
 
     public static Vector4 Rgb(int r, int g, int b) => new(r / 255f, g / 255f, b / 255f, 1f);
     public static uint Rgba(int r, int g, int b, int a = 255) => (uint)(r | g << 8 | b << 16 | a << 24);
+
+    public static float SwatchSide => MathF.Round(ImGui.GetTextLineHeight()) - 4f;
+
+    public static void Swatch(uint color, bool framed = false)
+    {
+        float side = SwatchSide, line = framed ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight();
+        ImGui.Dummy(new Vector2(side + 4f, line));
+        Vector2 min = Snap(ImGui.GetItemRectMin() + new Vector2(2f, (line - side) * 0.5f));
+        ImGui.GetWindowDrawList().AddRectFilled(min, min + new Vector2(side), color);
+        ImGui.SameLine(0, ImGui.GetStyle().ItemInnerSpacing.X);
+    }
 
     public static void ColoredText(Vector4 color, string text)
     {

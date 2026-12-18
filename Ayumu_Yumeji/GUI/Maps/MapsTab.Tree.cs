@@ -332,12 +332,7 @@ internal sealed partial class MapsTab
     private void PasteMap(Game game, int parent, bool force = false)
     {
         if (Locked || CopiedMap is not { } clip) return;
-        var (lost, lacks) = (new List<string>(), new List<string>());
-        if (clip.For(game, lost, lacks) is not { } copy)
-        {
-            work.LogUnpasted("map");
-            return;
-        }
+        if (work.Unpacked(game, "map", clip.For, out var lost, out var lacks) is not { } copy) return;
         try
         {
             var info = game.PasteMap(parent, copy.Name, copy.File, copy.Fields, work.Settings.SaveBackups, force);

@@ -54,19 +54,19 @@ internal sealed partial class DatabaseTab
         if (later)
         {
             Box("Graphic", 0, 2, 3);
-            if (SystemLine("##graphic", 3))
+            if (PartLine("##graphic", 3))
             {
                 ImGui.TableNextColumn();
-                SystemName("Face");
+                PartName("Face");
                 PartField(game, actor, "Face", "face_name", "face_index", GraphicKind.Face, Rest(Em(4f), 1));
                 ImGui.TableNextColumn();
-                SystemName("Charset");
+                PartName("Charset");
                 PartField(game, actor, "Charset", "character_name", "character_index", GraphicKind.Character, Rest(Em(4f), 2));
                 actor.Check("transparent", "Transparent");
                 ImGui.TableNextColumn();
-                SystemName("Animations");
+                PartName("Animations");
                 DrawBattleset(game, db, actor, "battler_animation", Rest(Em(4f), 1));
-                EndSystemLine();
+                EndPartLine();
             }
             EndBox();
             Box("Parameter curves", 0, 3, 3);
@@ -82,15 +82,7 @@ internal sealed partial class DatabaseTab
             EndBox();
             Box("Parameter curves", 1, 2, 2, 2);
         }
-        if (levels == 0)
-        {
-            ImGui.BeginDisabled(work.ReadOnly);
-            if (ImGui.Button("Create curves")) _form.SetShorts(def, record, "parameters", new short[top * CurveEditor.Names.Length]);
-            ImGui.EndDisabled();
-        }
-        else if (_curves.Draw(ImGui.GetID("parameters"), curves, levels, game.Runtime, _form.Is2003, Inner, Rest(Em(later ? 5.5f : 9f)),
-                              later ? 3 : 2, work.ReadOnly, StartingStats(game, curves, actor.Int("initial_level"), worn)) is { } drawn)
-            _form.SetShorts(def, record, "parameters", drawn);
+        DrawCurves(game, def, record, curves, Rest(Em(later ? 5.5f : 9f)), later ? 3 : 2, StartingStats(game, curves, actor.Int("initial_level"), worn));
         EndBox();
         Box("Options", 0, 4, 3);
         DrawActorOptions(actor, later ? "Autobattle" : "Auto battle");

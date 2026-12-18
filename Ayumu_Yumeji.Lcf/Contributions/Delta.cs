@@ -49,7 +49,7 @@ internal sealed partial class DeltaJson : JsonSerializerContext { }
 public static partial class DeltaFolder
 {
     public const string MetadataFile = "contribution.json";
-    public const string UsedWithoutName = "used without a name", Named = "named";
+    public const string UsedWithoutName = "used without a name", Named = "named", SavedDifferently = "saved differently";
 
     private static readonly string[] GameFolders =
         ["Backdrop", "Battle", "Battle2", "BattleCharSet", "BattleWeapon", "CharSet", "ChipSet", "FaceSet", "Frame", "GameOver", "Language",
@@ -158,11 +158,11 @@ public static partial class DeltaFolder
         {
             var (before, after) = (under.LoadMap(id), over.LoadMap(id));
             detail = string.Join(", ", GameCompare.MapChanges(before, after, ""));
-            if (detail.Length == 0 && over.Converted) return null;
+            if (detail.Length == 0) return null;
             originals?.Add(MapFingerprint.Of(before, after));
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException) { detail = ""; }
-        return new DeltaChange(file, DeltaChange.MapPart, id, DeltaKind.Changed, name, detail.Length > 0 ? detail : "saved differently", Hash(was));
+        catch (Exception ex) when (ex is IOException or InvalidDataException or IndexOutOfRangeException or ArgumentException) { detail = SavedDifferently; }
+        return new DeltaChange(file, DeltaChange.MapPart, id, DeltaKind.Changed, name, detail, Hash(was));
     }
 
     internal static byte[]? Record(DbSection section, SortedDictionary<int, ChunkList> table, int id) =>
@@ -191,14 +191,16 @@ public static partial class DeltaFolder
             foreach (int id in before.Keys.Union(after.Keys).Order())
             {
                 byte[]? b = Record(section, before, id), d = Record(section, after, id);
-                if (b == null && d == null || b != null && d != null && b.AsSpan().SequenceEqual(d)) continue;
-                var kind = b == null ? DeltaKind.Added : d == null ? DeltaKind.Removed : DeltaKind.Changed;
+                if (KindOf(b, d) is not { } kind) continue;
                 string name = (d == null ? under : over).Name(section, id);
                 string detail = kind == DeltaKind.Changed ? Fields(section, before[id], after[id]) : "";
                 yield return new DeltaChange(file, section.Key, id, kind, name, detail, b == null ? null : Hash(b));
             }
         }
     }
+
+    private static DeltaKind? KindOf(byte[]? was, byte[]? now) =>
+        was == null ? now == null ? null : DeltaKind.Added : now == null ? DeltaKind.Removed : was.AsSpan().SequenceEqual(now) ? null : DeltaKind.Changed;
 
     private static string Fields(DbSection section, ChunkList was, ChunkList now)
     {
@@ -243,8 +245,7 @@ public static partial class DeltaFolder
         foreach (int id in under.Maps.Keys.Union(over.Maps.Keys).Where(id => id != 0).Order())
         {
             byte[]? b = Node(under, id), d = Node(over, id);
-            if (b != null && d != null && b.AsSpan().SequenceEqual(d)) continue;
-            var kind = b == null ? DeltaKind.Added : d == null ? DeltaKind.Removed : DeltaKind.Changed;
+            if (KindOf(b, d) is not { } kind) continue;
             string name = (d == null ? under : over).Name(id);
             yield return new DeltaChange(file, DeltaChange.TreePart, id, kind, name, kind == DeltaKind.Changed ? NodeFields(under.Maps[id], over.Maps[id]) : "",
                                          b == null ? null : Hash(b), kind == DeltaKind.Removed ? ContentHash(before, id) : null);
@@ -263,7 +264,7 @@ public static partial class DeltaFolder
         if ((was.Teleport, was.Escape, was.Save) != (now.Teleport, now.Escape, now.Save)) said.Add("teleport, escape and save");
         if (!was.Encounters.SequenceEqual(now.Encounters) || was.EncounterSteps != now.EncounterSteps) said.Add("encounters");
         if (was.Area != now.Area) said.Add("area");
-        return said.Count > 0 ? string.Join(", ", said) : "saved differently";
+        return said.Count > 0 ? string.Join(", ", said) : SavedDifferently;
     }
 
     public static DeltaMetadata Describe(Game under, Game over, string? contributor = null, CancellationToken cancel = default)

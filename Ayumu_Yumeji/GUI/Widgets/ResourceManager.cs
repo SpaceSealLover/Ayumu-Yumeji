@@ -127,7 +127,7 @@ internal sealed class ResourceManager
         if (Glyphs.Button("Delete", Glyph.Delete, width: whole) && picked != null) (_delete, _openDelete) = (picked.File, true);
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled) && picked != null && game.IsBaseFile(picked.Path))
-            WrappedTooltip("This file is part of the game folder, which contribution mode leaves as it is.");
+            WrappedTooltip("This file is part of the game folder, which collaboration mode leaves as it is.");
 
         ImGui.Spacing();
         ImGui.TextUnformatted("Import format");
