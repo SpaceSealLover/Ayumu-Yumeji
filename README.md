@@ -35,6 +35,19 @@ A view of all the maps and their links/connections styled like the Yume 2kki Exp
 
 ![The Nexus in Yume 2kki with every map it leads to or is reached from](docs/explorer-connections.png)
 
+## Experimental new features
+
+These can be turned on or off in Settings -> Experimental. All of them are on by default except the Effects tab.
+
+- Collaboration tab: described under [Collaboration](#collaboration)
+- Problems tab: checks for broken teleports, doors with no way back, missing files, and unused switches and variables
+- Effects tab: finds the game's effects, shows where each is given and checked, changes their names and graphics, and makes new ones
+- Yume 2kki tab: shows a save's progress the way the game counts it, what is missing and where, and unlocks or locks it
+- Add a dream start: template for quickly starting a new YNFG; a Game tab button that adds a bedroom, a dream room, a nexus and a first world
+- Commands as TKcode: an "As TKcode" button above every command list for reading and editing commands as TkoolBridge's TKcode
+- Load savegame with changes: a play mode that plays a copy of a save with some switches, variables and the party's position changed
+- Rare events and chasers: makes an event rare or a chaser from the Editor's right-click menu
+
 ## Collaboration
 
 The Collaboration tab lets several people change one game at the same time and merges their work, even when they changed the same map. RPG Maker keeps the whole database in one file and each map in a file of its own, so copying someone's files over the game undoes what anyone else changed in them. Ayumu Yumeji merges the single changes inside those files instead.
@@ -59,26 +72,12 @@ What else it does:
 - Merging a newer version of a patch brings only what has changed since, and what you rejected stays out unless it has changed too
 - Maps can also be imported from another copy of the game as new maps, with the files they need
 - The files a merge replaces are kept as backups
-- If you call it a delta instead of a patch, so can the app: turn off "Say Patch instead of Delta" in Settings -> Interface
 
 <img src="docs/collaboration-mode.png" width="49%" alt="Collaboration mode turned on for Yume 2kki, with the changes saved so far and the number ranges of three contributors"> <img src="docs/collaboration-merge.png" width="49%" alt="The changes in another contributor's patch for Yume 2kki, with two maps that both sides changed">
 
 ![Both versions of the Nexus in Yume 2kki compared before a merge, with added, removed, moved and changed events marked on the map and one event's commands side by side](docs/collaboration-nexus.png)
 
 <img src="docs/collaboration-tiles.png" width="49%" alt="Changed tiles marked on a map in Yume 2kki, with both versions of that spot below"> <img src="docs/collaboration-combine.png" width="49%" alt="An event that one side moved and the other side changed, with both changes combined">
-
-## Experimental new features
-
-These can be turned on or off in Settings -> Experimental. All of them are on by default except the Effects tab.
-
-- Collaboration tab: described under [Collaboration](#collaboration)
-- Problems tab: checks for broken teleports, doors with no way back, missing files, and unused switches and variables
-- Effects tab: finds the game's effects, shows where each is given and checked, changes their names and graphics, and makes new ones
-- Yume 2kki tab: shows a save's progress the way the game counts it, what is missing and where, and unlocks or locks it
-- Add a dream start: template for quickly starting a new YNFG; a Game tab button that adds a bedroom, a dream room, a nexus and a first world
-- Commands as TKcode: an "As TKcode" button above every command list for reading and editing commands as TkoolBridge's TKcode
-- Load savegame with changes: a play mode that plays a copy of a save with some switches, variables and the party's position changed
-- Rare events and chasers: makes an event rare or a chaser from the Editor's right-click menu
 
 ## Download
 
