@@ -559,7 +559,7 @@ internal sealed partial class MainWindow
         bool music = OnMaps, volume = music || OnYume2kki, playing = _work.AnySoundPlaying;
         string tune = Line(_work.Sounds, ref _musicShown), effect = Line(_work.Effects, ref _effectShown);
         string played = tune.Length > 0 && effect.Length > 0 ? $"{tune}  {effect}" : tune + effect;
-        string heard = music ? _mapMusic.Name : "";
+        string heard = music ? _mapMusic.FileName : "";
 
         float sliderW = UI.Em(16f);
         float musicW = !volume ? 0f : sliderW + (playing ? SongWidth(played) : 0f) +

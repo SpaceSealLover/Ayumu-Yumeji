@@ -2,6 +2,7 @@ using System.Numerics;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
+using Ayumu_Yumeji.Config;
 using Ayumu_Yumeji.Core;
 
 namespace Ayumu_Yumeji.GUI;
@@ -34,6 +35,7 @@ internal sealed partial class MainWindow
 
     private static readonly string[] GlyphNames = ["Auto", "On", "Glyphs only", "Off"], GlyphKeys = ["auto", "on", "only", "off"];
     private static readonly string[] PaneNames = ["Docked", "Floating"], PaneKeys = ["docked", "floating"];
+    private static readonly string[] SideNames = ["Left", "Right"], SideKeys = [SidePane.Left, SidePane.Right];
 
     private void DrawSettingsTab()
     {
@@ -76,7 +78,7 @@ internal sealed partial class MainWindow
         row.Checkbox("Rounded corners", ref _settings.RoundedCorners);
         row.Checkbox("Show log", ref _settings.ShowLog, "When off, only the status row shows at the bottom of the window.");
 
-        float label = LabelWidth("Button glyphs", "Side panes"), combo = MathF.Max(ComboWidth(GlyphNames), ComboWidth(PaneNames));
+        float label = LabelWidth("Button glyphs", "Side panes", "Map Tree", "Properties", "Explorer"), combo = MathF.Max(ComboWidth(GlyphNames), ComboWidth(PaneNames));
         FormLabel("Button glyphs", label);
         ImGui.BeginDisabled(!Glyphs.Available);
         Pick("##button_glyphs", ref _settings.ButtonGlyphs, GlyphNames, GlyphKeys, combo);
@@ -86,10 +88,21 @@ internal sealed partial class MainWindow
 
         FormLabel("Side panes", label);
         Pick("##side_panes", ref _settings.SidePanes, PaneNames, PaneKeys, combo);
-        HelpMarker("Docked keeps the Editor's Map Tree and Properties and the Explorer's Details at the sides. " +
-                   "Floating puts them in windows over the map that stick to its sides. Drag one away to move it freely at its own size, " +
-                   "and drag it back to its side to stick it there again.");
+        HelpMarker("Docked keeps the Editor's Map Tree and Properties and the Explorer's Properties beside the map. " +
+                   "Floating puts them in windows over the map: drag one by its title bar to move it freely at its own size, or to the left or right side to dock it there. " +
+                   "Right-click the title bar to do the same, or to reset the position and size.");
+
+        Side("Map Tree", _settings.MapTree);
+        Side("Properties", _settings.Inspector);
+        Side("Explorer", _settings.ExplorerPane);
+        HelpMarker("The side the Explorer's Properties are on.");
         EndCard();
+
+        void Side(string name, SidePane pane)
+        {
+            FormLabel(name, label);
+            if (Pick(Id("##side_", name), ref pane.Side, SideNames, SideKeys, combo)) pane.Dock(pane.OnRight);
+        }
     }
 
     private void DrawFileSettings(float width)

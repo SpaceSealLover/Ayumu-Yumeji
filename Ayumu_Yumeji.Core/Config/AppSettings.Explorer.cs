@@ -18,9 +18,7 @@ internal sealed partial class AppSettings
     public bool ExplorerTickAll = true;
     public bool ExplorerDepthLimit;
     public int ExplorerDepth = 3;
-    public float ExplorerPaneWidth;
-    public PanePlace ExplorerPaneFloat;
-    public bool ExplorerPaneStuck = true;
+    public readonly SidePane ExplorerPane = new(SidePane.Right);
     public bool ExplorerUseConditions;
     public bool ExplorerSkipClosed;
     public bool ExplorerConditionsAll;
@@ -55,9 +53,10 @@ internal sealed partial class AppSettings
         Flag("tick_all_routes", s => ref s.ExplorerTickAll),
         Flag("depth_limit", s => ref s.ExplorerDepthLimit),
         Whole("depth", s => ref s.ExplorerDepth, 0, MostDepth),
-        Real("pane_width", s => ref s.ExplorerPaneWidth),
-        Place("pane_free", s => ref s.ExplorerPaneFloat),
-        Flag("pane_stuck", s => ref s.ExplorerPaneStuck),
+        Real("pane_width", s => ref s.ExplorerPane.Width),
+        Place("pane_free", s => ref s.ExplorerPane.Float),
+        Flag("pane_stuck", s => ref s.ExplorerPane.Stuck),
+        Choice("pane_side", s => ref s.ExplorerPane.Side, SidePane.Left, SidePane.Right),
         Flag("use_conditions", s => ref s.ExplorerUseConditions),
         Flag("skip_closed", s => ref s.ExplorerSkipClosed),
         Flag("conditions_all", s => ref s.ExplorerConditionsAll),

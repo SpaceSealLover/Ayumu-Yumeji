@@ -35,10 +35,7 @@ internal sealed partial class AppSettings
     public List<string> DebugAreas = [.. DebugArea.All];
 
     public float BottomPanelHeight;
-    public float MapTreeWidth;
-    public float InspectorWidth;
-    public PanePlace MapTreeFloat, InspectorFloat;
-    public bool MapTreeStuck = true, InspectorStuck = true;
+    public readonly SidePane MapTree = new(SidePane.Left), Inspector = new(SidePane.Right);
     public string ActiveTab = "";
     public string SettingsSection = "";
 
@@ -232,12 +229,14 @@ internal sealed partial class AppSettings
         ("window",
         [
             Real("bottom_panel_height", s => ref s.BottomPanelHeight),
-            Real("map_tree_width", s => ref s.MapTreeWidth),
-            Real("inspector_width", s => ref s.InspectorWidth),
-            Place("map_tree_free", s => ref s.MapTreeFloat),
-            Place("inspector_free", s => ref s.InspectorFloat),
-            Flag("map_tree_stuck", s => ref s.MapTreeStuck),
-            Flag("inspector_stuck", s => ref s.InspectorStuck),
+            Real("map_tree_width", s => ref s.MapTree.Width),
+            Real("inspector_width", s => ref s.Inspector.Width),
+            Place("map_tree_free", s => ref s.MapTree.Float),
+            Place("inspector_free", s => ref s.Inspector.Float),
+            Flag("map_tree_stuck", s => ref s.MapTree.Stuck),
+            Flag("inspector_stuck", s => ref s.Inspector.Stuck),
+            Choice("map_tree_side", s => ref s.MapTree.Side, SidePane.Left, SidePane.Right),
+            Choice("inspector_side", s => ref s.Inspector.Side, SidePane.Left, SidePane.Right),
             Text("active_tab", s => ref s.ActiveTab),
             Text("settings_section", s => ref s.SettingsSection),
         ]),

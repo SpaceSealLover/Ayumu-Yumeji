@@ -18,7 +18,7 @@ internal sealed class MapMusic
     private bool _arrivalsUsed;
     private (GameIndex? Index, MapBgm Bgm) _bgm;
 
-    public string Name => _found is { Name: var name } && !ResourceUses.IsNone(name) ? name : "";
+    public string FileName { get; private set; } = "";
 
     public bool Heard => _player.Playing;
 
@@ -27,13 +27,16 @@ internal sealed class MapMusic
         if (map == null || work.Game is not { } game)
         {
             Stop();
-            _found = null;
+            (_found, FileName) = (null, "");
             return;
         }
         double now = ImGui.GetTime();
         var foundFor = (map, work.Pages);
         if (foundFor != _foundFor || now - _foundAt > 1.0 || _arrivals is { IsCompleted: true } && !_arrivalsUsed)
+        {
             (_found, _foundFor, _foundAt) = (Wanted(work, game, map), foundFor, now);
+            FileName = _found is not { Name: var name } || ResourceUses.IsNone(name) ? "" : Path.GetFileName(game.FilePath("Music", name)) ?? name;
+        }
         if (!on || work.Sounds.Playing || _found is not { } music || ResourceUses.IsNone(music.Name))
         {
             Stop();

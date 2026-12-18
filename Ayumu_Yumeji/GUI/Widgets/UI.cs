@@ -413,12 +413,12 @@ internal static class UI
 
     public static float ButtonWidth(string label) => TextWidth(label) + ImGui.GetStyle().FramePadding.X * 2f;
 
-    public static void BeginRowChild(string id, ImGuiWindowFlags flags = ImGuiWindowFlags.None)
+    public static void BeginRowChild(string id, ImGuiWindowFlags flags = ImGuiWindowFlags.None, float width = 0f)
     {
         float margin = MathF.Ceiling(ImGui.GetStyle().ItemSpacing.X * 0.5f);
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() - margin);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(margin, 0f));
-        ImGui.BeginChild(id, new Vector2(ImGui.GetContentRegionAvail().X + margin, 0f), ImGuiChildFlags.AlwaysUseWindowPadding, flags);
+        ImGui.BeginChild(id, new Vector2(width > 0f ? width + margin : ImGui.GetContentRegionAvail().X + margin, 0f), ImGuiChildFlags.AlwaysUseWindowPadding, flags);
         ImGui.PopStyleVar();
     }
 

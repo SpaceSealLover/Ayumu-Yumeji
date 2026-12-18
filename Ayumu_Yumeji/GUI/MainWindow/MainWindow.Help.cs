@@ -1,3 +1,4 @@
+using System.Numerics;
 using Hexa.NET.ImGui;
 using static Ayumu_Yumeji.GUI.UI;
 
@@ -21,6 +22,8 @@ internal sealed partial class MainWindow
             ("Enter", "After typing in a window's box, the same as its OK button"),
             ("Esc", "Stop typing, or close a menu or picker"),
             ("Menu key", "The same as Shift+F10, everywhere on this page"),
+            ("Drag", "On a floating pane's title bar, move it; let go at the left or right side to dock it there"),
+            ("Right-click", "On a floating pane's title bar, dock or undock it, or reset its position or size"),
             ("Double-click", "On a picture you can change, choose another"),
             ("Double-click, Ctrl+click", "On a slider, type the value"),
             ("Click", "On a column heading, sort by it: up, then down, then not at all"),
@@ -203,15 +206,20 @@ internal sealed partial class MainWindow
         Licence = "https://www.gnu.org/licenses/gpl-3.0.html";
 
     private string _helpFilter = "";
+    private float _helpBar;
 
     private void DrawHelp(float width)
     {
         var style = ImGui.GetStyle();
-        ImGui.SetNextItemWidth(-(ClearButtonSize + style.ItemInnerSpacing.X));
-        InputHint("##help_filter", FittingHint("Filter by key or what it does", "Filter"), ref _helpFilter, 128);
+        ImGui.SetNextItemWidth(width - _helpBar - ClearButtonSize - style.ItemInnerSpacing.X);
+        bool changed = InputHint("##help_filter", FittingHint("Filter by key or what it does", "Filter"), ref _helpFilter, 128);
         ImGui.SameLine(0, style.ItemInnerSpacing.X);
-        ClearButton("×##clear_help_filter", "Clear the filter", ref _helpFilter);
+        changed |= ClearButton("×##clear_help_filter", "Clear the filter", ref _helpFilter);
+        if (changed) ImGui.SetNextWindowScroll(new Vector2(-1f, 0f));
 
+        ImGui.BeginChild("##help_rows");
+        float room = ImGui.GetContentRegionAvail().X;
+        _helpBar = width - room;
         string[] words = _helpFilter.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         float column = LabelWidth(HelpKeys) + style.ItemSpacing.X;
         bool any = false;
@@ -222,7 +230,7 @@ internal sealed partial class MainWindow
             foreach (var (keys, does) in rows)
             {
                 if (!HelpShows(words, title, keys, does)) continue;
-                if (!open) BeginCard("##help_" + card, width, title);
+                if (!open) BeginCard("##help_" + card, room, title);
                 open = true;
                 InfoRow(column, keys, does);
             }
@@ -230,6 +238,7 @@ internal sealed partial class MainWindow
             any |= open;
         }
         if (!any) ColoredText(Gray, "Nothing matches.");
+        ImGui.EndChild();
     }
 
     private static bool HelpShows(string[] words, string title, string keys, string does)

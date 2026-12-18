@@ -149,45 +149,50 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         var style = ImGui.GetStyle();
         var settings = work.Settings;
         float avail = ImGui.GetContentRegionAvail().X;
-        if (settings.MapTreeWidth <= 0f) settings.MapTreeWidth = Math.Clamp(avail * 0.2f, Em(13f), Em(20f));
-        if (settings.InspectorWidth <= 0f) settings.InspectorWidth = Math.Clamp(avail * 0.3f, Em(19f), Em(29.5f));
+        var (tree, inspector) = (settings.MapTree, settings.Inspector);
+        if (tree.Width <= 0f) tree.Width = Math.Clamp(avail * 0.2f, Em(13f), Em(20f));
+        if (inspector.Width <= 0f) inspector.Width = Math.Clamp(avail * 0.3f, Em(19f), Em(29.5f));
         DrawToolbar(game);
         DrawTabs(game);
         if (settings.SidePanes == "floating")
         {
             DrawMiddle(game, 0f, floating: true);
-            if (_treePane.Begin(ref settings.MapTreeFloat, settings.MapTreeStuck, ref settings.MapTreeWidth))
+            if (_treePane.Begin())
             {
                 DrawTree(game);
                 _treePane.End();
             }
-            if (_inspectorPane.Begin(ref settings.InspectorFloat, settings.InspectorStuck, ref settings.InspectorWidth))
+            if (_inspectorPane.Begin())
             {
                 DrawInspector(game);
                 _inspectorPane.End();
             }
             return;
         }
-        const float splitter = 6f;
         float least = Em(Least), leastInspector = LeastInspectorWidth();
-        settings.MapTreeWidth = Math.Clamp(settings.MapTreeWidth, least, MathF.Max(least, avail * 0.5f));
-        settings.InspectorWidth = Math.Clamp(settings.InspectorWidth, leastInspector, MathF.Max(leastInspector, avail * 0.6f));
-        float middle = MathF.Max(least, avail - settings.MapTreeWidth - settings.InspectorWidth - splitter * 2f - style.ItemSpacing.X * 4f);
+        tree.Width = Math.Clamp(tree.Width, least, MathF.Max(least, avail * 0.5f));
+        inspector.Width = Math.Clamp(inspector.Width, leastInspector, MathF.Max(leastInspector, avail * 0.6f));
+        float middle = MathF.Max(least, avail - tree.Width - inspector.Width - FloatingPane.SplitterWidth * 2f - style.ItemSpacing.X * 4f);
 
-        ImGui.BeginChild("##map_tree", new Vector2(settings.MapTreeWidth, 0));
-        DrawTree(game);
-        ImGui.EndChild();
-        ImGui.SameLine();
-        settings.MapTreeWidth += Splitter("##tree_split", new Vector2(splitter, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
-        ImGui.SameLine();
-        DrawMiddle(game, middle, floating: false);
-        ImGui.SameLine();
-        settings.InspectorWidth -= Splitter("##inspector_split", new Vector2(splitter, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
-        ImGui.SameLine();
+        if (!tree.OnRight) TreeColumn(last: false);
+        if (!inspector.OnRight) InspectorColumn(last: false);
+        DrawMiddle(game, tree.OnRight || inspector.OnRight ? middle : 0f, floating: false);
+        if (tree.OnRight) TreeColumn(last: !inspector.OnRight);
+        if (inspector.OnRight) InspectorColumn(last: true);
 
-        ImGui.BeginChild("##map_inspector", new Vector2(0, 0));
-        DrawInspector(game);
-        ImGui.EndChild();
+        void TreeColumn(bool last)
+        {
+            _treePane.BeginColumn(last);
+            DrawTree(game);
+            _treePane.EndColumn();
+        }
+
+        void InspectorColumn(bool last)
+        {
+            _inspectorPane.BeginColumn(last);
+            DrawInspector(game);
+            _inspectorPane.EndColumn();
+        }
     }
 
     private const float Least = 8f, LeastInspector = 17f;
@@ -200,8 +205,8 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         return MathF.Max(Em(LeastInspector), tabs);
     }
 
-    private readonly FloatingPane _treePane = new("Map Tree###map_tree_float", "##map_tree", right: false),
-                                  _inspectorPane = new("Properties###map_inspector_float", "##map_inspector", right: true);
+    private readonly FloatingPane _treePane = new("Map Tree###map_tree_float", "##map_tree", work.Settings.MapTree),
+                                  _inspectorPane = new("Properties###map_inspector_float", "##map_inspector", work.Settings.Inspector);
 
     private void DrawMiddle(Game game, float width, bool floating)
     {
@@ -215,10 +220,11 @@ internal sealed partial class MapsTab(Workspace work) : ITab
 
     private void PlacePanes()
     {
-        var settings = work.Settings;
         Vector2 min = ImGui.GetCursorScreenPos(), max = min + ImGui.GetContentRegionAvail();
-        _treePane.Place(ref settings.MapTreeFloat, ref settings.MapTreeStuck, settings.MapTreeWidth, min, max, new Vector2(Em(Least)));
-        _inspectorPane.Place(ref settings.InspectorFloat, ref settings.InspectorStuck, settings.InspectorWidth, min, max, new Vector2(LeastInspectorWidth(), Em(Least)));
+        _treePane.Follow(min, max, new Vector2(Em(Least)));
+        _inspectorPane.Follow(min, max, new Vector2(LeastInspectorWidth(), Em(Least)));
+        _treePane.Place(_inspectorPane);
+        _inspectorPane.Place(_treePane);
     }
 
     private Map? InMemory(int id) => !ReferenceEquals(_sceneGame, work.Game) ? null : Edited(id)?.Map;

@@ -31,7 +31,7 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
     private ExplorerThumbnails? _thumbnails;
 
-    private readonly FloatingPane _floatingPane = new("Properties###explorer_pane_float", "##explorer_pane", right: true, rows: true);
+    private readonly FloatingPane _floatingPane = new("Properties###explorer_pane_float", "##explorer_pane", work.Settings.ExplorerPane, rows: true);
 
     private int _selected, _routeFrom;
     private int _centerMap;
@@ -108,32 +108,26 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
 
         var style = ImGui.GetStyle();
         float avail = ImGui.GetContentRegionAvail().X;
-        const float splitter = 6f;
-        float least = Em(15f), pane = Em(22f);
+        float least = Em(15f), leastPane = Em(22f);
+        var pane = settings.ExplorerPane;
         bool floating = settings.SidePanes == "floating";
-        if (settings.ExplorerPaneWidth <= 0f) settings.ExplorerPaneWidth = Math.Clamp(avail * 0.27f, pane, Em(25f));
-        settings.ExplorerPaneWidth = Math.Clamp(settings.ExplorerPaneWidth, pane, MathF.Max(pane, avail * 0.5f));
-        float left = floating ? 0f : MathF.Max(least, avail - settings.ExplorerPaneWidth - splitter - style.ItemSpacing.X * 2f);
+        if (pane.Width <= 0f) pane.Width = Math.Clamp(avail * 0.27f, leastPane, Em(25f));
+        pane.Width = Math.Clamp(pane.Width, leastPane, MathF.Max(leastPane, avail * 0.5f));
+        float wide = floating || !pane.OnRight ? 0f : MathF.Max(least, avail - pane.Width - FloatingPane.SplitterWidth - style.ItemSpacing.X * 2f);
 
-        ImGui.BeginChild("##explorer_graph", new Vector2(left, 0), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         DrawToolbar(graph);
+        if (!floating && !pane.OnRight) PaneColumn(last: false);
+        ImGui.BeginChild("##explorer_graph", new Vector2(wide, 0), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         if (floating)
         {
             Vector2 min = ImGui.GetCursorScreenPos();
-            _floatingPane.Place(ref settings.ExplorerPaneFloat, ref settings.ExplorerPaneStuck, settings.ExplorerPaneWidth, min, min + ImGui.GetContentRegionAvail(), new Vector2(pane, Em(8f)));
+            _floatingPane.Follow(min, min + ImGui.GetContentRegionAvail(), new Vector2(leastPane, Em(8f)));
+            _floatingPane.Place();
         }
         DrawCanvas(graph, floating ? [_floatingPane.Rect] : []);
         ImGui.EndChild();
-        if (!floating)
-        {
-            ImGui.SameLine();
-            settings.ExplorerPaneWidth -= Splitter("##explorer_split", new Vector2(splitter, ImGui.GetContentRegionAvail().Y), sideBySide: true, wholeLine: true);
-            ImGui.SameLine();
-            BeginRowChild("##explorer_pane");
-            DrawTabs(game, graph);
-            ImGui.EndChild();
-        }
-        else if (_floatingPane.Begin(ref settings.ExplorerPaneFloat, settings.ExplorerPaneStuck, ref settings.ExplorerPaneWidth))
+        if (!floating && pane.OnRight) PaneColumn(last: true);
+        else if (floating && _floatingPane.Begin())
         {
             DrawTabs(game, graph);
             _floatingPane.End();
@@ -141,6 +135,13 @@ internal sealed partial class ExplorerTab(Workspace work, string configDir) : IT
         Keys(graph);
         Remember();
         WriteMarks(force: false);
+
+        void PaneColumn(bool last)
+        {
+            _floatingPane.BeginColumn(last);
+            DrawTabs(game, graph);
+            _floatingPane.EndColumn();
+        }
     }
 
     private void Keys(MapGraph graph)
