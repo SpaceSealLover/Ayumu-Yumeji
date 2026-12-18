@@ -30,6 +30,7 @@ internal sealed class MapScene : IDisposable
     public static long MostBytes { get; set; } = 512L << 20;
 
     private readonly Game _game;
+    private readonly Game? _beside;
     public Map Map { get; }
     public Chipset? Chipset { get; }
     public TileSet? Tiles { get; }
@@ -49,9 +50,9 @@ internal sealed class MapScene : IDisposable
     private bool _parallaxTried;
     private long _frame;
 
-    public MapScene(Game game, Map map, TileArt? art = null)
+    public MapScene(Game game, Map map, TileArt? art = null, Game? beside = null)
     {
-        _game = game;
+        (_game, _beside) = (game, beside);
         Map = map;
         _chunksX = (map.Width + ChunkTiles - 1) / ChunkTiles;
         _chunksY = (map.Height + ChunkTiles - 1) / ChunkTiles;
@@ -63,6 +64,8 @@ internal sealed class MapScene : IDisposable
         (Chipset, Tiles, Problem) = art ?? TileArt.Load(game, map);
         if (Tiles != null) ScanAnimation();
     }
+
+    private string? Asset(string folder, string name) => _game.Asset(folder, name) ?? _beside?.Asset(folder, name);
 
     private void ScanAnimation()
     {
@@ -399,7 +402,7 @@ internal sealed class MapScene : IDisposable
         if (_charSets.TryGetValue(name, out var sheet)) return sheet;
         if (!_reading.TryGetValue(name, out var task))
         {
-            string? file = _game.Asset("CharSet", name);
+            string? file = Asset("CharSet", name);
             if (file != null) _reading[name] = Task.Run(() => PictureFile.Load(file, keyed: true));
             else _charSets[name] = null;
             return null;
@@ -446,7 +449,7 @@ internal sealed class MapScene : IDisposable
             if (_parallaxTried) return _parallax;
             if (_parallaxReading == null)
             {
-                string? file = Map.HasParallax ? _game.Asset("Panorama", Map.ParallaxName) : null;
+                string? file = Map.HasParallax ? Asset("Panorama", Map.ParallaxName) : null;
                 if (file == null) return null;
                 _parallaxReading = Task.Run(() => PictureFile.Load(file, keyed: false));
                 return null;

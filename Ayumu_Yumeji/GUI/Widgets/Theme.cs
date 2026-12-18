@@ -11,6 +11,11 @@ internal static class Theme
     public static readonly Vector4 AccentActive = Rgb(96, 178, 255);
     public static readonly Vector4 Focus = Rgb(255, 170, 60);
     public static readonly Vector4 Beyond = Rgb(178, 164, 236);
+    public static readonly Vector4 Added = Rgb(80, 220, 120);
+    public static readonly Vector4 Removed = Rgb(255, 96, 96);
+    public static readonly Vector4 Changed = Rgb(245, 210, 90);
+    public static readonly Vector4 Moved = Rgb(90, 205, 235);
+    public static readonly Vector4 Conflict = Rgb(238, 112, 232);
     public static readonly Vector4 ScriptText = Rgb(206, 157, 125);
     public static readonly Vector4 ScriptNumber = Rgb(181, 206, 168);
     public static readonly Vector4 ScriptSign = Rgb(139, 147, 160);

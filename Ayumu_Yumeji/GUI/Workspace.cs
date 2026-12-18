@@ -165,8 +165,7 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
     {
         if (lost.Count > 0) Log.LogWarning($"Some pasted text can't be written in this game's code page: {string.Join(", ", lost.Distinct().Take(8))}.");
         if (lacks.Count == 0) return;
-        string listed = string.Join(", ", lacks.Take(12)) + (lacks.Count > 12 ? $" and {lacks.Count - 12} more" : "");
-        Log.LogWarning($"The pasted {what} {(what.EndsWith('s') ? "use" : "uses")} {listed}, which this game doesn't have.");
+        Log.LogWarning($"The pasted {what} {(what.EndsWith('s') ? "use" : "uses")} {Words.Listed(lacks, 12)}, which this game doesn't have.");
     }
 
     public void LogUnpasted(string what) => Log.LogError($"The copied {what} can't be read, so nothing was pasted.");

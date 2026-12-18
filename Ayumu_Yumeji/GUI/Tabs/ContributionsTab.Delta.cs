@@ -19,7 +19,9 @@ internal sealed partial class ContributionsTab
     private DeltaMetadata? _described, _ownFor;
     private (DeltaMetadata? Of, string? Text) _outside;
     private readonly List<int> _own = [], _mergeRows = [];
-    private DeltaMerge? _mergeRowsFor;
+    private (DeltaMerge? Merge, int Version) _mergeRowsFor;
+    private readonly List<DeltaItem> _mergeOrder = [];
+    private DeltaItem? _lastPicked;
     private bool _actionsChanged;
     private Game? _describedFor;
     private (int Count, long Size, DateTime Newest) _stamp;
@@ -27,8 +29,17 @@ internal sealed partial class ContributionsTab
 
     private string _incoming = "", _base = "", _planProblem = "";
     private DeltaMerge? _merge;
-    private Game? _mergeFor;
-    private GameIndex? _plannedWith;
+    private (Game? Game, string Delta, string? Base) _asked;
+    private sealed record Listing(DeltaFiles Files, DeltaMerge Merge);
+    private readonly Background<Listing> _listing = new();
+    private DeltaFiles? _files;
+    private bool _awaitsIndex;
+    private bool _showMerge;
+    private sealed record Merged(Listing Listing, bool Done);
+    private readonly Background<Merged> _merging = new();
+    private bool _openMerging;
+    private const int QuietMergeMs = 200;
+    private const string MergingPopup = "Merge###merging";
 
     internal static string? DeltaOf(GameData data) =>
         Load(data.ContributionMode, SettingsJson.Default.Mode) is { On: true, Delta.Length: > 0 } mode ? mode.Delta : null;
@@ -53,8 +64,6 @@ internal sealed partial class ContributionsTab
             return false;
         }
     }
-
-    private static int CodePage(Game game) => game.IsEasyRpg ? 0 : game.Encoding.CodePage;
 
     private static string? Parent(Game game) => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(game.Folder));
 
@@ -132,34 +141,47 @@ internal sealed partial class ContributionsTab
             for (int i = 0; i < meta.Changes.Count; i++) _own.Add(i);
         }
         ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("Type", ImGuiTableColumnFlags.WidthFixed, Em(10f));
-        ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthFixed, Em(22f));
+        ChangeColumns();
         ImGui.TableSetupColumn("Change", ImGuiTableColumnFlags.WidthStretch);
-        HeadersRow("delta_changes", _own, fresh, column => DeltaOrder(column, meta.Changes.Count, i => meta.Changes[i]));
-        foreach (int i in _own)
-        {
-            var change = meta.Changes[i];
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            TextFitted(change.Type);
-            ImGui.TableNextColumn();
-            TextFitted(Shown(change));
-            ImGui.TableNextColumn();
-            TextFitted(Described(change));
-        }
+        HeadersRow("delta_changes", _own, fresh, column => DeltaOrder(column, meta.Changes.Count, i => meta.Changes[i], i => Described(meta.Changes[i])));
+        var clipper = ImGui.ImGuiListClipper();
+        clipper.Begin(_own.Count);
+        while (clipper.Step())
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
+            {
+                var change = meta.Changes[_own[row]];
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                TextFitted(change.Type);
+                ImGui.TableNextColumn();
+                TextFitted(Shown(change));
+                ImGui.TableNextColumn();
+                TextFitted(Described(change));
+            }
+        clipper.End();
+        clipper.Destroy();
         EndGrid();
+    }
+
+    private static void ChangeColumns()
+    {
+        TextColumn("Type", TextWidth("Battler Animation"), least: Em(4f));
+        TextColumn("Name", Em(18f), least: Em(9f));
     }
 
     private string Shown(DeltaChange change) =>
         change.Part is DeltaChange.MapPart or DeltaChange.TreePart && change.Name.Length > 0 ? change.Label.Replace(change.Name, work.MapName(change.Name)) : change.Label;
 
-    private Comparison<int>? DeltaOrder(string column, int count, Func<int, DeltaChange> change) => column switch
+    private Comparison<int>? DeltaOrder(string column, int count, Func<int, DeltaChange> change, Func<int, string> described) => column switch
     {
         "Type" => ByText(count, i => change(i).Type),
         "Name" => ByText(count, i => Shown(change(i))),
-        "Change" => ByText(count, i => Described(change(i))),
+        "Change" => ByText(count, described),
         _ => null,
     };
+
+    private static string Described(DeltaItem item) =>
+        item.LeftOut > 0 ? $"{Words.Counted(item.LeftOut, "change")} left out before" : Described(item.Change with { Detail = item.Detail });
 
     private static string Described(DeltaChange change) => change switch
     {
@@ -167,13 +189,14 @@ internal sealed partial class ContributionsTab
         { Detail: DeltaFolder.Named } => "Named",
         { Kind: DeltaKind.Added } => "Added",
         { Kind: DeltaKind.Removed } => "Removed",
-        { Part: DeltaChange.MapPart, Detail.Length: > 0 } => char.ToUpperInvariant(change.Detail[0]) + change.Detail[1..],
+        { Part: DeltaChange.MapPart, Detail.Length: > 0 } => Words.Capital(change.Detail),
         _ => change.Detail.Length > 0 ? "Changed: " + change.Detail : "Changed",
     };
 
     public void Frame()
     {
-        if (work.Game is not { Delta: { } delta } game) return;
+        if (_merging.TryTake(out var merged, out var error)) Finish(merged, error);
+        if (_merging.Running || work.Game is not { Delta: { } delta } game) return;
         if (_describing.TryTake(out var described, out var failed))
         {
             if (failed != null) work.Log.LogError("Could not read the delta folder: " + failed.Message);
@@ -199,39 +222,100 @@ internal sealed partial class ContributionsTab
         if (stamp == _stamp && !fresh) return;
         (_stamp, _describedFor) = (stamp, game);
         if (fresh) _described = null;
-        (string folder, int page) = (game.Folder, CodePage(game));
+        (string folder, int page) = (game.Folder, game.CodePage);
         string? contributor = work.Data.Contributor is { Length: > 0 } name ? name : null;
         _describing.Start((cancel, _) => DeltaFolder.Describe(Game.Open(folder, page, readOnly: true), Game.Open(folder, page, readOnly: true, [delta]), contributor, cancel));
     }
 
-    private Dictionary<string, Dictionary<string, Placed>> History() =>
-        Load(work.Data.BroughtIn, SettingsJson.Default.DictionaryStringDictionaryStringPlaced) ?? [];
+    private static Dictionary<string, Dictionary<string, Placed>> History(GameData data) =>
+        Load(data.BroughtIn, SettingsJson.Default.DictionaryStringDictionaryStringPlaced) ?? [];
 
     private void Plan(Game game)
     {
-        (_merge, _planProblem, _plannedWith) = (null, "", work.Index);
-        string incoming = _incoming.Trim(), from = _base.Trim();
-        if (incoming.Length == 0) return;
-        try { _merge = DeltaMerge.Plan(game, incoming, from.Length > 0 ? from : null, index: work.Index, history: History(), ranges: work.Data.ReadRanges()); }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        var asked = (Game: game, Delta: _incoming.Trim(), Base: _base.Trim() is { Length: > 0 } from ? from : null);
+        if (asked != _asked) _merge = null;
+        if ((asked.Delta, asked.Base) != (_asked.Delta, _asked.Base)) _files = null;
+        (_asked, _planProblem, _awaitsIndex) = (asked, "", asked.Delta.Length > 0 && work.IndexBuilding);
+        _listing.Cancel();
+        if (asked.Delta.Length == 0 || _awaitsIndex) return;
+        var (before, shown, plan) = (_files, _merge, Planner());
+        _merge = null;
+        _listing.Start((cancel, _) =>
         {
-            _planProblem = ex.Message;
+            var own = Game.Open(game.Folder, game.CodePage, readOnly: true, game.Deltas);
+            var files = DeltaFiles.Read(own, asked.Delta, asked.Base, before, cancel);
+            var merge = plan(own, files);
+            if (shown != null) merge.Follow(shown);
+            return new Listing(files, merge);
+        });
+    }
+
+    private static string Why(Exception failed) => (failed is AggregateException { InnerException: { } inner } ? inner : failed).Message;
+
+    private Func<Game, DeltaFiles, DeltaMerge> Planner()
+    {
+        var (asked, index, history, ranges, kept, renames, page) =
+            (_asked, work.Index, History(work.Data), work.Data.ReadRanges(), work.Data.BroughtInMaps, work.Settings.NamesFollowNumbers, work.Settings.CodePage);
+        return (game, files) => DeltaMerge.Plan(game, asked.Delta, asked.Base, index, history, ranges, kept, renames, files, page);
+    }
+
+    private Comparison Compared(Game game, DeltaMerge merge, DeltaItem item) =>
+        new(Shown(item.Change), () => merge.Compare(item), game, merge.Delta, merge.Base)
+        {
+            Left = () => item.Open > 0 ? $"{item.Open} to choose" : item.Waits ? "not chosen yet" : "",
+            Chosen = () =>
+            {
+                (_actionsChanged, _lastPicked) = (true, item);
+                return merge.Chosen(item);
+            },
+            WholeFromDelta = () => item.Action is DeltaAction.Take or DeltaAction.Update,
+            TakeWhole = delta =>
+            {
+                Pick(merge, item, delta ? item.Options.First(option => option is DeltaAction.Take or DeltaAction.Update) : DeltaAction.Keep);
+                return item.Map;
+            },
+        };
+
+    private void Pick(DeltaMerge merge, DeltaItem item, DeltaAction action)
+    {
+        item.Pick(action);
+        if (action == DeltaAction.Merge && item.Map == null) merge.Compare(item);
+        merge.Number();
+        merge.Refresh(item);
+        (_actionsChanged, _lastPicked) = (true, item);
+    }
+
+    private void OrderRows(DeltaMerge merge)
+    {
+        var at = merge.Items.Index().ToDictionary(entry => entry.Item, entry => entry.Index);
+        if (!ReferenceEquals(_mergeRowsFor.Merge, merge))
+        {
+            _mergeOrder.Clear();
+            _mergeOrder.AddRange(merge.Items.OrderBy(item => !item.Asks));
         }
+        else
+        {
+            _mergeOrder.RemoveAll(item => !at.ContainsKey(item));
+            var listed = _mergeOrder.ToHashSet();
+            _mergeOrder.InsertRange(_lastPicked == null ? 0 : _mergeOrder.IndexOf(_lastPicked) + 1, merge.Items.Where(item => !listed.Contains(item)).ToList());
+        }
+        _mergeRowsFor = (merge, merge.Version);
+        _mergeRows.Clear();
+        _mergeRows.AddRange(_mergeOrder.Select(item => at[item]));
     }
 
     private void DrawMerge(Game game, float width)
     {
-        if (!ReferenceEquals(_mergeFor, game) || (_plannedWith == null && work.Index != null))
-        {
-            _mergeFor = game;
-            Plan(game);
-        }
+        if (!ReferenceEquals(_asked.Game, game) || _awaitsIndex && !work.IndexBuilding) Plan(game);
+        if (_listing.TryTake(out var listing, out var failed)) (_merge, _files, _planProblem) = (listing?.Merge, listing?.Files ?? _files, failed == null ? "" : Why(failed));
+        if (_showMerge) ImGui.SetScrollHereY(0f);
+        _showMerge = false;
         BeginCard("##merge", width, "Merge");
         var style = ImGui.GetStyle();
         float browse = Glyphs.Width("Browse...", Glyph.Browse);
         FormLabel("Delta folder", LabelColumn);
         ImGui.SetNextItemWidth(-browse - style.ItemSpacing.X);
-        InputHint("##incoming", "Delta folder to merge into this game", ref _incoming, 1024);
+        InputHint("##incoming", FittingHint("Delta folder, or another copy of the game, to merge into this game", "Delta folder or another copy of the game"), ref _incoming, 1024);
         bool plan = EnterPressed();
         ImGui.SameLine();
         if (Glyphs.Button("Browse...##incoming", Glyph.Browse) && NativeDialogs.PickFolder(_incoming.Length > 0 ? _incoming : Parent(game), out string folder))
@@ -249,17 +333,28 @@ internal sealed partial class ContributionsTab
         if (plan) Plan(game);
         if (_planProblem.Length > 0) ColoredText(Yellow, _planProblem);
         if (_merge is { } merge) DrawPlanned(game, merge);
+        else if (_listing.Running || _awaitsIndex) ColoredText(Gray, "Comparing...");
         EndCard();
     }
 
-    private static string Label(DeltaItem item, DeltaAction action) => action switch
+    private static string Label(DeltaMerge merge, DeltaItem item, DeltaAction action) => action switch
     {
-        DeltaAction.Take => item.Change.Kind == DeltaKind.Added && !item.Choice ? "Add" : "Use the delta's",
+        DeltaAction.Take => item.Adds || item.Change.Kind == DeltaKind.Added && !item.Choice ? "Add" : $"Use {merge.Theirs}'s",
         DeltaAction.Renumber => item.Action == DeltaAction.Renumber ? $"Add as {item.To:0000}" : "Add as new",
         DeltaAction.Update => $"Update {item.Match:0000}",
         DeltaAction.Remove => "Remove",
-        _ => "Keep this game's",
+        DeltaAction.Merge => MergeLabel(item),
+        _ => item.Adds ? "Leave out" : "Keep this game's",
     };
+
+    private static string MergeLabel(DeltaItem item)
+    {
+        if (item.Action != DeltaAction.Merge || item.Map is not { } map) return "Merge the changes";
+        if (map.Open > 0) return $"Merge the changes, {map.Open} to choose";
+        int all = map.Changes.Count(change => change.Side != MapSide.Here), taken = map.Changes.Count(change => change.Side != MapSide.Here && change.Pick != MapPick.Here);
+        string said = taken == all ? "Merge the changes" : taken == 0 ? "Keep this game's" : $"Merge {taken} of {all} changes";
+        return item.Warnings.Count > 0 ? $"{said}, {Words.Counted(item.Warnings.Count, "warning")}" : said;
+    }
 
     private void DrawPlanned(Game game, DeltaMerge merge)
     {
@@ -267,7 +362,7 @@ internal sealed partial class ContributionsTab
         var style = ImGui.GetStyle();
         ImGui.Spacing();
         ImGui.PushTextWrapPos(0f);
-        if (merge.MadeFrom.Length > 0 && _base.Trim().Length == 0 && merge.MadeFrom != game.Title) ColoredText(Yellow, $"The delta was made from {merge.MadeFrom}.");
+        if (merge.MadeFrom.Length > 0 && _asked.Base == null && merge.MadeFrom != game.Title) ColoredText(Yellow, $"The delta was made from {merge.MadeFrom}.");
         foreach (string note in merge.Notes) ColoredText(Yellow, note);
         ImGui.PopTextWrapPos();
         if (items.Count == 0)
@@ -275,81 +370,98 @@ internal sealed partial class ContributionsTab
             ColoredText(Gray, "Nothing to merge.");
             return;
         }
-        int choices = items.Count(i => i.Choice);
-        string summary = Words.Counted(items.Count, "change") + (choices > 0 ? $", {choices} to choose" : "") +
+        int left = items.Count(i => i.Waits);
+        string summary = Words.Counted(items.Count, "change") + (left > 0 ? $", {left} to choose" : "") +
                          (merge.Same > 0 ? $". {Words.Counted(merge.Same, "file")} {(merge.Same == 1 ? "is" : "are")} already the same here." : ".");
         float right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
         ImGui.AlignTextToFramePadding();
         ImGui.TextUnformatted(summary);
-        if (choices > 1)
+        if (items.Count(i => i.Asks) > 1)
         {
-            const string keep = "Keep this game's for all", take = "Use the delta's for all";
+            string keep = "Keep this game's for all", take = $"Use {merge.Theirs}'s for all";
             float buttons = ButtonWidth(keep) + ButtonWidth(take) + style.ItemSpacing.X;
             if (ImGui.GetItemRectMax().X - ImGui.GetWindowPos().X + style.ItemSpacing.X + buttons <= right) ImGui.SameLine();
             if (ImGui.Button(keep)) Every(merge, DeltaAction.Keep);
             ImGui.SameLine();
             if (ImGui.Button(take)) Every(merge, DeltaAction.Take);
         }
-        float pad = style.CellPadding.Y * 2f;
-        float height = ImGui.GetTextLineHeight() + pad + 2f + items.Take(16).Sum(i => (i.Choice ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight()) + pad), combo = Em(12f);
-        if (ImGui.BeginTable("##incoming", 4, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, height)))
+        bool framed = items.Any(item => item.Choice || item.Compares);
+        (DeltaItem Item, DeltaAction Action)? picked = null;
+        if (ImGui.BeginTable("##incoming", 5, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, Rows(items.Count, framed ? ImGui.GetFrameHeight() : ImGui.GetTextLineHeight()))))
         {
             ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableSetupColumn("Type", ImGuiTableColumnFlags.WidthFixed, Em(10f));
-            ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthFixed, Em(22f));
-            ImGui.TableSetupColumn("Change", ImGuiTableColumnFlags.WidthFixed, Em(22f));
-            ControlColumn("Merge as", combo, stretch: true);
-            bool fresh = !ReferenceEquals(_mergeRowsFor, merge) || _actionsChanged;
-            if (!ReferenceEquals(_mergeRowsFor, merge))
-            {
-                _mergeRowsFor = merge;
-                _mergeRows.Clear();
-                for (int i = 0; i < items.Count; i++) _mergeRows.Add(i);
-            }
+            ChangeColumns();
+            ControlColumn("Change", Em(10f), stretch: true, weight: 2f);
+            ControlColumn("Merge as", ComboWidth(["Merge the changes, 99 to choose"]), stretch: true, weight: 1f);
+            ControlColumn("##compare", CompareWidth);
+            bool stale = _mergeRowsFor != (merge, merge.Version), fresh = stale || _actionsChanged;
+            if (stale) OrderRows(merge);
             _actionsChanged = false;
-            HeadersRow("delta_merge", _mergeRows, fresh,
-                column => column == "Merge as" ? ByText(items.Count, i => Label(items[i], items[i].Action)) : DeltaOrder(column, items.Count, i => items[i].Change));
-            foreach (int i in _mergeRows)
-            {
-                var item = items[i];
-                ImGui.PushID(i);
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                if (item.Choice) ImGui.AlignTextToFramePadding();
-                TextFitted(item.Change.Type);
-                ImGui.TableNextColumn();
-                if (item.Choice) ImGui.AlignTextToFramePadding();
-                TextFitted(Shown(item.Change));
-                ImGui.TableNextColumn();
-                if (item.Choice) ImGui.AlignTextToFramePadding();
-                TextFitted(Described(item.Change));
-                ImGui.TableNextColumn();
-                if (!item.Choice) TextFitted(Label(item, item.Action));
-                else
+            HeadersRow("delta_merge", _mergeRows, fresh, column => column == "Merge as"
+                ? ByText(items.Count, i => Label(merge, items[i], items[i].Action)) : DeltaOrder(column, items.Count, i => items[i].Change, i => Described(items[i])));
+            DeltaItem? compared = null;
+            bool refreshed = false;
+            var clipper = ImGui.ImGuiListClipper();
+            clipper.Begin(_mergeRows.Count);
+            while (clipper.Step())
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
                 {
-                    ImGui.SetNextItemWidth(combo);
-                    if (ImGui.BeginCombo("##do", Label(item, item.Action)))
+                    int i = _mergeRows[row];
+                    var item = items[i];
+                    refreshed = refreshed || merge.Refresh(item);
+                    ImGui.PushID(i);
+                    ImGui.TableNextRow();
+                    foreach (string text in (ReadOnlySpan<string>)[item.Change.Type, Shown(item.Change), Described(item)])
                     {
-                        foreach (var option in item.Options)
-                            if (ComboRow(Label(item, option), option == item.Action))
-                            {
-                                item.Action = option;
-                                merge.Number();
-                                _actionsChanged = true;
-                            }
-                        ImGui.EndCombo();
+                        ImGui.TableNextColumn();
+                        if (framed) ImGui.AlignTextToFramePadding();
+                        TextFitted(text);
                     }
-                    if (ImGui.IsItemHovered()) WrappedTooltip(item.Why);
+                    ImGui.TableNextColumn();
+                    if (!item.Choice)
+                    {
+                        if (framed) ImGui.AlignTextToFramePadding();
+                        TextFitted(Label(merge, item, item.Action));
+                    }
+                    else
+                    {
+                        ImGui.SetNextItemWidth(Fill);
+                        var warnings = item.Warnings;
+                        if (warnings.Count > 0) ImGui.PushStyleColor(ImGuiCol.Text, Yellow);
+                        bool open = FittedCombo("##do", Label(merge, item, item.Action));
+                        if (warnings.Count > 0) ImGui.PopStyleColor();
+                        if (open)
+                        {
+                            foreach (var option in item.Options)
+                                if (ComboRow(Label(merge, item, option), option == item.Action)) picked = (item, option);
+                            ImGui.EndCombo();
+                        }
+                        if (ImGui.IsItemHovered()) WrappedTooltip(string.Join('\n', [item.Why, .. warnings.Select(warning => warning.Text)]));
+                    }
+                    ImGui.TableNextColumn();
+                    if (item.Compares && CompareButton(item.Waits)) compared = item;
+                    ImGui.PopID();
                 }
-                ImGui.PopID();
-            }
+            clipper.End();
+            clipper.Destroy();
             EndGrid();
+            if (picked is var (chosen, action)) Pick(merge, chosen, action);
+            if (compared != null)
+            {
+                var maps = _mergeRows.Select(i => items[i]).Where(item => item.Compares).ToList();
+                Open(game, [.. maps.Select(item => Compared(game, merge, item))], maps.IndexOf(compared));
+            }
         }
-        ImGui.BeginDisabled(work.ReadOnly || items.All(i => i.Action == DeltaAction.Keep));
+        int asked = items.Sum(i => i.Open);
+        bool kept = items.All(i => i.Action == DeltaAction.Keep);
+        ImGui.BeginDisabled(work.ReadOnly || asked > 0 || kept);
         if (Theme.PrimaryButton("Merge")) work.Guard(() => Apply(game, merge));
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-            WrappedTooltip(work.ReadOnly ? "The game is open read-only." : game.Delta != null ? "Saves the merged changes to your delta folder."
+            WrappedTooltip(work.ReadOnly ? "The game is open read-only."
+                           : asked > 0 ? $"Choose a version for {Words.Counted(asked, "change")} on {string.Join(", ", items.Where(i => i.Open > 0).Select(i => Shown(i.Change)))} first."
+                           : kept ? "Every change is set to keep this game's, so there is nothing to merge."
+                           : game.Delta != null ? "Saves the merged changes to your delta folder."
                            : "Merges the changes into the game. The files it replaces are kept as backups.");
     }
 
@@ -361,39 +473,77 @@ internal sealed partial class ContributionsTab
 
     private void Every(DeltaMerge merge, DeltaAction action)
     {
-        foreach (var item in merge.Items.Where(i => i.Choice))
-            item.Action = item.Options.Contains(action) ? action : item.Options[0];
+        foreach (var item in merge.Items.Where(i => i.Asks))
+        {
+            if (item.Options[0] == DeltaAction.Merge && item.Map is { } map)
+            {
+                map.ChooseAll(action == DeltaAction.Take, onlyConflicts: true);
+                item.Pick(DeltaAction.Merge);
+            }
+            else item.Pick(item.Options.Contains(action) ? action : item.Options[0]);
+        }
         merge.Number();
-        _actionsChanged = true;
+        (_actionsChanged, _lastPicked) = (true, null);
     }
 
     private void Apply(Game game, DeltaMerge shown)
     {
         if (work.ReadOnly || !ReferenceEquals(work.Game, game)) return;
-        try
+        var (asked, before, plan, data) = (_asked, _files, Planner(), work.Data);
+        var (backups, keepDeleted) = (work.Settings.SaveBackups, work.Settings.KeepDeleted);
+        _merging.Start((_, _) =>
         {
-            string from = _base.Trim();
-            var merge = DeltaMerge.Plan(game, _incoming.Trim(), from.Length > 0 ? from : null, index: work.Index, history: History(), ranges: work.Data.ReadRanges());
-            if (merge.Items.Count != shown.Items.Count ||
-                merge.Items.Zip(shown.Items).Any(pair => pair.First.Change != pair.Second.Change || !pair.First.Options.SequenceEqual(pair.Second.Options)))
-            {
-                (_merge, _planProblem) = (merge, "The game changed since this list was made. Check it and merge again.");
-                return;
-            }
-            foreach (var (fresh, chosen) in merge.Items.Zip(shown.Items)) fresh.Action = chosen.Action;
-            merge.Apply(work.Settings.SaveBackups);
-            var history = History();
+            var own = Game.Open(game.Folder, game.CodePage, deltas: game.Deltas);
+            var files = DeltaFiles.Read(own, asked.Delta, asked.Base, before);
+            var merge = plan(own, files);
+            if (!merge.Follow(shown)) return new Merged(new Listing(files, merge), Done: false);
+            merge.Apply(backups, keepDeleted);
+            Remember(merge, data);
+            return new Merged(new Listing(files, merge), Done: true);
+        });
+        _openMerging = !_merging.Wait(QuietMergeMs);
+    }
+
+    private void Remember(DeltaMerge merge, GameData data)
+    {
+        if (merge.Placements.Count > 0)
+        {
+            var history = History(data);
             if (!history.TryGetValue(merge.Identity, out var placed)) history[merge.Identity] = placed = [];
             foreach (var (key, at) in merge.Placements) placed[key] = at;
-            Store(work.Data.BroughtIn, history, SettingsJson.Default.DictionaryStringDictionaryStringPlaced, "where the delta was merged");
-            int merged = merge.Items.Count(i => i.Action != DeltaAction.Keep), renumbered = merge.Items.Count(i => i.Action == DeltaAction.Renumber);
-            work.Log.Log($"Merged {Words.Counted(merged, "change")} from {_incoming.Trim()}" + (renumbered > 0 ? $", {renumbered} of them under new numbers." : "."));
-            work.OpenGame(game.Folder, work.ReadOnly);
+            Store(data.BroughtIn, history, SettingsJson.Default.DictionaryStringDictionaryStringPlaced, "where the delta was merged");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        try { merge.KeepMaps(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            work.Log.LogError($"Could not merge the delta: {ex.Message}");
-            work.OpenGame(game.Folder, work.ReadOnly);
+            work.Log.LogWarning($"Could not keep the merged maps for the next merge of this delta: {ex.Message}");
         }
+    }
+
+    private void Finish(Merged? merged, Exception? failed)
+    {
+        if (merged is { Done: false })
+        {
+            (_merge, _files, _planProblem) = (merged.Listing.Merge, merged.Listing.Files, "The game changed since this list was made. Check it and merge again.");
+            return;
+        }
+        if (merged == null) work.Log.LogError($"Could not merge {_asked.Delta}: {Why(failed!)}");
+        else
+        {
+            var items = merged.Listing.Merge.Items;
+            int taken = items.Count(i => i.Action != DeltaAction.Keep), renumbered = items.Count(i => i.Action == DeltaAction.Renumber);
+            work.Log.Log($"Merged {Words.Counted(taken, "change")} from {_asked.Delta}" + (renumbered > 0 ? $", {renumbered} of them under new numbers." : "."));
+        }
+        if (work.Game is { } game) work.OpenGame(game.Folder, work.ReadOnly);
+    }
+
+    private void DrawMerging()
+    {
+        if (_openMerging) ImGui.OpenPopup(MergingPopup);
+        _openMerging = false;
+        if (!BeginDialog(MergingPopup)) return;
+        ColoredText(Gray, "Merging the changes...");
+        if (!_merging.Running) ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
     }
 }

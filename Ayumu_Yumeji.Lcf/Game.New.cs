@@ -69,10 +69,7 @@ public sealed partial class Game
     private static byte[] TemplateDatabase(string install, Encoding encoding)
     {
         var file = LcfFile.Read(File.ReadAllBytes(Path.Combine(install, RpgMakerInstall.Database)), "LcfDataBase", RpgMakerInstall.Database);
-        var from = Encoding.GetEncoding(RpgMakerInstall.TextCodePage);
-        if (!Transcode.Same(from, encoding))
-            foreach (var section in DbSections.All)
-                if (Transcode.DatabasePart(section, file.Top.Get(section.Chunk), from, encoding, null, dropUnfit: true) is { } part) file.Top.Set(section.Chunk, part);
+        Transcode.Database(file.Top, Encoding.GetEncoding(RpgMakerInstall.TextCodePage), encoding, null, dropUnfit: true);
         return file.ToBytes();
     }
 

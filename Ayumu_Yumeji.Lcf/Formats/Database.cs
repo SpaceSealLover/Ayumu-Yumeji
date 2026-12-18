@@ -110,6 +110,13 @@ public sealed class Database
         return db;
     }
 
+    internal void Reencode(Encoding to, ICollection<string> lost)
+    {
+        Transcode.Database(Raw, _encoding, to, lost);
+        _encoding = to;
+        Read();
+    }
+
     // Each list is built in full and then swapped in, so other threads never see one change under them.
     private void Read()
     {
@@ -372,15 +379,7 @@ public sealed class Database
         for (int i = record.Count - 1; i >= 0; i--)
         {
             var (id, data) = record[i];
-            if (was.Has(id) || fields.Field(id) is not { } field) continue;
-            bool missing = field.Kind switch
-            {
-                FieldKind.Number or FieldKind.Flag or FieldKind.Choice or FieldKind.Reference =>
-                    data.Length > 0 && Ber.ReadInt(data.Span) == field.DefaultFor(Is2003),
-                FieldKind.Text => _encoding.GetString(data.Span) == field.DefaultText,
-                _ => false,
-            };
-            if (missing) record.RemoveAt(i);
+            if (!was.Has(id) && fields.Field(id) is { } field && LcfValue.IsDefault(field, data, _encoding, Is2003)) record.RemoveAt(i);
         }
     }
 

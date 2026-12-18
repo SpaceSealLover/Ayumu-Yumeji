@@ -36,9 +36,7 @@ internal sealed partial class MapsTab
         if (_shownFor == (pages, editor)) return;
         _shownFor = (pages, editor);
         _shown.Clear();
-        foreach (var ev in map.Events.Values)
-            _shown.Add((ev, editor ? ev.Pages.FirstOrDefault() : PageRules.Active(ev, pages, game.Database.Is2003)));
-        _shown.Sort((a, b) => (a.Event.Y, a.Event.Id).CompareTo((b.Event.Y, b.Event.Id)));
+        _shown.AddRange(MapCanvas.Shown(map, pages, editor, game.Database.Is2003));
     }
 
     private void RefreshLinks(Map map)
@@ -106,11 +104,7 @@ internal sealed partial class MapsTab
         if (_fitOnDraw || (_fitFrames > 0 && size != _canvasSize))
         {
             _fitOnDraw = false;
-            float fit = MathF.Min(size.X / mapW, size.Y / mapH);
-            float zoom = ZoomSteps[0];
-            foreach (float step in ZoomSteps)
-                if (step <= fit && step <= 3f) zoom = step;
-            settings.MapZoom = zoom;
+            settings.MapZoom = MapLens.Fitting(size, new Vector2(mapW, mapH));
             _center = new Vector2(mapW, mapH) * 0.5f;
         }
         _canvasSize = size;
@@ -351,26 +345,8 @@ internal sealed partial class MapsTab
                 if (ev.X >= tx0 && ev.X <= tx1 && ev.Y >= ty0 && ev.Y <= ty1) MapCanvas.EventCircle(dl, topLeft + new Vector2(ev.X, ev.Y) * tile, z);
             return;
         }
-        float inset = MapCanvas.BoxInset(z);
-        var (num, den) = MapCanvas.EditorScale(z);
-        bool pictures = settings.EditorView && tile >= 8f && num > 0;
         int alpha = EventAlpha;
-
-        if (pictures) Sampling.Pixel(dl);
-        foreach (var (ev, page) in _shown)
-        {
-            if (ev.X < tx0 || ev.X > tx1 || ev.Y < ty0 || ev.Y > ty1) continue;
-            Vector2 square = topLeft + new Vector2(ev.X, ev.Y) * tile;
-            Vector2 min = square + new Vector2(inset), max = square + new Vector2(tile - inset);
-            if (settings.EditorView) MapCanvas.EditorBox(dl, scene, page, min, max, inset >= 2f, pictures, num, den);
-            else if (settings.ShowEventMarks && tile >= 3f && (page == null || scene.DrawsNothing(page)))
-            {
-                dl.AddRectFilled(min, max, MapCanvas.Faded(MapCanvas.TriggerColor(page, page == null ? 26 : 46), alpha));
-                dl.AddOutline(min, max, MapCanvas.Faded(MapCanvas.TriggerColor(page, page == null ? 110 : 200), alpha));
-            }
-        }
-        if (pictures) Sampling.Smooth(dl);
-
+        MapCanvas.EventBoxes(dl, scene, _shown, topLeft, z, (tx0, tx1, ty0, ty1), settings.EditorView, settings.ShowEventMarks, alpha);
         if (copied) return;
         bool numbers = settings.ShowEventIds && tile >= 24f;
         var framed = new HashSet<(int X, int Y)>();
@@ -450,17 +426,9 @@ internal sealed partial class MapsTab
         if (work.Save is { } save && save.MapId == map.Id) Ring(save.X, save.Y, ImGui.GetColorU32(Theme.AccentActive), "Party");
         if (work.Profile is { HasShortcut: true, ShortcutVariables: var shortcut } && work.Save is { } s && s.Variable(shortcut.Map) == map.Id)
             Ring(s.Variable(shortcut.X), s.Variable(shortcut.Y), Rgba(255, 210, 90), "Phone shortcut");
-        if (_flash is { } flash)
-        {
-            double age = ImGui.GetTime() - flash.At;
-            if (age > 2.5) _flash = null;
-            else
-            {
-                int alpha = (int)(200 * (0.5 + 0.5 * Math.Cos(age * 9.0)) * (1.0 - age / 2.5));
-                Vector2 min = topLeft + new Vector2(flash.X, flash.Y) * tile;
-                dl.AddOutline(min - new Vector2(3f), min + new Vector2(tile + 3f), Rgba(255, 240, 120, Math.Clamp(alpha + 40, 0, 255)), 3f);
-            }
-        }
+        if (_flash is not { } flash) return;
+        Vector2 square = topLeft + new Vector2(flash.X, flash.Y) * tile;
+        if (!MapCanvas.Flash(dl, square, square + new Vector2(tile), flash.At)) _flash = null;
     }
 
     private void DrawStatus(ImDrawListPtr dl, MapScene scene, Vector2 origin, Vector2 size, (int X, int Y)? hover, ReadOnlySpan<(Vector2 Min, Vector2 Max)> covers)

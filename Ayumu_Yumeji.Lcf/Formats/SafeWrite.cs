@@ -53,7 +53,13 @@ public static class SafeWrite
         try
         {
             WriteNew(tmp, bytes);
-            File.Move(tmp, path, overwrite: true);
+            for (int tries = 1; ; tries++)
+                try
+                {
+                    File.Move(tmp, path, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && tries < MoveTries) { Thread.Sleep(MoveWaitMs); }
         }
         catch
         {
@@ -62,6 +68,8 @@ public static class SafeWrite
         }
         return new Written(backup, FileStamp.Of(path));
     }
+
+    private const int MoveTries = 5, MoveWaitMs = 30;
 
     public static void Replace(string path, byte[] bytes)
     {

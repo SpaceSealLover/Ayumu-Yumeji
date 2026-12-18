@@ -305,16 +305,16 @@ internal sealed partial class MapsTab(Workspace work) : ITab
     private string _title = "", _facts = "";
 
     public (string Title, string Facts)? Status => Map == null ? null : (_title, _facts);
-    private string _zoomLabel = "";
-    private float _zoomShown = -1f;
+
+    internal const string ZoomHelp = "Fit the map to the view. Ctrl+0. Scroll, or press Ctrl+Plus and Ctrl+Minus, to zoom; " +
+                                     "drag with the right or middle button, or press Ctrl+arrow keys, to move.";
 
     private void DrawToolbar(Game game)
     {
         var settings = work.Settings;
         var style = ImGui.GetStyle();
         var map = Map;
-        float gap = style.ItemSpacing.X, inner = style.ItemInnerSpacing.X, square = ImGui.GetFrameHeight();
-        float zoomWidth = ButtonWidth("12.5%");
+        float gap = style.ItemSpacing.X, inner = style.ItemInnerSpacing.X;
         float left = ImGui.GetCursorPosX(), room = ImGui.GetContentRegionAvail().X;
         Span<float> widths = stackalloc float[12];
         int fewerView = 0, fewerEdit = 0;
@@ -353,18 +353,10 @@ internal sealed partial class MapsTab(Workspace work) : ITab
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             WrappedTooltip("Go forward again. Alt+Right or the mouse's forward button.");
 
-        if (_zoomShown != settings.MapZoom)
-        {
-            _zoomShown = settings.MapZoom;
-            _zoomLabel = $"{settings.MapZoom * 100:0.#}%##zoom";
-        }
         row.Place(zoom);
-        if (Glyphs.Square("-##zoom_out", Glyph.ZoomOut, "Zoom out", square)) Zoom(-1, null);
-        ImGui.SameLine(0, inner);
-        if (ImGui.Button(_zoomLabel, new Vector2(zoomWidth, 0f))) _fitOnDraw = true;
-        if (HelpHovered()) WrappedTooltip("Fit the map to the view. Ctrl+0. Scroll, or press Ctrl+Plus and Ctrl+Minus, to zoom; drag with the right or middle button, or press Ctrl+arrow keys, to move.");
-        ImGui.SameLine(0, inner);
-        if (Glyphs.Square("+##zoom_in", Glyph.ZoomIn, "Zoom in", square)) Zoom(1, null);
+        var (zoomed, fitted) = MapLens.ZoomButtons("zoom", settings.MapZoom, ZoomHelp);
+        if (zoomed != 0) Zoom(zoomed, null);
+        _fitOnDraw |= fitted;
 
         row.Place(views);
         ViewButton("Game", Glyph.GameView, nameViews, editor: false,
@@ -572,7 +564,7 @@ internal sealed partial class MapsTab(Workspace work) : ITab
             dropped < 0 ? ButtonWidth(label) : Glyphs.Width(label, glyph, dropped < set);
         float inner = ImGui.GetStyle().ItemInnerSpacing.X;
         widths[0] = Width("Back", Glyph.Back, view, 1) + inner + Width("Forward", Glyph.Forward, view, 1);
-        widths[1] = ImGui.GetFrameHeight() * 2f + inner * 2f + ButtonWidth("12.5%");
+        widths[1] = MapLens.ZoomButtonsWidth;
         widths[2] = Width("Game", Glyph.GameView, view, 3) + 1f + Width("Editor", Glyph.EditorView, view, 3);
         widths[3] = Width("Show...", Glyph.Show, view, 3);
         widths[4] = Width("Grid", Glyph.Grid, view, 3);
@@ -674,11 +666,7 @@ internal sealed partial class MapsTab(Workspace work) : ITab
 
     private void Zoom(int steps, Vector2? around)
     {
-        float zoom = work.Settings.MapZoom;
-        int index = 0;
-        for (int i = 0; i < ZoomSteps.Length; i++)
-            if (MathF.Abs(ZoomSteps[i] - zoom) < MathF.Abs(ZoomSteps[index] - zoom)) index = i;
-        float next = ZoomSteps[Math.Clamp(index + steps, 0, ZoomSteps.Length - 1)];
+        float zoom = work.Settings.MapZoom, next = MapLens.Stepped(zoom, steps);
         if (around is { } offset) _center += offset / zoom - offset / next;
         work.Settings.MapZoom = next;
         _fitFrames = 0;

@@ -106,16 +106,54 @@ internal static class MapCanvas
         }
     }
 
-    public static void EditorBox(ImDrawListPtr dl, MapScene scene, EventPage? page, Vector2 min, Vector2 max, bool framed, bool pictures, int num, int den)
+    private static void EditorBox(ImDrawListPtr dl, MapScene scene, EventPage? page, Vector2 min, Vector2 max, bool framed, bool pictures, int num, int den, int alpha)
     {
-        if (framed) dl.AddOutline(min - Vector2.One, max + Vector2.One, Rgba(0, 0, 0, 150));
+        if (framed) dl.AddOutline(min - Vector2.One, max + Vector2.One, Faded(Rgba(0, 0, 0, 150), alpha));
         if (pictures && page != null && scene.EditorSprite(page, num, den) is { } sprite)
         {
-            if (sprite.Backing != 0) dl.AddRectFilled(min, max, sprite.Backing);
-            dl.AddImage(sprite.Texture.Ref, min, max, sprite.Uv0, sprite.Uv1);
+            if (sprite.Backing != 0) dl.AddRectFilled(min, max, Faded(sprite.Backing, alpha));
+            dl.AddImage(sprite.Texture.Ref, min, max, sprite.Uv0, sprite.Uv1, Faded(0xFFFFFFFFu, alpha));
         }
-        else dl.AddRectFilled(min, max, TriggerColor(page, 56));
-        dl.AddOutline(min, max, TriggerColor(page, 240));
+        else dl.AddRectFilled(min, max, Faded(TriggerColor(page, 56), alpha));
+        dl.AddOutline(min, max, Faded(TriggerColor(page, 240), alpha));
+    }
+
+    public static (MapEvent Event, EventPage? Page)[] Shown(Map map, IPageState pages, bool editor, bool is2003) =>
+        [.. map.Events.Values.OrderBy(ev => ev.Y).ThenBy(ev => ev.Id).Select(ev => (ev, editor ? ev.Pages.FirstOrDefault() : PageRules.Active(ev, pages, is2003)))];
+
+    public static void EventBoxes(ImDrawListPtr dl, MapScene scene, IEnumerable<(MapEvent Event, EventPage? Page)> shown, Vector2 topLeft, float z,
+                                  (int X0, int X1, int Y0, int Y1) squares, bool editor, bool marks, int alpha)
+    {
+        float tile = 16f * z, inset = BoxInset(z);
+        var (num, den) = EditorScale(z);
+        bool pictures = editor && tile >= 8f && num > 0;
+        if (pictures) Sampling.Pixel(dl);
+        foreach (var (ev, page) in shown)
+        {
+            if (ev.X < squares.X0 || ev.X > squares.X1 || ev.Y < squares.Y0 || ev.Y > squares.Y1) continue;
+            Vector2 square = topLeft + new Vector2(ev.X, ev.Y) * tile;
+            Vector2 min = square + new Vector2(inset), max = square + new Vector2(tile - inset);
+            if (editor) EditorBox(dl, scene, page, min, max, inset >= 2f, pictures, num, den, alpha);
+            else if (marks && tile >= 3f && (page == null || scene.DrawsNothing(page)))
+            {
+                dl.AddRectFilled(min, max, Faded(TriggerColor(page, page == null ? 26 : 46), alpha));
+                dl.AddOutline(min, max, Faded(TriggerColor(page, page == null ? 110 : 200), alpha));
+            }
+        }
+        if (pictures) Sampling.Smooth(dl);
+    }
+
+    public static void Graphic(ImDrawListPtr dl, MapScene? scene, EventPage page, Vector2 at, Vector2 box, long ticks)
+    {
+        dl.AddRectFilled(at, at + box, Rgba(0, 0, 0));
+        if (scene?.GameSprite(page, ticks) is { } sprite)
+        {
+            float zoom = MathF.Max(1f, MathF.Min(PixelZoom(2f), MathF.Floor(MathF.Min(box.X / sprite.Width, box.Y / sprite.Height))));
+            Sampling.Pixel(dl);
+            SpriteImage(dl, sprite, page, Snap(at + (box - new Vector2(sprite.Width, sprite.Height) * zoom) * 0.5f), zoom, 255);
+            Sampling.Smooth(dl);
+        }
+        dl.AddOutline(at, at + box, ImGui.GetColorU32(ImGuiCol.Border));
     }
 
     public static void EventCircle(ImDrawListPtr dl, Vector2 square, float z)
@@ -149,32 +187,51 @@ internal static class MapCanvas
         dl.AddOutline(min + new Vector2(5f), max - new Vector2(5f), dark);
     }
 
-    public static void SquaresFrame(ImDrawListPtr dl, Vector2 topLeft, float tile, IReadOnlySet<(int X, int Y)> squares, uint color)
+    public readonly record struct RimSquare(int X, int Y, int Touches);
+
+    private static readonly (int X, int Y)[] Around = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)];
+
+    public static RimSquare[] Rim(IReadOnlySet<(int X, int Y)> squares) =>
+        [.. squares.SelectMany(at => Around.Select(step => (X: at.X + step.X, Y: at.Y + step.Y))).Where(at => !squares.Contains(at)).Distinct()
+                   .Select(at => new RimSquare(at.X, at.Y, Around.Select((step, side) => squares.Contains((at.X + step.X, at.Y + step.Y)) ? 1 << side : 0).Sum()))];
+
+    public static void SquaresFrame(ImDrawListPtr dl, Vector2 topLeft, float tile, IReadOnlySet<(int X, int Y)> squares, uint color) =>
+        SquaresFrame(dl, topLeft, tile, Rim(squares), color, (int.MinValue, int.MaxValue, int.MinValue, int.MaxValue));
+
+    public static void SquaresFrame(ImDrawListPtr dl, Vector2 topLeft, float tile, RimSquare[] rim, uint color, (int X0, int X1, int Y0, int Y1) seen)
     {
-        var near = new HashSet<(int X, int Y)>();
-        foreach (var (x, y) in squares)
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++)
-                    if (!squares.Contains((x + dx, y + dy))) near.Add((x + dx, y + dy));
-        foreach (var (x, y) in near)
+        foreach (var (x, y, touches) in rim)
         {
+            if (x < seen.X0 || x > seen.X1 || y < seen.Y0 || y > seen.Y1) continue;
             Vector2 min = topLeft + new Vector2(x, y) * tile, max = min + new Vector2(tile);
             if (tile < 4f)
             {
                 dl.AddRectFilled(min, max, color);
                 continue;
             }
-            bool left = squares.Contains((x - 1, y)), right = squares.Contains((x + 1, y)), up = squares.Contains((x, y - 1)), down = squares.Contains((x, y + 1));
+            bool Touches(int side) => (touches >> side & 1) != 0;
+            bool left = Touches(0), right = Touches(1), up = Touches(2), down = Touches(3);
             float l = left ? min.X + 2f : min.X, r = right ? max.X - 2f : max.X, t = up ? min.Y + 2f : min.Y, b = down ? max.Y - 2f : max.Y;
             if (left) dl.AddRectFilled(min, new Vector2(l, max.Y), color);
             if (right) dl.AddRectFilled(new Vector2(r, min.Y), max, color);
             if (up) dl.AddRectFilled(new Vector2(l, min.Y), new Vector2(r, t), color);
             if (down) dl.AddRectFilled(new Vector2(l, b), new Vector2(r, max.Y), color);
-            if (!left && !up && squares.Contains((x - 1, y - 1))) dl.AddRectFilled(min, min + new Vector2(2f), color);
-            if (!right && !up && squares.Contains((x + 1, y - 1))) dl.AddRectFilled(new Vector2(max.X - 2f, min.Y), new Vector2(max.X, min.Y + 2f), color);
-            if (!left && !down && squares.Contains((x - 1, y + 1))) dl.AddRectFilled(new Vector2(min.X, max.Y - 2f), new Vector2(min.X + 2f, max.Y), color);
-            if (!right && !down && squares.Contains((x + 1, y + 1))) dl.AddRectFilled(max - new Vector2(2f), max, color);
+            if (!left && !up && Touches(4)) dl.AddRectFilled(min, min + new Vector2(2f), color);
+            if (!right && !up && Touches(5)) dl.AddRectFilled(new Vector2(max.X - 2f, min.Y), new Vector2(max.X, min.Y + 2f), color);
+            if (!left && !down && Touches(6)) dl.AddRectFilled(new Vector2(min.X, max.Y - 2f), new Vector2(min.X + 2f, max.Y), color);
+            if (!right && !down && Touches(7)) dl.AddRectFilled(max - new Vector2(2f), max, color);
         }
+    }
+
+    private const double FlashSeconds = 2.5;
+
+    public static bool Flash(ImDrawListPtr dl, Vector2 min, Vector2 max, double since)
+    {
+        double age = ImGui.GetTime() - since;
+        if (age > FlashSeconds) return false;
+        int alpha = (int)(200 * (0.5 + 0.5 * Math.Cos(age * 9.0)) * (1.0 - age / FlashSeconds));
+        dl.AddOutline(min - new Vector2(3f), max + new Vector2(3f), Rgba(255, 240, 120, Math.Clamp(alpha + 40, 0, 255)), 3f);
+        return true;
     }
 
     public static uint TriggerColor(EventPage? page, int alpha) => page?.Trigger switch

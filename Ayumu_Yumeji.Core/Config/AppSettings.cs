@@ -50,6 +50,9 @@ internal sealed partial class AppSettings
     public bool RandomTiles;
     public bool LinkDots;
     public bool AnimateTiles = true, AnimateEvents = true, AnimateParallax = true;
+    public readonly SidePane ComparePane = new(SidePane.Right);
+    public float CompareSidesHeight;
+    public bool CompareOwn = true;
     public bool PlayMapMusic;
     public bool Yume2kkiUnlocker, Yume2kkiShowWhere;
     public bool Yume2kkiOnlyMissing = true;
@@ -268,6 +271,15 @@ internal sealed partial class AppSettings
             Flag("event_marks", s => ref s.ShowEventMarks),
             Flag("pages_from_save", s => ref s.PagesFromSave),
             Flag("conditions_all", s => ref s.ConditionsAll),
+        ]),
+        ("compare",
+        [
+            Real("pane_width", s => ref s.ComparePane.Width),
+            Place("pane_free", s => ref s.ComparePane.Float),
+            Flag("pane_stuck", s => ref s.ComparePane.Stuck),
+            Choice("pane_side", s => ref s.ComparePane.Side, SidePane.Left, SidePane.Right),
+            Real("sides_height", s => ref s.CompareSidesHeight),
+            Flag("own_changes", s => ref s.CompareOwn),
         ]),
         ("play",
         [

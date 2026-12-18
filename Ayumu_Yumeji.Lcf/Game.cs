@@ -6,9 +6,10 @@ namespace Ayumu_Yumeji.Lcf;
 public sealed partial class Game
 {
     public string Folder { get; private init; } = "";
-    public Encoding Encoding { get; private init; } = Encoding.UTF8;
+    public Encoding Encoding { get; private set; } = Encoding.UTF8;
     public Encoding IniEncoding { get; private init; } = Encoding.UTF8;
     public bool IsEasyRpg { get; private init; }
+    public int CodePage => IsEasyRpg ? 0 : Encoding.CodePage;
     public Database Database { get; private set; } = null!;
     public MapTree Tree { get; private set; } = null!;
     public string Title { get; private set; } = "";
@@ -31,6 +32,11 @@ public sealed partial class Game
     }
     private Players? _players;
     private bool _readOnly;
+    private Encoding? _stored;
+    private readonly HashSet<string> _lost = [];
+
+    internal bool Converted => _stored != null;
+    internal IReadOnlySet<string> Lost => _lost;
 
     private readonly MapPaths _mapFiles = new();
     private readonly Dictionary<string, Dictionary<string, string>> _assets = new(StringComparer.OrdinalIgnoreCase);
@@ -99,6 +105,36 @@ public sealed partial class Game
         }
         game.Tree.Taken = id => game.FileOf(game.FileNameOf(id)) != null;
         return game;
+    }
+
+    public static Game OpenCopy(string folder, Game of, int codePage = 0)
+    {
+        var copy = Open(folder, codePage, readOnly: true);
+        return Transcode.Same(copy.Encoding, of.Encoding) || !SharesNames(copy, of) ? copy : Open(folder, of.CodePage, readOnly: true);
+    }
+
+    private static bool SharesNames(Game copy, Game of)
+    {
+        int same = 0, other = 0;
+        void Compare(ChunkList? a, ChunkList? b)
+        {
+            if (a?.Get(1) is not { } x || b?.Get(1) is not { } y || !x.Span.ContainsAnyInRange((byte)0x80, (byte)0xFF) || !y.Span.ContainsAnyInRange((byte)0x80, (byte)0xFF)) return;
+            if (x.Span.SequenceEqual(y.Span)) same++;
+            else other++;
+        }
+        foreach (var section in (DbSection[])[DbSections.Switches, DbSections.Variables, DbSections.Items, DbSections.Actors, DbSections.CommonEvents])
+            foreach (var (id, record) in copy.Database.Table(section)) Compare(record, of.Database.Table(section).GetValueOrDefault(id));
+        foreach (var (id, node) in copy.Tree.Maps) Compare(node.Raw, of.Tree.Maps.GetValueOrDefault(id)?.Raw);
+        return same > 0 && same >= other;
+    }
+
+    internal void Reencode(Encoding to)
+    {
+        if (Transcode.Same(Encoding, to)) return;
+        _stored = Encoding;
+        Database.Reencode(to, _lost);
+        Tree.Reencode(to, _lost);
+        Encoding = to;
     }
 
     private void FindMapFiles()
@@ -415,14 +451,20 @@ public sealed partial class Game
     public Map LoadMap(int id)
     {
         var map = _mapFiles.TryGetValue(id, out string? path)
-            ? Map.Load(path, id, Encoding, Database.Is2003)
+            ? Map.Load(path, id, _stored ?? Encoding, Database.Is2003)
             : Map.FromBytes(EmptyMap(id), Path.Combine(WriteFolder, FileNameOf(id)), id, Encoding, Database.Is2003);
+        if (_stored != null)
+        {
+            var lost = new List<string>();
+            map.Reencode(Encoding, lost);
+            lock (_lost) _lost.UnionWith(lost);
+        }
         if (Delta != null && path != null) map.SaveTo(Path.Combine(Delta, Path.GetFileName(path)), Under(Path.GetFileName(path)));
         return map;
     }
 
     public byte[] ReadMapBytes(int id) =>
-        _mapFiles.TryGetValue(id, out string? path) ? ProjectFiles.Read(path, LcfPart.Map, Encoding, Database.Is2003) : EmptyMap(id);
+        _mapFiles.TryGetValue(id, out string? path) ? _stored == null ? ProjectFiles.Read(path, LcfPart.Map, Encoding, Database.Is2003) : LoadMap(id).ToBytes() : EmptyMap(id);
 
     public bool HasMap(int id) => _mapFiles.ContainsKey(id) || (Tree.Maps.TryGetValue(id, out var info) && info.IsMap);
 
@@ -437,7 +479,9 @@ public sealed partial class Game
     private byte[] EmptyMap(int id) =>
         HasMap(id) ? Map.NewFile(1, 20, 15) : throw new FileNotFoundException($"Map {id:0000} has no file in the game folder.");
 
-    private string FileNameOf(int map) => $"Map{map:0000}.{(IsEasyRpg ? "emu" : "lmu")}";
+    internal string MapTarget(int map) => Path.Combine(WriteFolder, _mapFiles.TryGetValue(map, out string? path) ? Path.GetFileName(path) : FileNameOf(map));
+
+    internal string FileNameOf(int map) => $"Map{map:0000}.{(IsEasyRpg ? "emu" : "lmu")}";
 
     public string? Asset(string folder, string name) =>
         name.Length > 0 && Resources.Place(folder, name) is { } place ? Lookup(place.Folder, place.Name, Assets(place.Folder)) : null;

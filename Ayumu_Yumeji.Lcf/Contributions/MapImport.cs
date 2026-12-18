@@ -40,7 +40,7 @@ public sealed class MapImport
             if (!tree.Maps.TryGetValue(id, out var info)) continue;
             bool comes = info.IsMap ? _other.MapFiles.ContainsKey(id) : info.IsArea && _nodes.Exists(n => n.From == info.Parent && !n.IsArea);
             if (!comes) continue;
-            while (!taken.Add(next) || _game.FileOf($"Map{next:0000}.{(_game.IsEasyRpg ? "emu" : "lmu")}") != null) next++;
+            while (!taken.Add(next) || _game.FileOf(_game.FileNameOf(next)) != null) next++;
             int parent = id == root ? -1 : Above(info.Parent);
             _nodes.Add(new Node(id, next, info.Name, parent, info.IsArea));
         }
@@ -79,9 +79,7 @@ public sealed class MapImport
                 return;
             }
         }
-        if (lost.Count > 0)
-            _warnings.Add($"Some text has characters this game's code page ({to.CodePage}) can't store; they become question marks. " +
-                          $"For example: {string.Join(", ", lost.Distinct().Take(3).Select(text => $"\"{text}\""))}.");
+        if (lost.Count > 0) _warnings.Add(Transcode.LostNote(lost, to));
     }
 
     private void Check()
@@ -163,19 +161,9 @@ public sealed class MapImport
                 if (theirs != null && !_other.IsRtpFile(theirs) && Resources.Place(folder, name) is { } place) _files.Add((place.Folder, theirs));
                 else _warnings.Add(theirs == null ? $"{folder}\\{name} is missing in both copies." : $"{folder}\\{name} is in the other copy's RTP, which this game doesn't read.");
             }
-            else if (theirs != null && !_game.IsRtpFile(mine) && !_other.IsRtpFile(theirs) && !SameFile(mine, theirs))
+            else if (theirs != null && !_game.IsRtpFile(mine) && !_other.IsRtpFile(theirs) && !DeltaFiles.SameContents(mine, theirs))
                 _warnings.Add($"{folder}\\{name} differs between the two copies; the maps will use this game's.");
         }
-    }
-
-    private static bool SameFile(string a, string b)
-    {
-        try
-        {
-            var (x, y) = (new FileInfo(a), new FileInfo(b));
-            return x.Length == y.Length && File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public List<Node> Apply(int keep, bool force = false)

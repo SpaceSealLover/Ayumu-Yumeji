@@ -20,6 +20,7 @@ internal sealed class GameData(string configDir, string key)
     public string Ranges => Path.Combine(Templates, "ranges.json");
     public string ContributionMode => Path.Combine(Templates, "contribution_mode.json");
     public string BroughtIn => Path.Combine(Templates, "brought_in.json");
+    public string BroughtInMaps => Path.Combine(Templates, "brought_in");
     private string PlayersFile => Path.Combine(Templates, "players.txt");
     private const string RpgRtWord = "RPG_RT", EasyRpgWord = "EasyRPG";
     private string ConditionsFile => Path.Combine(Templates, "conditions.txt");

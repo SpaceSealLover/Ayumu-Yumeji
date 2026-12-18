@@ -77,7 +77,7 @@ internal sealed partial class MainWindow
         row.Checkbox("Help text and popups", ref _settings.HelpPopups, "Shows the (?) markers, the gray help text, and the tooltips that explain controls.");
         row.Checkbox("Rounded corners", ref _settings.RoundedCorners);
 
-        float label = LabelWidth("Button glyphs", "Side panes", "Map Tree", "Properties", "Explorer"), combo = MathF.Max(ComboWidth(GlyphNames), ComboWidth(PaneNames));
+        float label = LabelWidth("Button glyphs", "Side panes", "Map Tree", "Properties", "Explorer", "Compared maps"), combo = MathF.Max(ComboWidth(GlyphNames), ComboWidth(PaneNames));
         FormLabel("Button glyphs", label);
         ImGui.BeginDisabled(!Glyphs.Available);
         Pick("##button_glyphs", ref _settings.ButtonGlyphs, GlyphNames, GlyphKeys, combo);
@@ -87,7 +87,7 @@ internal sealed partial class MainWindow
 
         FormLabel("Side panes", label);
         Pick("##side_panes", ref _settings.SidePanes, PaneNames, PaneKeys, combo);
-        HelpMarker("Docked keeps the Editor's Map Tree and Properties and the Explorer's Properties beside the map. " +
+        HelpMarker("Docked keeps the Editor's Map Tree and Properties, the Explorer's Properties, and the changes of compared maps beside the map. " +
                    "Floating puts them in windows over the map: drag one by its title bar to move it freely at its own size, or to the left or right side to dock it there. " +
                    "Right-click the title bar to do the same, or to reset the position and size.");
 
@@ -95,6 +95,8 @@ internal sealed partial class MainWindow
         Side("Properties", _settings.Inspector);
         Side("Explorer", _settings.ExplorerPane);
         HelpMarker("The side the Explorer's Properties are on.");
+        Side("Compared maps", _settings.ComparePane);
+        HelpMarker("The side the changes are on when you compare a map in Contributions.");
         EndCard();
 
         void Side(string name, SidePane pane)
@@ -233,5 +235,5 @@ internal sealed partial class MainWindow
         return mask;
     }
 
-    private static string Flag(string name, string id) => char.ToUpperInvariant(name[0]) + name[1..] + id;
+    private static string Flag(string name, string id) => Lcf.Words.Capital(name) + id;
 }

@@ -42,11 +42,16 @@ These can be turned on or off in Settings -> Experimental.
 - Problems tab: checks for broken teleports, doors with no way back, missing files, and unused switches and variables
 - Effects tab: finds the game's effects, shows where each is given and checked, changes their names and graphics, and makes new ones
 - Contributions tab: saves your changes to a delta folder you can paste over the game, merges other people's delta folders and patches with clashing numbers moved, compares another copy of the game, and keeps track of each contributor's number ranges, giving new and moved switches and variables numbers from them
+  - Merging inside a map: shows both versions of a map with every added, removed, moved and changed event and tile marked and the event commands side by side, so each change can be accepted or rejected on its own
 - Yume 2kki tab: shows a save's progress the way the game counts it, what is missing and where, and unlocks or locks it
 - Add a dream start: template for quickly starting a new YNFG; a Game tab button that adds a bedroom, a dream room, a nexus and a first world
 - Commands as TKcode: an "As TKcode" button above every command list for reading and editing commands as TkoolBridge's TKcode
 - Load savegame with changes: a play mode that plays a copy of a save with some switches, variables and the party's position changed
 - Rare events and chasers: makes an event rare or a chaser from the Editor's right-click menu
+
+![Both versions of the Nexus in Yume 2kki compared before a merge, with added, removed, moved and changed events marked on the map and one event's commands side by side](docs/contributions-nexus.png)
+
+<img src="docs/contributions-merge.png" width="49%" alt="The changes in another contributor's delta folder for Yume 2kki, with two maps that both sides changed"> <img src="docs/contributions-tiles.png" width="49%" alt="Changed tiles marked on a map in Yume 2kki, with both versions of that spot below">
 
 ## Download
 

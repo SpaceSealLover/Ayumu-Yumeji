@@ -8,6 +8,7 @@ internal sealed class Background<T> where T : class
     {
         public readonly CancellationTokenSource Cancel = new();
         public volatile int Done, Total = -1;
+        public Task Task = Task.CompletedTask;
     }
 
     private Run? _run;
@@ -20,13 +21,15 @@ internal sealed class Background<T> where T : class
         Cancel();
         var run = _run = new Run();
         var token = run.Cancel.Token;
-        _ = Task.Run(() =>
+        run.Task = Task.Run(() =>
         {
             try { _finished.Enqueue((run, work(token, (done, total) => (run.Done, run.Total) = (done, total)), null)); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { _finished.Enqueue((run, null, ex)); }
         });
     }
+
+    public bool Wait(int milliseconds = Timeout.Infinite) => _run == null || _run.Task.Wait(milliseconds);
 
     public void Cancel()
     {

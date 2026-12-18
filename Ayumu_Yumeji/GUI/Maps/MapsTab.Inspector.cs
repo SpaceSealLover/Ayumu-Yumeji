@@ -42,8 +42,10 @@ internal sealed partial class MapsTab
 
     private void CenterOn(MapEvent ev) => _center = new Vector2(ev.X * 16f + 8f, ev.Y * 16f + 8f);
 
-    private static string EventLabel(MapEvent ev) =>
-        ev.Name.Contains(ev.Id.ToString("0000"), StringComparison.Ordinal) ? ev.Name : $"EV{ev.Id:0000} {ev.Name}";
+    private static string EventLabel(MapEvent ev) => EventLabel(ev.Id, ev.Name);
+
+    internal static string EventLabel(int id, string name) =>
+        name.Contains(id.ToString("0000"), StringComparison.Ordinal) ? name : $"{MapEvent.DefaultName(id)} {name}".TrimEnd();
 
     private Game? _namesOf;
     private Func<int, string> _switchName = NoName, _variableName = NoName, _itemName = NoName, _actorName = NoName, _chipsetName = NoName;
@@ -428,7 +430,7 @@ internal sealed partial class MapsTab
     private static readonly string[] Comparisons =
         ["Equal to", "Greater than or equal to", "Less than or equal to", "Greater than", "Less than", "Not equal to"];
     private static readonly string[] Frequencies = ["1", "2", "3", "4", "5", "6", "7", "8"];
-    private static readonly string[] ScrollTypes = ["No loop", "Loop vertically", "Loop horizontally", "Both loop"];
+    internal static readonly string[] ScrollTypes = ["No loop", "Loop vertically", "Loop horizontally", "Both loop"];
 
     private void PastePage(Map map, MapEvent ev, EventPage after, EventClip clip)
     {
@@ -538,7 +540,7 @@ internal sealed partial class MapsTab
             bool beside = ImGui.GetContentRegionAvail().X >= NumberWidth + ImGui.GetStyle().ItemSpacing.X + ButtonWidth("Set custom route...");
             ImGui.SetNextItemWidth(NumberWidth);
             set |= Pick("##frequency", ref frequency, Frequencies);
-            if (page.MoveType == 6)
+            if (page.MoveType == EventPage.CustomRoute)
             {
                 if (beside) ImGui.SameLine();
                 else FactName("", framed: true);
@@ -685,23 +687,13 @@ internal sealed partial class MapsTab
         ImGui.SetKeyboardFocusHere();
     }
 
-    private static Vector2 GraphicBox => new(Em(60f / 17f), Em(68f / 17f));
+    internal static Vector2 GraphicBox => new(Em(60f / 17f), Em(68f / 17f));
 
     private bool GraphicPreview(EventPage page)
     {
         Vector2 box = GraphicBox, at = ImGui.GetCursorScreenPos();
         bool clicked = ImGui.InvisibleButton("##graphic_preview", box);
-        var dl = ImGui.GetWindowDrawList();
-        dl.AddRectFilled(at, at + box, Rgba(0, 0, 0));
-        long ticks = work.Settings.AnimateEvents ? (long)(ImGui.GetTime() * 60.0) : 0;
-        if (_scene?.GameSprite(page, ticks) is { } sprite)
-        {
-            float zoom = MathF.Max(1f, MathF.Min(PixelZoom(2f), MathF.Floor(MathF.Min(box.X / sprite.Width, box.Y / sprite.Height))));
-            Sampling.Pixel(dl);
-            MapCanvas.SpriteImage(dl, sprite, page, Snap(at + (box - new Vector2(sprite.Width, sprite.Height) * zoom) * 0.5f), zoom, 255);
-            Sampling.Smooth(dl);
-        }
-        dl.AddOutline(at, at + box, ImGui.GetColorU32(ImGuiCol.Border));
+        MapCanvas.Graphic(ImGui.GetWindowDrawList(), _scene, page, at, box, work.Settings.AnimateEvents ? (long)(ImGui.GetTime() * 60.0) : 0);
         return clicked;
     }
 

@@ -84,7 +84,7 @@ public static class ResourceUses
         {
             var at = new CommandPlace(mapId, ev.Id, page.Number, -1);
             if (page.CharSet.Length > 0) found(new ResourceUse("CharSet", page.CharSet, at));
-            if (page.MoveType == 6)
+            if (page.MoveType == EventPage.CustomRoute)
                 foreach (var step in page.Route(encoding).Steps) InStep(step, name => found(new ResourceUse(StepFolder(step), name, at)));
             InCommands(page.Commands, encoding, (folder, name, line) => found(new ResourceUse(folder, name, at with { Line = line })), decode);
         }

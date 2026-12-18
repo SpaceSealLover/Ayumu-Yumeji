@@ -1,5 +1,4 @@
 using Hexa.NET.ImGui;
-using static Ayumu_Yumeji.GUI.UI;
 
 using Ayumu_Yumeji.Lcf;
 

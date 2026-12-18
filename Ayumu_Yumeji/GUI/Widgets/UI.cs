@@ -120,8 +120,11 @@ internal static class UI
 
     private static readonly Dictionary<string, float> ColumnLeasts = [];
 
-    public static void TextColumn(string label, float widest, ImGuiTableColumnFlags flags = ImGuiTableColumnFlags.None) =>
+    public static void TextColumn(string label, float widest, ImGuiTableColumnFlags flags = ImGuiTableColumnFlags.None, float least = 0f)
+    {
         ImGui.TableSetupColumn(label, flags | ImGuiTableColumnFlags.WidthFixed, MathF.Max(widest, HeaderWidth(label)));
+        if (least > 0f) ColumnLeasts[label] = least;
+    }
 
     public static float HeaderWidth(string label) => TextWidth(label) is var text and > 0f ? text + SortRoom : 0f;
 
@@ -152,15 +155,17 @@ internal static class UI
                 least[i] = MathF.Ceiling(MathF.Max(ColumnLeasts.Count > 0 ? ColumnLeasts.GetValueOrDefault(ImGui.TableGetColumnNameS(i)) : 0f, table.MinColumnWidth));
             over += least[i] > 0f ? least[i] : MathF.Max(TableColumn(table, i).WidthRequest, 0f);
         }
-        for (int i = count - 1; i >= 0 && over > 0f; i--)
-        {
-            if (least[i] > 0f || (ImGui.TableGetColumnFlags(i) & ImGuiTableColumnFlags.NoResize) != 0) continue;
-            var column = TableColumn(table, i);
-            float cut = MathF.Min(over, column.WidthRequest - table.MinColumnWidth);
-            if (cut <= 0f) continue;
-            column.WidthRequest -= cut;
-            over -= cut;
-        }
+        foreach (bool toLeast in (ReadOnlySpan<bool>)[true, false])
+            for (int i = count - 1; i >= 0 && over > 0f; i--)
+            {
+                if (least[i] > 0f || (ImGui.TableGetColumnFlags(i) & ImGuiTableColumnFlags.NoResize) != 0) continue;
+                var column = TableColumn(table, i);
+                float floor = toLeast && ColumnLeasts.Count > 0 ? ColumnLeasts.GetValueOrDefault(ImGui.TableGetColumnNameS(i)) : 0f;
+                float cut = MathF.Min(over, column.WidthRequest - MathF.Max(floor, table.MinColumnWidth));
+                if (cut <= 0f) continue;
+                column.WidthRequest -= cut;
+                over -= cut;
+            }
         ColumnLeasts.Clear();
         for (int i = 0; i < count; i++)
             if (least[i] == 0f) room -= MathF.Max(TableColumn(table, i).WidthRequest, 0f);

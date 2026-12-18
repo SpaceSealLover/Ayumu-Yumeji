@@ -8,25 +8,29 @@ internal static class EventNumbers
 
     private enum Use { Certain, Likely, Limit }
 
-    public static bool Uses(EventCommand[] commands, int map, int id, bool is2003) =>
-        Slots(commands, map, is2003).Any(slot => commands[slot.Line].Args[slot.At] == id) ||
-        Array.Exists(commands, c => CommandExpressions.Of(c).Any(uses => uses.ReadEvents.Contains(id)));
+    public static bool Uses(EventCommand[] commands, int map, int id, bool is2003) => Of(commands, map, is2003).Contains(id);
 
-    public static EventCommand[]? Renumbered(EventCommand[] commands, int map, int from, int to, bool is2003)
+    public static IEnumerable<int> Of(EventCommand[] commands, int map, bool is2003) =>
+        Slots(commands, map, is2003).Select(slot => commands[slot.Line].Args[slot.At]).Concat(commands.SelectMany(CommandExpressions.Of).SelectMany(uses => uses.ReadEvents));
+
+    public static EventCommand[]? Renumbered(EventCommand[] commands, int map, int from, int to, bool is2003) => Renumbered(commands, map, id => id == from ? to : id, is2003);
+
+    public static EventCommand[]? Renumbered(EventCommand[] commands, int map, Func<int, int> number, bool is2003)
     {
         EventCommand[]? renumbered = null;
         foreach (var (line, at) in Slots(commands, map, is2003))
         {
-            if (commands[line].Args[at] != from) continue;
+            int was = commands[line].Args[at], now = number(was);
+            if (now == was) continue;
             int[] args = [.. (renumbered ?? commands)[line].Args];
-            args[at] = to;
+            args[at] = now;
             Put(line, args);
         }
         for (int line = 0; line < commands.Length; line++)
             if (CommandExpressions.Renumbered((renumbered ?? commands)[line], Expression) is { } args) Put(line, args);
         return renumbered;
 
-        int Expression(ExpressionKind kind, int id) => kind == ExpressionKind.Event && id == from ? to : id;
+        int Expression(ExpressionKind kind, int id) => kind == ExpressionKind.Event ? number(id) : id;
 
         void Put(int line, int[] args)
         {

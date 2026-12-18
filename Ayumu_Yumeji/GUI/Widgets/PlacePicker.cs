@@ -40,12 +40,11 @@ internal sealed class PlacePicker
     private Game? _sceneGame;
     private int _sceneMap;
     private string? _problem;
-    private Vector2 _center;
-    private float _zoom = 1f;
+    private readonly MapLens _view = new();
+    private (MapEvent Event, EventPage? Page)[] _shown = [];
     private bool _toSquare, _fitWhole;
     private bool _moved;
-    private string _zoomLabel = "", _line = "", _boundsLine = "";
-    private float _zoomShown = -1f;
+    private string _line = "", _boundsLine = "";
     private (int Node, int X, int Y, int Version, int Translation) _lineOf = (-1, 0, 0, 0, 0);
     private (int Left, int Top, int Right, int Bottom) _boundsLineOf = (-1, 0, 0, 0);
 
@@ -130,7 +129,7 @@ internal sealed class PlacePicker
     public bool Body(Game game, Workspace work, Vector2? room = null)
     {
         var style = ImGui.GetStyle();
-        float inner = style.ItemInnerSpacing.X, list = _tree ? Em(16f) : 0f;
+        float list = _tree ? Em(16f) : 0f;
         Vector2 box = room ?? Room(list, new Vector2(Em(8f)));
         TookEnter = false;
         if (_tree)
@@ -152,14 +151,10 @@ internal sealed class PlacePicker
         ImGui.TextUnformatted(_bounds ? _boundsLine : _line);
         ImGui.SameLine();
         if (_tree) ImGui.SetCursorPosX(MathF.Max(ImGui.GetCursorPosX(), left + list + style.ItemSpacing.X));
-        float square = ImGui.GetFrameHeight();
-        if (_zoomShown != _zoom) (_zoomShown, _zoomLabel) = (_zoom, $"{_zoom * 100:0.#}%##place_zoom");
-        if (Glyphs.Square("-##place_zoom_out", Glyph.ZoomOut, "Zoom out", square)) Zoom(-1, null);
-        ImGui.SameLine(0, inner);
-        if (ImGui.Button(_zoomLabel, new Vector2(ButtonWidth("12.5%"), 0f))) _fitWhole = true;
-        if (HelpHovered()) WrappedTooltip("Fit the map to the view. Scroll to zoom; drag with the right or middle button, or press Ctrl+arrow keys, to move.");
-        ImGui.SameLine(0, inner);
-        if (Glyphs.Square("+##place_zoom_in", Glyph.ZoomIn, "Zoom in", square)) Zoom(1, null);
+        var (zoomed, fitted) = MapLens.ZoomButtons("place_zoom", _view.Zoom,
+            "Fit the map to the view. Scroll to zoom; drag with the right or middle button, or press Ctrl+arrow keys, to move.");
+        if (zoomed != 0) _view.Step(zoomed);
+        _fitWhole |= fitted;
 
         if (Direction >= 0)
         {
@@ -300,21 +295,10 @@ internal sealed class PlacePicker
             _loader.Want(game, id, work.MapInMemory);
         }
         var scene = _loader.Scene();
-        if (scene != null && !ReferenceEquals(scene, _scene)) _toSquare = true;
+        if (scene != null && !ReferenceEquals(scene, _scene)) (_toSquare, _shown) = (true, MapCanvas.Shown(scene.Map, work.Pages, editor: true, game.Database.Is2003));
         _scene = scene;
         _problem = _loader.Loading ? "Reading the map." : _loader.Problem;
         return _scene;
-    }
-
-    private void Zoom(int steps, Vector2? around)
-    {
-        var all = MapsTab.ZoomSteps;
-        int index = 0;
-        for (int i = 0; i < all.Length; i++)
-            if (MathF.Abs(all[i] - _zoom) < MathF.Abs(all[index] - _zoom)) index = i;
-        float next = all[Math.Clamp(index + steps, 0, all.Length - 1)];
-        if (around is { } offset) _center += offset / _zoom - offset / next;
-        _zoom = next;
     }
 
     private bool DrawMap(Game game, Workspace work, Vector2 size)
@@ -336,7 +320,7 @@ internal sealed class PlacePicker
         var map = scene.Map;
         bool keys = _cursor.Update(map.Width, map.Height, _bounds ? GridCursor.Shift.Stretches : GridCursor.Shift.Moves);
         var io = ImGui.GetIO();
-        float mapW = map.Width * 16f, mapH = map.Height * 16f;
+        var extent = MapLens.Extent(map);
         if (_moved)
         {
             _moved = false;
@@ -347,62 +331,23 @@ internal sealed class PlacePicker
         {
             _toSquare = false;
             _cursor.Place(X, Y);
-            float fit = MathF.Min(size.X / mapW, size.Y / mapH);
-            _zoom = fit >= 2f ? 2f : fit >= 1.5f ? 1.5f : 1f;
-            _center = new Vector2(X * 16f + 8f, Y * 16f + 8f);
-            Vector2 half = size * 0.5f / _zoom;
-            _center.X = mapW <= half.X * 2f ? mapW * 0.5f : Math.Clamp(_center.X, half.X, mapW - half.X);
-            _center.Y = mapH <= half.Y * 2f ? mapH * 0.5f : Math.Clamp(_center.Y, half.Y, mapH - half.Y);
+            float fit = MathF.Min(size.X / extent.X, size.Y / extent.Y);
+            _view.Zoom = fit >= 2f ? 2f : fit >= 1.5f ? 1.5f : 1f;
+            _view.Look(new Vector2(X * 16f + 8f, Y * 16f + 8f), size, extent);
         }
         if (_fitWhole)
         {
             _fitWhole = false;
-            float fit = MathF.Min(size.X / mapW, size.Y / mapH);
-            _zoom = MapsTab.ZoomSteps[0];
-            foreach (float step in MapsTab.ZoomSteps)
-                if (step <= fit && step <= 3f) _zoom = step;
-            _center = new Vector2(mapW, mapH) * 0.5f;
+            _view.Fit(size, extent);
         }
-        if (hovered && io.MouseWheel != 0f) Zoom(io.MouseWheel > 0f ? 1 : -1, io.MousePos - (origin + size * 0.5f));
-        float z = _zoom;
-        if (active && (ImGui.IsMouseDragging(ImGuiMouseButton.Right, 3f) || ImGui.IsMouseDragging(ImGuiMouseButton.Middle, 0f)))
-            _center -= io.MouseDelta / z;
-        if (keys) _cursor.View(ref _center, size * 0.5f / z);
-        _center = Vector2.Clamp(_center, Vector2.Zero, new Vector2(mapW, mapH));
-
-        Vector2 topLeft = origin + size * 0.5f - _center * z;
-        topLeft = new Vector2(MathF.Round(topLeft.X), MathF.Round(topLeft.Y));
-        Vector2 mapMin = topLeft, mapMax = topLeft + new Vector2(mapW, mapH) * z;
+        _view.Move(origin, size, hovered, active);
+        float z = _view.Zoom, tile = 16f * z;
+        if (keys) _cursor.View(ref _view.Center, size * 0.5f / z);
+        Vector2 topLeft = _view.TopLeft(origin, size, extent);
         Vector2 At(float x, float y) => topLeft + new Vector2(x, y) * z;
 
         dl.PushClipRect(origin, origin + size, true);
-        dl.AddRectFilled(mapMin, mapMax, Rgba(0, 0, 0));
-        scene.NextFrame();
-        Sampling.Pixel(dl);
-        if (work.Settings.ShowParallax && scene.Parallax is { } back) MapCanvas.Parallax(dl, back, origin, size, mapMin, mapMax, z, Vector2.Zero);
-        var chunks = MapCanvas.Visible(origin, size, topLeft, MapScene.ChunkTiles * 16f * z, scene.ChunksX, scene.ChunksY);
-        int budget = MapScene.FrameBudget;
-        MapCanvas.Chunks(dl, scene, topLeft, z, chunks, 0, 0, above: false, ref budget);
-        MapCanvas.Chunks(dl, scene, topLeft, z, chunks, 0, 0, above: true, ref budget);
-        Sampling.Smooth(dl);
-
-        float tile = 16f * z;
-        var (tx0, tx1, ty0, ty1) = MapCanvas.Visible(origin, size, topLeft, tile, map.Width, map.Height);
-        if (work.Settings.ShowGrid && tile >= 6f) MapCanvas.SquareGrid(dl, topLeft, tile, tx0, tx1, ty0, ty1);
-        dl.AddOutline(mapMin - Vector2.One, mapMax + Vector2.One, GameArt.Edge);
-
-        float inset = MapCanvas.BoxInset(z);
-        var (num, den) = MapCanvas.EditorScale(z);
-        bool pictures = tile >= 8f && num > 0;
-        if (pictures) Sampling.Pixel(dl);
-        foreach (var ev in map.Events.Values)
-        {
-            if (ev.X < tx0 || ev.X > tx1 || ev.Y < ty0 || ev.Y > ty1) continue;
-            Vector2 corner = topLeft + new Vector2(ev.X, ev.Y) * tile;
-            MapCanvas.EditorBox(dl, scene, ev.Pages.Count > 0 ? ev.Pages[0] : null, corner + new Vector2(inset), corner + new Vector2(tile - inset),
-                              inset >= 2f, pictures, num, den);
-        }
-        if (pictures) Sampling.Smooth(dl);
+        _view.DrawMap(dl, scene, work.Settings, _shown, editor: true, origin, size, topLeft);
 
         if (_bounds)
         {
@@ -430,12 +375,7 @@ internal sealed class PlacePicker
             return _cursor.Enter;
         }
 
-        (int X, int Y)? hover = null;
-        if (hovered && !keys)
-        {
-            int hx = (int)MathF.Floor((io.MousePos.X - topLeft.X) / tile), hy = (int)MathF.Floor((io.MousePos.Y - topLeft.Y) / tile);
-            if (map.Holds(hx, hy)) hover = (hx, hy);
-        }
+        var hover = hovered && !keys ? _view.SquareAt(io.MousePos, topLeft, map) : null;
         if (hover is { } under)
         {
             if (active && ImGui.IsMouseDown(ImGuiMouseButton.Left)) (X, Y) = under;

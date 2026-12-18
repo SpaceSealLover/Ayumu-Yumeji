@@ -7,6 +7,8 @@ public enum CommandKind { Other, Comment, Message, Flow, Data, Travel, Picture, 
 
 public sealed class CommandText(Database db, MapTree tree, Encoding encoding, Translation? translation = null)
 {
+    public Encoding Encoding => encoding;
+
     private static readonly string[] Operators = ["=", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^=", "<<=", ">>="];
     private static readonly string[] BinarySigns = ["+", "-", "*", "/", "%", "|", "&", "^", "<<", ">>"];
     private static readonly string[] Compares = ["==", ">=", "<=", ">", "<", "!="];

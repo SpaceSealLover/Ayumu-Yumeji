@@ -115,6 +115,13 @@ public static class LcfValue
 {
     public static int Int(ChunkList c, FieldDef f, bool is2003) => c.Int(f.Id, f.DefaultFor(is2003));
 
+    public static bool IsDefault(FieldDef f, ReadOnlyMemory<byte> data, Encoding encoding, bool is2003) => f.Kind switch
+    {
+        FieldKind.Number or FieldKind.Flag or FieldKind.Choice or FieldKind.Reference => data.Length > 0 && Ber.ReadInt(data.Span) == f.DefaultFor(is2003),
+        FieldKind.Text => encoding.GetString(data.Span) == f.DefaultText,
+        _ => false,
+    };
+
     public static void SetInt(ChunkList c, FieldDef f, int value) => c.SetInt(f.Id, value);
 
     public static void SetText(ChunkList c, FieldDef f, string value, Encoding encoding) => c.Set(f.Id, encoding.GetBytes(value));

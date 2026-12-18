@@ -15,13 +15,14 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
     private Game? _other;
     private string _otherFolder = "", _problem = "";
     private readonly Background<List<(int Map, string What)>> _comparing = new();
-    private Game? _comparingFor;
+    private Game? _comparingFor, _comparedIn;
     private List<(int Map, string What)> _changes = [];
     private bool _compared;
     private int _import;
     private readonly List<string> _imported = [];
     private MapImport? _plan;
     private bool _openPlan;
+    private readonly MapCompare _compare = new(work);
     private const string PlanPopup = "Import maps###import_maps";
 
     [JsonSerializable(typeof(Mode))]
@@ -37,7 +38,14 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
     {
         if (work.Game is not { } game)
         {
+            _compare.Close();
             ColoredText(Gray, "Open a game on the Game tab first.");
+            return;
+        }
+        if (_compare.IsOpen && !ReferenceEquals(_comparedIn, game)) _compare.Close();
+        if (_compare.IsOpen)
+        {
+            _compare.Draw();
             return;
         }
         ImGui.BeginChild("##contributions_scroll");
@@ -49,6 +57,30 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         DrawShared(game, width);
         ImGui.EndChild();
         DrawPlan(game);
+        DrawMerging();
+    }
+
+    public void Dispose()
+    {
+        _merging.Wait();
+        _compare.Close();
+    }
+
+    private void Open(Game game, IReadOnlyList<Comparison> all, int at)
+    {
+        _comparedIn = game;
+        _compare.Open(all, at);
+    }
+
+    private const string CompareLabel = "Compare...";
+
+    private static float CompareWidth => ButtonWidth(CompareLabel);
+
+    private static bool CompareButton(bool filled = false)
+    {
+        bool pressed = filled ? Theme.PrimaryButton(CompareLabel) : ImGui.Button(CompareLabel);
+        if (HelpHovered()) WrappedTooltip("Shows both versions of the map, with every change marked.");
+        return pressed;
     }
 
     private void DrawOther(Game game, float width)
@@ -56,12 +88,13 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         BeginCard("##other_copy", width, "Another copy of the game");
         FormLabel("Other copy", LabelColumn);
         ImGui.SetNextItemWidth(-Glyphs.Width("Browse...", Glyph.Browse) - ImGui.GetStyle().ItemSpacing.X);
-        InputHint("##other", "Folder of another copy of this game", ref _otherFolder, 1024);
+        InputHint("##other", FittingHint("A second full copy of this game, to see what differs, merge its changes or import its maps", "A second full copy of this game"),
+                  ref _otherFolder, 1024);
         bool entered = EnterPressed();
         ImGui.SameLine();
         if (Glyphs.Button("Browse...##other", Glyph.Browse) && NativeDialogs.PickFolder(_otherFolder.Length > 0 ? _otherFolder : Parent(game), out string folder))
             (_otherFolder, entered) = (folder, true);
-        if (entered && _otherFolder.Trim().Length > 0) Pick(_otherFolder.Trim());
+        if (entered && _otherFolder.Trim().Length > 0) Pick(game, _otherFolder.Trim());
         if (_problem.Length > 0) ColoredText(Yellow, _problem);
         if (_other is { } other)
         {
@@ -82,37 +115,66 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
             (_changes, _compared) = (changes ?? [], true);
         }
         ImGui.BeginDisabled(_comparing.Running);
-        if (Glyphs.Button(_compared ? "Compare again" : "Compare", Glyph.Compare)) Compare(game, other);
+        if (ImGui.Button(_compared ? "Compare again" : "Compare")) Compare(game, other);
         ImGui.EndDisabled();
         if (HelpHovered(ImGuiHoveredFlags.AllowWhenDisabled)) WrappedTooltip("Compares the saved files of both copies, map by map.");
+        ImGui.SameLine();
+        if (ImGui.Button("Merge..."))
+        {
+            (_incoming, _showMerge) = (_otherFolder.Trim(), true);
+            Plan(game);
+        }
+        if (HelpHovered()) WrappedTooltip("Lists the other copy's changes under Merge, where you choose which ones to take.");
         if (_comparing.Running || _compared)
         {
             ImGui.SameLine();
             ImGui.AlignTextToFramePadding();
             ColoredText(Gray, _comparing.Running ? "Comparing..." : Words.Counted(_changes.Count, "difference"));
         }
-        if (!_compared || _changes.Count == 0 || !ImGui.BeginTable("##changes", 2, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, Rows(_changes.Count, ImGui.GetTextLineHeight()))))
+        if (!_compared || _changes.Count == 0 || !ImGui.BeginTable("##changes", 3, Grid | ImGuiTableFlags.ScrollY, new Vector2(0f, Rows(_changes.Count, ImGui.GetFrameHeight()))))
             return;
         ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("Map", ImGuiTableColumnFlags.WidthFixed, Em(22f));
+        TextColumn("Map", Em(22f), least: Em(9f));
         ImGui.TableSetupColumn("Differences", ImGuiTableColumnFlags.WidthStretch);
+        ControlColumn("##compare", CompareWidth);
         HeadersRow("differences", _changes, false, ChangeOrder);
-        for (int i = 0; i < _changes.Count; i++)
-        {
-            var (map, what) = _changes[i];
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.PushID(i);
-            RowSelectable("##change");
-            if (map > 0 && ((ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) || EnterOnItem()) && game.MapFiles.ContainsKey(map))
-                work.OpenMap(new MapTarget(map, -1, -1));
-            ImGui.SameLine(0, 0);
-            TextFitted(map > 0 ? $"{map:0000} {work.MapName(game.Tree.Name(map) is { Length: > 0 } name ? name : other.Tree.Name(map))}" : "Database");
-            ImGui.PopID();
-            ImGui.TableNextColumn();
-            TextFitted(what);
-        }
+        int compared = 0;
+        var clipper = ImGui.ImGuiListClipper();
+        clipper.Begin(_changes.Count);
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+            {
+                var (map, what) = _changes[i];
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ImGui.PushID(i);
+                RowSelectable("##change", framed: true, overlap: true);
+                if (map > 0 && ((ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) || EnterOnItem()) && game.MapFiles.ContainsKey(map))
+                    work.OpenMap(new MapTarget(map, -1, -1));
+                ImGui.SameLine(0, 0);
+                ImGui.AlignTextToFramePadding();
+                TextFitted(map > 0 ? $"{map:0000} {work.MapName(game.Tree.Name(map) is { Length: > 0 } name ? name : other.Tree.Name(map))}" : "Database");
+                ImGui.TableNextColumn();
+                ImGui.AlignTextToFramePadding();
+                TextFitted(what);
+                ImGui.TableNextColumn();
+                if (InBoth(map) && CompareButton()) compared = map;
+                ImGui.PopID();
+            }
+        clipper.End();
+        clipper.Destroy();
         EndGrid();
+        if (compared == 0) return;
+        var maps = _changes.Select(change => change.Map).Where(InBoth).ToList();
+        Open(game, [.. maps.Select(map => new Comparison($"{map:0000} {work.MapName(game.Tree.Name(map))}", () => Between(game, other, map), game, other, null))], maps.IndexOf(compared));
+
+        bool InBoth(int map) => map > 0 && game.MapFiles.ContainsKey(map) && other.MapFiles.ContainsKey(map);
+    }
+
+    private static MapMerge? Between(Game game, Game other, int map)
+    {
+        try { return MapMerge.Between(game, other, map); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or IndexOutOfRangeException or ArgumentException) { return null; }
     }
 
     private static Comparison<(int Map, string What)>? ChangeOrder(string column) => column switch
@@ -187,12 +249,12 @@ internal sealed partial class ContributionsTab(Workspace work) : ITab
         _comparing.Start((cancel, _) => GameCompare.Changes(mine, theirs, cancel));
     }
 
-    private void Pick(string folder)
+    private void Pick(Game game, string folder)
     {
         try
         {
             _comparing.Cancel();
-            (_other, _otherFolder, _problem, _compared, _changes, _import) = (Game.Open(folder, readOnly: true), folder, "", false, [], 0);
+            (_other, _otherFolder, _problem, _compared, _changes, _import) = (Game.OpenCopy(folder, game, work.Settings.CodePage), folder, "", false, [], 0);
             _imported.Clear();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)

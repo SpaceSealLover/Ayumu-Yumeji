@@ -60,7 +60,7 @@ public sealed class Satisfaction
                 var trials = steps[step].DistinctBy(teleport => (teleport.Guard, teleport.Several)).Select(teleport => Try(fixes, guards[teleport.Guard], teleport.Several, step)).ToList();
                 if (trials.Count == 0)
                 {
-                    _problems.Add(Sentence($"{At(step)} has no teleport."));
+                    _problems.Add(Words.Capital($"{At(step)} has no teleport."));
                     continue;
                 }
                 var open = trials.Where(trial => trial.Clash == null).ToList();
@@ -72,7 +72,7 @@ public sealed class Satisfaction
                 var best = open.MinBy(trial => trial.Cost)!;
                 fixes = best.After;
                 _problems.AddRange(best.Problems);
-                if (best.Odds.Chance) _chances.Add(Sentence($"{At(step)} is down to chance, {best.Odds.Text}."));
+                if (best.Odds.Chance) _chances.Add(Words.Capital($"{At(step)} is down to chance, {best.Odds.Text}."));
             }
             return new Satisfaction
             {
@@ -90,7 +90,7 @@ public sealed class Satisfaction
             {
                 if (!Settable(need))
                 {
-                    if (need.Status(Tentative(fixes)) != true) problems.Add(Sentence($"{At(step)} depends on {need.Text(db, translation)}, which can't be set here."));
+                    if (need.Status(Tentative(fixes)) != true) problems.Add(Words.Capital($"{At(step)} depends on {need.Text(db, translation)}, which can't be set here."));
                     continue;
                 }
                 if (!Apply(fixes, need, step, out int earlier)) return Clashed(need, earlier, step);
@@ -100,7 +100,7 @@ public sealed class Satisfaction
                 var now = Tentative(fixes);
                 if (page.Length == 0)
                 {
-                    problems.Add(Sentence($"{At(step)} is always skipped."));
+                    problems.Add(Words.Capital($"{At(step)} is always skipped."));
                     continue;
                 }
                 if (page.Any(need => need.Status(now) == false))
@@ -127,9 +127,9 @@ public sealed class Satisfaction
                 }
                 if (broken != null) fixes = broken;
                 else if (page.Any(Settable)) return Clashed(lastNeed, last, step);
-                else problems.Add(Sentence($"{At(step)} is skipped while {string.Join(" and ", page.Select(need => need.Text(db, translation)))}, which can't be changed here."));
+                else problems.Add(Words.Capital($"{At(step)} is skipped while {string.Join(" and ", page.Select(need => need.Text(db, translation)))}, which can't be changed here."));
             }
-            if (several) problems.Add(Sentence($"{At(step)}'s teleport may lead elsewhere."));
+            if (several) problems.Add(Words.Capital($"{At(step)}'s teleport may lead elsewhere."));
             int price0 = Changes(fixes).Length - Changes(before).Length;
             return new Trial(fixes, problems, price0 + problems.Count * Unsettable + (several ? Elsewhere : 0) + (guard.Odds.Chance ? Random : 0), null, guard.Odds);
         }
@@ -140,12 +140,10 @@ public sealed class Satisfaction
             string why = earlier == step
                 ? $"{At(step)} needs {text}, which clashes with its other conditions, so it is left unmet."
                 : $"{At(step)} needs {text}, but {At(earlier)} needs the opposite, so it is left unmet.";
-            return new Trial(new Fixes(), [Sentence(why)], 0, text);
+            return new Trial(new Fixes(), [Words.Capital(why)], 0, text);
         }
 
         private string At(int step) => names[step];
-
-        private static string Sentence(string text) => char.ToUpperInvariant(text[0]) + text[1..];
 
         private static bool Settable(Need need) => need.Kind is NeedKind.Switch or NeedKind.Variable or NeedKind.Item or NeedKind.Actor;
 

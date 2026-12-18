@@ -58,6 +58,10 @@ public static class Transcode
         catch (EncoderFallbackException) { return false; }
     }
 
+    public static string LostNote(IEnumerable<string> lost, Encoding to) =>
+        $"Some text has characters this game's code page ({to.CodePage}) can't store; they become question marks. " +
+        $"For example: {string.Join(", ", lost.Distinct().Take(3).Select(text => $"\"{text}\""))}.";
+
     public static ChunkList Record(ChunkList record, string structName, Encoding from, Encoding to, ICollection<string>? lost) =>
         Same(from, to) ? new ChunkList(record) : Struct(record, LcfSchema.Struct(structName), from, to, lost, dropUnfit: false);
 
@@ -75,9 +79,15 @@ public static class Transcode
         return moved;
     }
 
-    public static ReadOnlyMemory<byte>? DatabasePart(DbSection section, ReadOnlyMemory<byte>? bytes, Encoding from, Encoding to, ICollection<string>? lost, bool rewrite = false, bool dropUnfit = false)
+    public static void Database(ChunkList parts, Encoding from, Encoding to, ICollection<string>? lost, bool dropUnfit = false)
     {
-        if (bytes == null || (Same(from, to) && !rewrite)) return bytes;
+        foreach (var section in DbSections.All)
+            if (DatabasePart(section, parts.Get(section.Chunk), from, to, lost, dropUnfit) is { } part) parts.Set(section.Chunk, part);
+    }
+
+    public static ReadOnlyMemory<byte>? DatabasePart(DbSection section, ReadOnlyMemory<byte>? bytes, Encoding from, Encoding to, ICollection<string>? lost, bool dropUnfit = false)
+    {
+        if (bytes == null || Same(from, to)) return bytes;
         var def = LcfSchema.Struct(section.Struct);
         if (!section.IsTable) return LcfIO.StructBytes(Struct(LcfIO.ReadStruct(bytes), def, from, to, lost, dropUnfit));
         var records = LcfIO.ReadArray(bytes);

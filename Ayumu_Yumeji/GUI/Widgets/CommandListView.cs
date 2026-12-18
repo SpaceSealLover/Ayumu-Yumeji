@@ -30,6 +30,16 @@ internal sealed partial class CommandListView
 
     public bool Tools { get; init; } = true;
 
+    public bool Leads { get; init; } = true;
+
+    private int[]? _aligned;
+    private LineMark[] _marks = [];
+    private ListPair? _pair;
+
+    public void Align(ListPair? pair, int[]? lines = null, LineMark[]? marks = null) => (_pair, _aligned, _marks) = (pair, lines, marks ?? []);
+
+    private static Vector4 Color(LineMark mark) => mark switch { LineMark.Added => Theme.Added, LineMark.Removed => Theme.Removed, _ => Theme.Changed };
+
     private bool _locked;
 
     private EventCommand[] _editList = [];
@@ -178,12 +188,12 @@ internal sealed partial class CommandListView
     };
 
     private const double WarnedSeconds = 4;
-    private const float WarnedRowAlpha = 0.14f;
+    private const float WarnedRowAlpha = 0.14f, MarkedRowAlpha = 0.16f;
 
     private static Vector4 Warned(Vector4 yellow, Vector4 red) =>
         Vector4.Lerp(yellow, red, 0.5f - 0.5f * MathF.Cos((float)(ImGui.GetTime() % WarnedSeconds / WarnedSeconds * Math.Tau)));
 
-    private static bool Follows(EventCommand c) => c.PartyTarget != null || c.Code == Cmd.CallEvent;
+    private bool Follows(EventCommand c) => Leads && (c.PartyTarget != null || c.Code == Cmd.CallEvent);
 
     public void Draw(string id, Workspace work, int mapId, float height = 0f)
     {
@@ -219,7 +229,8 @@ internal sealed partial class CommandListView
             DrawAsText(id, work, game, mapId, editable && !_locked, height);
             return;
         }
-        ImGui.BeginChild(id, new Vector2(0, height), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar);
+        const ImGuiWindowFlags paired = ImGuiWindowFlags.AlwaysHorizontalScrollbar | ImGuiWindowFlags.AlwaysVerticalScrollbar;
+        ImGui.BeginChild(id, new Vector2(0, height), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar | (_pair != null ? paired : ImGuiWindowFlags.None));
         if (_commands.Length == 0) ColoredText(Gray, "No commands.");
         float indent = ImGui.CalcTextSize("  ").X;
         float rowHeight = ImGui.GetTextLineHeightWithSpacing();
@@ -248,17 +259,25 @@ internal sealed partial class CommandListView
         uint warnedRow = ImGui.GetColorU32(Warned(Rgb(255, 226, 60), Rgb(255, 105, 90)) with { W = WarnedRowAlpha });
         var warnedText = Warned(Rgb(250, 226, 110), Rgb(246, 150, 140));
         var clipper = ImGui.ImGuiListClipper();
-        clipper.Begin(_commands.Length, rowHeight);
-        if (take && _picked >= 0 && _picked < _commands.Length) clipper.IncludeItemByIndex(_picked);
+        clipper.Begin(_aligned?.Length ?? _commands.Length, rowHeight);
+        if (take && _picked >= 0 && _picked < _commands.Length) clipper.IncludeItemByIndex(_aligned == null ? _picked : Array.IndexOf(_aligned, _picked));
         while (clipper.Step())
-            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+            for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
             {
+                int i = _aligned?[row] ?? row;
+                if (i < 0)
+                {
+                    NoLine();
+                    continue;
+                }
                 var c = _commands[i];
+                var mark = _aligned == null ? LineMark.None : _marks[row];
                 ImGui.PushID(i);
                 bool lit = _lit[i], selected = lit || (i == _picked && _chosen.Count == 0), warned = _warnings[i] != null && !selected;
                 bool pressed = ImGui.Selectable("##line", selected, ImGuiSelectableFlags.AllowOverlap | ImGuiSelectableFlags.AllowDoubleClick);
-                if ((warned || i == _mark) && !ImGui.IsItemHovered())
-                    ImGui.GetWindowDrawList().AddRectFilled(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), warned ? warnedRow : frame);
+                if ((warned || i == _mark || mark != LineMark.None && !selected) && !ImGui.IsItemHovered())
+                    ImGui.GetWindowDrawList().AddRectFilled(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(),
+                        warned ? warnedRow : i == _mark ? frame : ImGui.GetColorU32(Color(mark) with { W = MarkedRowAlpha }));
                 if (i == _picked && !lit && _chosen.Count > 0) ImGui.GetWindowDrawList().AddOutline(ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), frame);
                 if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
                 {
@@ -317,6 +336,7 @@ internal sealed partial class CommandListView
             }
         clipper.End();
         clipper.Destroy();
+        _pair?.Scroll(this, rowHeight);
 
         int now = ImGui.GetFrameCount();
         if (ImGui.IsWindowFocused() && !io.WantTextInput)
@@ -335,6 +355,15 @@ internal sealed partial class CommandListView
         DrawAdd(work);
         DrawGenerator(work);
         ImGui.EndChild();
+    }
+
+    private static void NoLine()
+    {
+        Vector2 at = ImGui.GetCursorScreenPos();
+        float left = ImGui.GetWindowPos().X, gap = ImGui.GetStyle().ItemSpacing.Y;
+        ImGui.GetWindowDrawList().AddRectFilled(new Vector2(left, at.Y - MathF.Floor(gap * 0.5f)),
+            new Vector2(left + ImGui.GetWindowWidth(), at.Y + ImGui.GetTextLineHeight() + MathF.Ceiling(gap * 0.5f)), Rgba(0, 0, 0, 70));
+        ImGui.Dummy(new Vector2(0f, ImGui.GetTextLineHeight()));
     }
 
     private int _addAt = -1, _addLast = -1;
@@ -437,7 +466,7 @@ internal sealed partial class CommandListView
         if (tops.Count == 0 || work.Game is not { } game) return;
         var block = new List<EventCommand>();
         foreach (int head in tops) block.AddRange(CommandEdit.Whole(_commands, head));
-        Clips.Put(CommandClip.Copy(game, block));
+        Clips.Put(CommandClip.Copy(game, block, _text?.Encoding ?? game.Encoding));
     }
 
     private static CommandClip? Copied => Clips.Held(CommandClip.Kind, CommandClip.Of);

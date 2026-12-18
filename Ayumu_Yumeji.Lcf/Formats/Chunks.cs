@@ -52,6 +52,8 @@ public sealed class ChunkList : List<Chunk>
 
     public void Drop(int id) => RemoveAll(c => c.Id == id);
 
+    public ChunkList Except(int[] ids) => [.. this.Where(c => Array.IndexOf(ids, c.Id) < 0)];
+
     public bool Same(ChunkList other)
     {
         if (Count != other.Count) return false;

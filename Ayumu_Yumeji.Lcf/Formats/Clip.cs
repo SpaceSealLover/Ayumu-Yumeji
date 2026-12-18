@@ -121,7 +121,8 @@ public sealed record CommandClip(Clip Source, EventCommand[] Commands)
 {
     public const string Kind = "commands";
 
-    public static Clip Copy(Game game, IEnumerable<EventCommand> commands) => Clip.From(game, Kind, [EventCommand.WriteList(commands)]);
+    public static Clip Copy(Game game, IEnumerable<EventCommand> commands, Encoding encoding) =>
+        Clip.From(game, Kind, [EventCommand.WriteList(commands)]) with { CodePage = encoding.CodePage };
 
     public static CommandClip? Of(Clip clip) =>
         clip.Kind == Kind && clip.Items.Count == 1 && EventCommand.ReadList(clip.Items[0]) is { Length: > 0 } commands ? new CommandClip(clip, commands) : null;

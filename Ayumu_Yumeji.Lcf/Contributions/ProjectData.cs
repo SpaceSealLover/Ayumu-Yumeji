@@ -5,8 +5,6 @@ namespace Ayumu_Yumeji.Lcf;
 
 public sealed record NumberRange(string Name, int SwitchFrom, int SwitchTo, int VariableFrom, int VariableTo)
 {
-    private const int Listed = 8;
-
     public (int From, int To) Of(bool switches) => switches ? (SwitchFrom, SwitchTo) : (VariableFrom, VariableTo);
 
     public bool Holds(bool switches, int id) => Of(switches) is var (from, to) && (to <= 0 || id >= from && id <= to);
@@ -20,7 +18,7 @@ public sealed record NumberRange(string Name, int SwitchFrom, int SwitchTo, int 
                              .Select(c => c.Id).Distinct().Order().ToList();
             if (ids.Count == 0) continue;
             var (from, to) = Of(switches);
-            parts.Add($"{section.Key} {string.Join(", ", ids.Take(Listed).Select(id => id.ToString("0000")))}{(ids.Count > Listed ? $" and {ids.Count - Listed} more" : "")} (outside {from} to {to})");
+            parts.Add($"{section.Key} {Words.Listed(ids.Select(id => id.ToString("0000")))} (outside {from} to {to})");
         }
         return parts.Count == 0 ? null : string.Join(" and ", parts);
     }

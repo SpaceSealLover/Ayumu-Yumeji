@@ -99,15 +99,40 @@ public sealed class EventPage
         NoOverlap = NoOverlap, AnimationType = AnimationType, MoveSpeed = MoveSpeed, Commands = [.. Commands], Raw = new ChunkList(Raw),
     };
 
-    public bool Same(EventPage other)
+    public const int CustomRoute = 6;
+    private static readonly int[] Fields = [2, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, RouteField, 0x33, 0x34];
+
+    public bool Same(EventPage other) => ReferenceEquals(this, other) || Contents().AsSpan().SequenceEqual(other.Contents());
+
+    internal byte[] Contents()
     {
-        if (Condition != other.Condition || CharSet != other.CharSet || CharIndex != other.CharIndex || Direction != other.Direction ||
-            Pattern != other.Pattern || Translucent != other.Translucent || MoveType != other.MoveType || MoveFrequency != other.MoveFrequency ||
-            Trigger != other.Trigger || Layer != other.Layer || NoOverlap != other.NoOverlap || AnimationType != other.AnimationType ||
-            MoveSpeed != other.MoveSpeed || Commands.Length != other.Commands.Length || !Raw.Same(other.Raw)) return false;
-        for (int i = 0; i < Commands.Length; i++)
-            if (!Commands[i].Same(other.Commands[i])) return false;
-        return true;
+        using var ms = new MemoryStream();
+        void Number(int value) => Ber.Write(ms, value);
+        void Bytes(ReadOnlySpan<byte> bytes)
+        {
+            Number(bytes.Length);
+            ms.Write(bytes);
+        }
+        var c = Condition;
+        Number(c.Flags);
+        foreach (var (bit, value) in (ReadOnlySpan<(int, int)>)
+                 [(PageCondition.UsesSwitchA, c.SwitchA), (PageCondition.UsesSwitchB, c.SwitchB), (PageCondition.UsesVariable, c.Variable), (PageCondition.UsesVariable, c.Value),
+                  (PageCondition.UsesVariable, c.Operator), (PageCondition.UsesItem, c.Item), (PageCondition.UsesActor, c.Actor), (PageCondition.UsesTimer, c.Timer),
+                  (PageCondition.UsesTimer2, c.Timer2)])
+            if ((c.Flags & bit) != 0) Number(value);
+        Bytes(Encoding.UTF8.GetBytes(CharSet));
+        foreach (int value in (ReadOnlySpan<int>)
+                 [CharIndex, Direction, Pattern, Translucent ? 1 : 0, MoveType, MoveFrequency, Trigger, Layer, NoOverlap ? 1 : 0, AnimationType, MoveSpeed])
+            Number(value);
+        if (MoveType == CustomRoute)
+        {
+            var route = MoveRoute.Read(Raw.Get(RouteField), Encoding.Latin1);
+            Number((route.Repeats ? 1 : 0) | (route.Skips ? 2 : 0));
+            Bytes(MoveRoute.StepBytes(route.Steps, Encoding.Latin1));
+        }
+        Bytes(EventCommand.WriteList(Commands is [.. var lines, { Code: Cmd.EmptyLine, Indent: 0 }] ? lines : Commands));
+        ms.Write(LcfIO.StructBytes(Raw.Except(Fields)));
+        return ms.ToArray();
     }
 }
 
@@ -134,9 +159,16 @@ public sealed class MapEvent
         return copy;
     }
 
+    private static readonly int[] Fields = [1, 2, 3, 5];
+
+    internal ChunkList Rest => Raw.Except(Fields);
+
+    internal bool SameRest(MapEvent other) => Rest.Same(other.Rest);
+
     public bool Same(MapEvent other)
     {
-        if (Name != other.Name || X != other.X || Y != other.Y || Pages.Count != other.Pages.Count || !Raw.Same(other.Raw)) return false;
+        if (ReferenceEquals(this, other) || (!Changed && !other.Changed && Raw.Same(other.Raw))) return true;
+        if (Name != other.Name || (X, Y) != (other.X, other.Y) || Pages.Count != other.Pages.Count || !SameRest(other)) return false;
         for (int i = 0; i < Pages.Count; i++)
             if (!Pages[i].Same(other.Pages[i])) return false;
         return true;
@@ -202,9 +234,9 @@ public sealed class Map
             foreach (var ev in Events.Values) Reencode(ev, from, to, lost);
             if (!Transcode.Fits(ParallaxName, to)) lost?.Add(ParallaxName);
             _encoding = to;
-            _settingsChanged = true;
+            Dirty = _settingsChanged = true;
         }
-        Rewrite();
+        foreach (var ev in Events.Values) Touch(ev);
     }
 
     public static void Reencode(MapEvent ev, Encoding from, Encoding to, ICollection<string>? lost)
@@ -222,11 +254,6 @@ public sealed class Map
         }
     }
 
-    public void Rewrite()
-    {
-        foreach (var ev in Events.Values) Touch(ev);
-    }
-
     internal void SaveTo(string path, string under) => (Path, Under, Stamp) = (path, under, FileStamp.Of(path, under));
 
     public static Map FromBytes(byte[] lcf, string path, int id, Encoding encoding, bool is2003 = false)
@@ -238,7 +265,8 @@ public sealed class Map
 
     public string? Save(int keep, bool force = false)
     {
-        var written = SafeWrite.Over(Path, Under, FileBytes(), keep, force ? null : Stamp);
+        byte[] bytes = FileBytes();
+        var written = SafeWrite.Over(Path, Under, Under != null && BackAs(Under) ? File.ReadAllBytes(Under) : bytes, keep, force ? null : Stamp);
         Stamp = written.Stamp;
         MarkSaved();
         return written.Backup;
@@ -260,6 +288,11 @@ public sealed class Map
         top.Set(0x48, LcfIO.NumberBytes<ushort>(tiles));
         top.Set(0x51, [0]);
         top.SetInt(0x5B, 1);
+        return FileOf(top);
+    }
+
+    internal static byte[] FileOf(ChunkList top)
+    {
         using var ms = new MemoryStream();
         LcfIO.WriteHeader(ms, "LcfMapUnit");
         LcfIO.WriteStruct(ms, top);
@@ -408,6 +441,12 @@ public sealed class Map
         if (Events.Remove(id)) Dirty = true;
     }
 
+    internal void Put(MapEvent ev)
+    {
+        Events[ev.Id] = ev;
+        Dirty = true;
+    }
+
     public void Restore(int id, MapEvent? state)
     {
         if (state == null) Events.Remove(id);
@@ -488,6 +527,13 @@ public sealed class Map
             if (data is not { } bytes) Raw.Drop(id);
             else Raw.Set(id, bytes);
         }
+        Dirty = true;
+    }
+
+    internal void SetRaw(int[] except, ChunkList from)
+    {
+        Raw.RemoveAll(chunk => Array.IndexOf(except, chunk.Id) < 0);
+        foreach (var chunk in from.Except(except)) Raw.Set(chunk.Id, chunk.Data);
         Dirty = true;
     }
 
@@ -633,6 +679,9 @@ public sealed class Map
     private bool _is2003;
 
     public byte[] FileBytes() => ProjectFiles.ForFile(Path, ToBytes(), LcfPart.Map, _encoding, _is2003);
+
+    private bool BackAs(string under) =>
+        File.Exists(under) && LcfFile.Read(ProjectFiles.Read(under, LcfPart.Map, _encoding, _is2003), "LcfMapUnit", System.IO.Path.GetFileName(under)).Top.Except([0x5B]).Same(Raw.Except([0x5B]));
 
     private bool _counted;
 

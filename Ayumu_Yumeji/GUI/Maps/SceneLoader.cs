@@ -13,7 +13,7 @@ internal sealed class SceneLoader : IDisposable
     private readonly Background<Read> _work = new();
     private MapScene? _scene;
     private string? _problem;
-    private (MapEvent Event, EventPage Page)[]? _shown;
+    private (MapEvent Event, EventPage? Page)[]? _shown;
     private IPageState? _shownBy;
 
     public int Wanted { get; private set; }
@@ -86,12 +86,12 @@ internal sealed class SceneLoader : IDisposable
         if (scene.Parallax is { } back) MapCanvas.Parallax(dl, back, at, size, topLeft, topLeft + new Vector2(map.Width, map.Height) * 16f, 1f, Vector2.Zero);
         var chunks = MapCanvas.Visible(at, size, topLeft, MapScene.ChunkTiles * 16f, scene.ChunksX, scene.ChunksY);
         int budget = MapScene.FrameBudget;
-        if (_shown == null || !ReferenceEquals(_shownBy, pages)) (_shown, _shownBy) = (Shown(map, pages, game.Database.Is2003), pages);
+        if (_shown == null || !ReferenceEquals(_shownBy, pages)) (_shown, _shownBy) = (MapCanvas.Shown(map, pages, editor: false, game.Database.Is2003), pages);
         for (int layer = 0; layer < 2; layer++)
         {
             MapCanvas.Chunks(dl, scene, topLeft, 1f, chunks, 0, 0, above: layer == 1, ref budget);
             foreach (var (ev, page) in _shown)
-                if (page.Layer >= 2 == (layer == 1)) MapCanvas.Sprite(dl, scene, ev, page, topLeft, 1f, 0, 255, at, at + size);
+                if (page != null && page.Layer >= 2 == (layer == 1)) MapCanvas.Sprite(dl, scene, ev, page, topLeft, 1f, 0, 255, at, at + size);
         }
         Sampling.Smooth(dl);
         if (known)
@@ -102,14 +102,6 @@ internal sealed class SceneLoader : IDisposable
             dl.AddOutline(square - new Vector2(2f), square + new Vector2(18f), accent, 2f);
         }
         dl.PopClipRect();
-    }
-
-    private static (MapEvent Event, EventPage Page)[] Shown(Map map, IPageState pages, bool is2003)
-    {
-        var shown = new List<(MapEvent, EventPage)>();
-        foreach (var ev in map.Events.Values.OrderBy(e => e.Y).ThenBy(e => e.Id))
-            if (PageRules.Active(ev, pages, is2003) is { } page) shown.Add((ev, page));
-        return [.. shown];
     }
 
     public void Dispose()

@@ -94,6 +94,19 @@ public sealed class MapTree
         return tree;
     }
 
+    internal void Reencode(Encoding to, ICollection<string> lost)
+    {
+        foreach (var info in Maps.Values)
+        {
+            var moved = Transcode.TreeFields(info.Raw, _encoding, to, lost);
+            if (moved.Get(1) is { } name) moved.Set(1, Transcode.Text(name, _encoding, to, lost));
+            info.Raw.Clear();
+            info.Raw.AddRange(moved);
+            Read(info, to);
+        }
+        _encoding = to;
+    }
+
     public static MapTree Empty(string path, Encoding encoding, string title)
     {
         var tree = new MapTree { Path = path, _encoding = encoding, Dirty = true };
