@@ -76,7 +76,6 @@ internal sealed partial class MainWindow
         var row = new OptionRow();
         row.Checkbox("Help text and popups", ref _settings.HelpPopups, "Shows the (?) markers, the gray help text, and the tooltips that explain controls.");
         row.Checkbox("Rounded corners", ref _settings.RoundedCorners);
-        row.Checkbox("Show log", ref _settings.ShowLog, "When off, only the status row shows at the bottom of the window.");
 
         float label = LabelWidth("Button glyphs", "Side panes", "Map Tree", "Properties", "Explorer"), combo = MathF.Max(ComboWidth(GlyphNames), ComboWidth(PaneNames));
         FormLabel("Button glyphs", label);
@@ -197,6 +196,10 @@ internal sealed partial class MainWindow
     private void DrawLogSettings(float width)
     {
         BeginCard("##set_log", width, "Log");
+        FormLabel("Show log", SettingsLabelCol);
+        ImGui.Checkbox("At the bottom of the window", ref _settings.ShowLog);
+        HelpMarker("When off, only the status row shows there.");
+
         Span<float> columns = stackalloc float[Math.Max(LogLevel.All.Length, DebugArea.All.Length)];
         static float Tick(string[] names, int i) => i < names.Length ? OptionRow.ControlWidth(Flag(names[i], ""), null) : 0f;
         for (int i = 0; i < columns.Length; i++) columns[i] = MathF.Max(Tick(LogLevel.All, i), Tick(DebugArea.All, i));
