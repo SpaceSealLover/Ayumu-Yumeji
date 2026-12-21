@@ -21,6 +21,54 @@ internal sealed class MidiPlayer
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint milliseconds);
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint milliseconds);
 
+    private const string AudioToolbox = "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox";
+    private const uint AudioUnitParamOutputVolume = 14; // kHALOutputParam_Volume
+    private const uint AudioUnitScopeGlobal = 0;
+    private const uint SequenceFileMidiType = 1; // kMusicSequenceFile_MIDIType
+    private const uint TrackPropertyLoopInfo = 2; // kSequenceTrackProperty_LoopInfo
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CabLoopInfo
+    {
+        public double LoopDuration;
+        public int NumberOfLoops;
+    }
+
+    [DllImport(AudioToolbox)] private static extern int NewMusicPlayer(out nint player);
+    [DllImport(AudioToolbox)] private static extern int DisposeMusicPlayer(nint player);
+    [DllImport(AudioToolbox)] private static extern int NewMusicSequence(out nint sequence);
+    [DllImport(AudioToolbox)] private static extern int DisposeMusicSequence(nint sequence);
+    [DllImport(AudioToolbox)] private static extern int MusicSequenceFileLoadData(nint sequence, nint cfData, uint fileType, uint flags);
+    [DllImport(AudioToolbox)] private static extern int MusicSequenceGetTrackCount(nint sequence, out uint count);
+    [DllImport(AudioToolbox)] private static extern int MusicSequenceGetIndTrack(nint sequence, uint index, out nint track);
+    [DllImport(AudioToolbox)] private static extern int MusicTrackSetProperty(nint track, uint propertyId, ref CabLoopInfo value, uint length);
+    [DllImport(AudioToolbox)] private static extern int MusicSequenceGetAUGraph(nint sequence, out nint graph);
+    [DllImport(AudioToolbox)] private static extern int MusicSequenceGetSecondsForBeats(nint sequence, double beats, out double seconds);
+    [DllImport(AudioToolbox)] private static extern int AUGraphGetNodeCount(nint graph, out uint count);
+    [DllImport(AudioToolbox)] private static extern int AUGraphGetIndNode(nint graph, uint index, out int node);
+    [DllImport(AudioToolbox)] private static extern int AUGraphNodeInfo(nint graph, int node, out AudioComponentDescription desc, out nint unit);
+    [DllImport(AudioToolbox)] private static extern int AudioUnitSetParameter(nint unit, uint id, uint scope, uint element, float value, uint offset);
+    [DllImport(AudioToolbox)] private static extern int MusicPlayerSetSequence(nint player, nint sequence);
+    [DllImport(AudioToolbox)] private static extern int MusicPlayerPreroll(nint player);
+    [DllImport(AudioToolbox)] private static extern int MusicPlayerSetPlayRateScalar(nint player, double rate);
+    [DllImport(AudioToolbox)] private static extern int MusicPlayerStart(nint player);
+    [DllImport(AudioToolbox)] private static extern int MusicPlayerStop(nint player);
+    [DllImport(AudioToolbox)] private static extern int MusicPlayerGetTime(nint player, out double beats);
+
+    [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
+    private static extern nint CFDataCreate(nint allocator, byte[] bytes, nint length);
+
+    [DllImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")]
+    private static extern void CFRelease(nint cf);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AudioComponentDescription
+    {
+        public uint ComponentType, ComponentSubType, ComponentManufacturer, ComponentFlags, ComponentFlagsMask;
+    }
+
+    private readonly byte[]? _raw;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct Header
     {
@@ -69,13 +117,14 @@ internal sealed class MidiPlayer
 
     public static MidiPlayer? Start(string path, int volume, int tempo, int balance, int fadeIn)
     {
-        if (Read(File.ReadAllBytes(path)) is not { } read) return null;
-        return new MidiPlayer(Path.GetFileName(path), read.Messages, read.Length, volume, tempo, balance, fadeIn);
+        byte[] raw = File.ReadAllBytes(path);
+        if (Read(raw) is not { } read) return null;
+        return new MidiPlayer(Path.GetFileName(path), read.Messages, read.Length, volume, tempo, balance, fadeIn, OperatingSystem.IsMacOS() ? raw : null);
     }
 
-    private MidiPlayer(string name, Message[] messages, long length, int volume, int tempo, int balance, int fadeIn)
+    private MidiPlayer(string name, Message[] messages, long length, int volume, int tempo, int balance, int fadeIn, byte[]? raw)
     {
-        (_name, _messages, _length) = (name, messages, length);
+        (_name, _messages, _length, _raw) = (name, messages, length, raw);
         (_volume, _tempo, _balance, _fadeIn) = (Math.Clamp(volume, 0, 100), Math.Max(1, tempo), Math.Clamp(balance, 0, 100), Math.Max(0, fadeIn));
         _wanted = _volume;
         Array.Fill(_fileVolume, DefaultVolume);
@@ -93,6 +142,16 @@ internal sealed class MidiPlayer
 
     private void Run()
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            RunMac();
+            return;
+        }
+        if (!OperatingSystem.IsWindows())
+        {
+            (_failed, _ended) = (true, true);
+            return;
+        }
         lock (Output)
         {
             if (_stop.IsSet) return;
@@ -105,6 +164,92 @@ internal sealed class MidiPlayer
             try { Play(); }
             finally { Close(); }
         }
+    }
+
+    private void RunMac()
+    {
+        if (_raw == null || _stop.IsSet) return;
+        nint player = 0, sequence = 0, cfData = 0;
+        try
+        {
+            if (NewMusicSequence(out sequence) != 0)
+            {
+                (_failed, _ended) = (true, true);
+                return;
+            }
+            cfData = CFDataCreate(0, _raw, _raw.Length);
+            if (cfData == 0 || MusicSequenceFileLoadData(sequence, cfData, SequenceFileMidiType, 0) != 0)
+            {
+                (_failed, _ended) = (true, true);
+                return;
+            }
+            if (NewMusicPlayer(out player) != 0 || MusicPlayerSetSequence(player, sequence) != 0)
+            {
+                (_failed, _ended) = (true, true);
+                return;
+            }
+            nint outputUnit = FindOutputUnit(sequence);
+            MusicPlayerSetPlayRateScalar(player, _tempo / 100.0);
+            MusicPlayerPreroll(player);
+            float lastGain = -1f;
+            var clock = Stopwatch.StartNew();
+            if (MusicPlayerStart(player) != 0)
+            {
+                (_failed, _ended) = (true, true);
+                return;
+            }
+            Volatile.Write(ref _since, Stopwatch.GetTimestamp());
+            double totalSeconds = _length / 1e6 * 100.0 / _tempo;
+            while (!_stop.IsSet)
+            {
+                double elapsed = clock.Elapsed.TotalSeconds;
+                double fade = _fadeIn > 0 ? Math.Min(1.0, elapsed / _fadeIn) : 1.0;
+                float gain = (float)(Math.Clamp(_wanted, 0, 100) / 100.0 * fade);
+                if (outputUnit != 0 && Math.Abs(gain - lastGain) > 0.005f)
+                {
+                    AudioUnitSetParameter(outputUnit, AudioUnitParamOutputVolume, AudioUnitScopeGlobal, 0, gain, 0);
+                    lastGain = gain;
+                }
+                if (elapsed >= totalSeconds)
+                {
+                    if (!Loop)
+                    {
+                        _ended = true;
+                        return;
+                    }
+                    MusicPlayerStop(player);
+                    MusicPlayerPreroll(player);
+                    clock.Restart();
+                    Volatile.Write(ref _since, Stopwatch.GetTimestamp());
+                    MusicPlayerStart(player);
+                }
+                _stop.Wait(25);
+            }
+        }
+        finally
+        {
+            if (player != 0)
+            {
+                MusicPlayerStop(player);
+                DisposeMusicPlayer(player);
+            }
+            if (sequence != 0) DisposeMusicSequence(sequence);
+            if (cfData != 0) CFRelease(cfData);
+        }
+    }
+
+    private static nint FindOutputUnit(nint sequence)
+    {
+        if (MusicSequenceGetAUGraph(sequence, out nint graph) != 0 || graph == 0) return 0;
+        if (AUGraphGetNodeCount(graph, out uint count) != 0) return 0;
+        const uint OutputType = 0x61756F75; // 'auou' (kAudioUnitType_Output)
+        for (uint i = 0; i < count; i++)
+        {
+            if (AUGraphGetIndNode(graph, i, out int node) != 0) continue;
+            if (AUGraphNodeInfo(graph, node, out var desc, out nint unit) != 0) continue;
+            if (desc.ComponentType == OutputType && unit != 0) return unit;
+        }
+        return 0;
     }
 
     private void Close()

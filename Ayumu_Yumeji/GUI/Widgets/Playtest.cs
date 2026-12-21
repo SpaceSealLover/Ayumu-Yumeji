@@ -17,8 +17,39 @@ internal sealed class Playtest
 
     public static string? Player(Workspace work, Game game)
     {
-        string own = Path.Combine(game.Folder, "Player.exe"), chosen = work.Settings.EasyRpgPlayer.Trim();
-        return File.Exists(own) ? own : chosen.Length > 0 && File.Exists(chosen) ? chosen : null;
+        if (OperatingSystem.IsWindows())
+        {
+            string ownWin = Path.Combine(game.Folder, "Player.exe"), chosenWin = work.Settings.EasyRpgPlayer.Trim();
+            return File.Exists(ownWin) ? ownWin : chosenWin.Length > 0 && File.Exists(chosenWin) ? chosenWin : null;
+        }
+        string[] ownNames = ["easyrpg-player", "EasyRPG Player.app", "Player.app", "Player.exe"];
+        foreach (string name in ownNames)
+            if (ResolvePlayer(Path.Combine(game.Folder, name)) is { } found) return found;
+        string chosen = work.Settings.EasyRpgPlayer.Trim();
+        if (chosen.Length > 0 && ResolvePlayer(chosen) is { } picked) return picked;
+        if (OperatingSystem.IsMacOS())
+        {
+            string[] common = ["/Applications/EasyRPG Player.app", "/opt/homebrew/bin/easyrpg-player", "/usr/local/bin/easyrpg-player"];
+            foreach (string path in common)
+                if (ResolvePlayer(path) is { } found) return found;
+        }
+        return null;
+    }
+
+    private static string? ResolvePlayer(string path)
+    {
+        if (File.Exists(path)) return path;
+        if (OperatingSystem.IsMacOS() && path.EndsWith(".app", StringComparison.OrdinalIgnoreCase) && Directory.Exists(path))
+        {
+            string macOsDir = Path.Combine(path, "Contents", "MacOS");
+            if (Directory.Exists(macOsDir))
+            {
+                string preferred = Path.Combine(macOsDir, "EasyRPG Player");
+                if (File.Exists(preferred)) return preferred;
+                return Directory.EnumerateFiles(macOsDir).FirstOrDefault();
+            }
+        }
+        return null;
     }
 
     private static (string Folder, string Chosen, bool Has, long At) _player = ("", "", false, 0);

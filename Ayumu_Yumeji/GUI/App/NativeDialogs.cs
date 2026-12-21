@@ -1,16 +1,19 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+#if !WINDOWS
+using Hexa.NET.SDL3;
+#endif
 
 namespace Ayumu_Yumeji.GUI;
 
-[SupportedOSPlatform("windows")]
 internal static class NativeDialogs
 {
     public static Queue<string> Scripted { get; } = new();
 
     private static bool TakeScripted(out string path) => Scripted.TryDequeue(out path!);
 
+#if WINDOWS
     // IFileDialog needs an STA thread. Program.Main runs on one.
     public static bool PickFolder(string? initial, out string path) =>
         TakeScripted(out path) || Pick(FosPickFolders | FosForceFileSystem | FosPathMustExist, initial, null, out path);
@@ -230,4 +233,214 @@ internal static class NativeDialogs
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
+#else
+    private const long NsModalResponseOk = 1;
+
+    public static bool PickFolder(string? initial, out string path) =>
+        TakeScripted(out path) || (OperatingSystem.IsMacOS() && MacOpenPanel(folder: true, initial, null, out path));
+
+    public static bool PickFile(string? initial, string name, string spec, out string path) =>
+        TakeScripted(out path) || (OperatingSystem.IsMacOS() && MacOpenPanel(folder: false, initial, Extensions(spec), out path));
+
+    public static bool SaveAnyFile(string? folder, string name, out string path) =>
+        TakeScripted(out path) || (OperatingSystem.IsMacOS() && MacSavePanel(folder, name, [], out path));
+
+    public static bool SavePngFile(string? folder, string name, out string path) =>
+        TakeScripted(out path) || (OperatingSystem.IsMacOS() && MacSavePanel(folder, name, ["png"], out path));
+
+    public static bool SaveTextFile(string? folder, string name, out string path) =>
+        TakeScripted(out path) || (OperatingSystem.IsMacOS() && MacSavePanel(folder, name, ["txt"], out path));
+
+    public static bool SaveTypedFile(string? folder, string name, (string Name, string Spec)[] types, out string path, out int type)
+    {
+        type = 0;
+        if (TakeScripted(out path)) return true;
+        if (!OperatingSystem.IsMacOS() || types.Length == 0) return false;
+        string[] exts = [.. types.SelectMany(t => Extensions(t.Spec)).Distinct(StringComparer.OrdinalIgnoreCase)];
+        if (!MacSavePanel(folder, name, exts, out path)) return false;
+        string chosen = Path.GetExtension(path).TrimStart('.');
+        if (chosen.Length > 0)
+            for (int i = 0; i < types.Length; i++)
+                if (Extensions(types[i].Spec).Contains(chosen, StringComparer.OrdinalIgnoreCase))
+                {
+                    type = i;
+                    break;
+                }
+        return true;
+    }
+
+    public static void ShowError(string text, string caption) =>
+        SDL.ShowSimpleMessageBox((uint)SDLMessageBoxFlags.Error, caption, text, default);
+
+    private static string[] Extensions(string spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec) || spec == "*" || spec == "*.*") return [];
+        var list = new List<string>();
+        foreach (string part in spec.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string ext = part.TrimStart('*').TrimStart('.');
+            if (ext.Length > 0 && ext != "*") list.Add(ext);
+        }
+        return [.. list];
+    }
+
+    private static bool MacOpenPanel(bool folder, string? initial, string[]? extensions, out string path)
+    {
+        path = string.Empty;
+        nint pool = objc_autoreleasePoolPush();
+        try
+        {
+            nint panel = MsgSendNint(Cls("NSOpenPanel"), Sel("openPanel"));
+            if (panel == 0) return false;
+            MsgSendVoidBool(panel, Sel("setCanChooseDirectories:"), folder);
+            MsgSendVoidBool(panel, Sel("setCanChooseFiles:"), !folder);
+            MsgSendVoidBool(panel, Sel("setAllowsMultipleSelection:"), false);
+            MsgSendVoidBool(panel, Sel("setCanCreateDirectories:"), folder);
+            MsgSendVoidBool(panel, Sel("setResolvesAliases:"), true);
+
+            if (!folder && extensions is { Length: > 0 })
+                SetAllowedFileTypes(panel, extensions);
+
+            SetDirectory(panel, initial, isSave: false);
+
+            long result = MsgSendLong(panel, Sel("runModal"));
+            if (result != NsModalResponseOk) return false;
+            nint url = MsgSendNint(panel, Sel("URL"));
+            path = UrlPath(url);
+            return path.Length > 0;
+        }
+        finally
+        {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    private static bool MacSavePanel(string? folder, string name, string[] extensions, out string path)
+    {
+        path = string.Empty;
+        nint pool = objc_autoreleasePoolPush();
+        try
+        {
+            nint panel = MsgSendNint(Cls("NSSavePanel"), Sel("savePanel"));
+            if (panel == 0) return false;
+            MsgSendVoidBool(panel, Sel("setCanCreateDirectories:"), true);
+            if (!string.IsNullOrEmpty(name))
+                MsgSendVoidNint(panel, Sel("setNameFieldStringValue:"), NsString(name));
+
+            if (extensions.Length > 0)
+            {
+                SetAllowedFileTypes(panel, extensions);
+                MsgSendVoidBool(panel, Sel("setAllowsOtherFileTypes:"), true);
+            }
+
+            SetDirectory(panel, folder, isSave: true);
+
+            long result = MsgSendLong(panel, Sel("runModal"));
+            if (result != NsModalResponseOk) return false;
+            nint url = MsgSendNint(panel, Sel("URL"));
+            path = UrlPath(url);
+            return path.Length > 0;
+        }
+        finally
+        {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    private static void SetDirectory(nint panel, string? initial, bool isSave)
+    {
+        if (string.IsNullOrWhiteSpace(initial)) return;
+        string? folder = Directory.Exists(initial) ? initial : Path.GetDirectoryName(initial);
+        if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+        {
+            nint url = MsgSendNintNintBool(Cls("NSURL"), Sel("fileURLWithPath:isDirectory:"), NsString(folder), true);
+            if (url != 0) MsgSendVoidNint(panel, Sel("setDirectoryURL:"), url);
+        }
+        if (!isSave && File.Exists(initial))
+            MsgSendVoidNint(panel, Sel("setNameFieldStringValue:"), NsString(Path.GetFileName(initial)));
+    }
+
+    private static void SetAllowedFileTypes(nint panel, string[] extensions)
+    {
+        nint array = MsgSendNint(Cls("NSMutableArray"), Sel("array"));
+        if (array == 0) return;
+        nint utTypeClass = Cls("UTType");
+        bool useUtType = utTypeClass != 0 && MsgSendBoolNint(utTypeClass, Sel("respondsToSelector:"), Sel("typeWithFilenameExtension:"));
+        foreach (string ext in extensions)
+        {
+            if (useUtType)
+            {
+                nint type = MsgSendNintNint(utTypeClass, Sel("typeWithFilenameExtension:"), NsString(ext));
+                if (type != 0) MsgSendVoidNint(array, Sel("addObject:"), type);
+            }
+            else
+            {
+                MsgSendVoidNint(array, Sel("addObject:"), NsString(ext));
+            }
+        }
+        if (MsgSendLong(array, Sel("count")) == 0) return;
+        nint selector = useUtType ? Sel("setAllowedContentTypes:") : Sel("setAllowedFileTypes:");
+        if (MsgSendBoolNint(panel, Sel("respondsToSelector:"), selector))
+            MsgSendVoidNint(panel, selector, array);
+    }
+
+    private static string UrlPath(nint url)
+    {
+        if (url == 0) return string.Empty;
+        nint nsPath = MsgSendNint(url, Sel("path"));
+        if (nsPath == 0) return string.Empty;
+        nint utf8 = MsgSendNint(nsPath, Sel("UTF8String"));
+        return utf8 != 0 ? Marshal.PtrToStringUTF8(utf8) ?? string.Empty : string.Empty;
+    }
+
+    private static nint NsString(string text)
+    {
+        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(text + "\0");
+        unsafe
+        {
+            fixed (byte* ptr = utf8)
+                return MsgSendNintPtr(Cls("NSString"), Sel("stringWithUTF8String:"), (nint)ptr);
+        }
+    }
+
+    private static nint Cls(string name) => objc_getClass(name);
+    private static nint Sel(string name) => sel_registerName(name);
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern nint objc_autoreleasePoolPush();
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern void objc_autoreleasePoolPop(nint pool);
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern nint objc_getClass(string name);
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern nint sel_registerName(string name);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNint(nint receiver, nint selector);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNintPtr(nint receiver, nint selector, nint arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNintNint(nint receiver, nint selector, nint arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNintNintBool(nint receiver, nint selector, nint arg1, [MarshalAs(UnmanagedType.I1)] bool arg2);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern long MsgSendLong(nint receiver, nint selector);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    [return: MarshalAs(UnmanagedType.I1)]
+    private static extern bool MsgSendBoolNint(nint receiver, nint selector, nint arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern void MsgSendVoidNint(nint receiver, nint selector, nint arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern void MsgSendVoidBool(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1);
+#endif
 }

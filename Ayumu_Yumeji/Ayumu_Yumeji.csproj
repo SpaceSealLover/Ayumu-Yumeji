@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows10.0.18362.0</TargetFramework>
+    <TargetFramework Condition="$([MSBuild]::IsOSPlatform('Windows'))">net11.0-windows10.0.18362.0</TargetFramework>
+    <TargetFramework Condition="!$([MSBuild]::IsOSPlatform('Windows'))">net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <PublishSingleFile>true</PublishSingleFile>
@@ -9,7 +10,7 @@
     <Configurations>Debug;Release</Configurations>
     <AssemblyTitle>Ayumu Yumeji</AssemblyTitle>
     <Product>Ayumu Yumeji</Product>
-    <ApplicationIcon>..\icon.ico</ApplicationIcon>
+    <ApplicationIcon Condition="$([MSBuild]::IsOSPlatform('Windows'))">..\icon.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RuntimeIdentifiers>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifiers>
     <PublishReadyToRun>true</PublishReadyToRun>
@@ -44,7 +45,7 @@
     <PackageReference Include="Hexa.NET.Utilities" Version="2.2.12" />
   </ItemGroup>
 
-  <PropertyGroup Condition="'$(PublishTrimmed)' == 'true'">
+  <PropertyGroup Condition="'$(PublishTrimmed)' == 'true' And $([MSBuild]::IsOSPlatform('Windows'))">
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
   </PropertyGroup>
 

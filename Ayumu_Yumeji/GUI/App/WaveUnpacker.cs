@@ -25,6 +25,7 @@ internal static class WaveUnpacker
 
     public static unsafe byte[]? Unpack(string path)
     {
+        if (!OperatingSystem.IsWindows()) return null;
         byte[] file;
         try { file = File.ReadAllBytes(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }

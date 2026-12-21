@@ -5,7 +5,6 @@ using Hexa.NET.SDL3;
 
 namespace Ayumu_Yumeji.GUI;
 
-[SupportedOSPlatform("windows")]
 internal sealed unsafe partial class DisplayVBlank : IDisposable
 {
     private const uint MonitorDefaultToNearest = 2;
@@ -68,6 +67,18 @@ internal sealed unsafe partial class DisplayVBlank : IDisposable
     public bool Follow(SDLWindowPtr window)
     {
         _window = window;
+        if (!OperatingSystem.IsWindows())
+        {
+            uint display = SDL.GetDisplayForWindow(window);
+            SDLRect bounds = default;
+            if (display != 0 && SDL.GetDisplayBounds(display, &bounds))
+                (Top, Height) = (bounds.Y, bounds.H);
+            SDLDisplayMode* mode = display != 0 ? SDL.GetCurrentDisplayMode(display) : null;
+            double rate = mode != null ? mode->RefreshRate : 0;
+            RefreshHz = rate is >= 1 and <= 100_000 ? rate : 60;
+            _device = display != 0 ? SDL.GetDisplayNameS(display) ?? "" : "";
+            return false;
+        }
         long now = Stopwatch.GetTimestamp();
         nint hwnd = (nint)SDL.GetPointerProperty(SDL.GetWindowProperties(window),
                                                  SDL.SDL_PROP_WINDOW_WIN32_HWND_POINTER, null);
@@ -119,7 +130,7 @@ internal sealed unsafe partial class DisplayVBlank : IDisposable
     }
 
     public static double CompositorHz() =>
-        CompositorTiming(out var timing) ? Stopwatch.Frequency / (double)timing.RefreshPeriod : 0;
+        OperatingSystem.IsWindows() && CompositorTiming(out var timing) ? Stopwatch.Frequency / (double)timing.RefreshPeriod : 0;
 
     private static bool CompositorTiming(out DwmTimingInfo timing)
     {
@@ -133,6 +144,7 @@ internal sealed unsafe partial class DisplayVBlank : IDisposable
     {
         _handOverAt = 0;
         ShowAt = 0;
+        if (!OperatingSystem.IsWindows()) return false;
         if (_waiter is { Failed: false } waiter)
         {
             for (int divider = waiter.Divider, waited = 0; ; divider = waiter.Divider)
@@ -231,12 +243,13 @@ internal sealed unsafe partial class DisplayVBlank : IDisposable
             {
                 var wait = new WaitForVerticalBlankEvent { Adapter = adapter, Source = source };
                 var grid = new BlankGrid(period * Stopwatch.Frequency);
-                var stats = CompositionStats.Open(luidLow, luidHigh, source);
+                var stats = OperatingSystem.IsWindows() ? CompositionStats.Open(luidLow, luidHigh, source) : null;
                 Span<Frame> frames = stackalloc Frame[MaxFrames];
                 long lastTick = long.MinValue, planned = -1, changedAt = 0;
                 double freq = Stopwatch.Frequency;
                 while (!_stopped)
                 {
+                    if (!OperatingSystem.IsWindows()) break;
                     if (D3DKMTWaitForVerticalBlankEvent(&wait) != 0)
                     {
                         Failed = true;
@@ -279,7 +292,7 @@ internal sealed unsafe partial class DisplayVBlank : IDisposable
                     }
                 }
                 var close = new CloseAdapter { Adapter = adapter };
-                D3DKMTCloseAdapter(&close);
+                if (OperatingSystem.IsWindows()) D3DKMTCloseAdapter(&close);
                 Release();
             }
             finally

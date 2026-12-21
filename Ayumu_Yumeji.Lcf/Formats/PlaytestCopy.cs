@@ -79,17 +79,22 @@ public static class PlaytestCopy
 
     private static void Remove(FileSystemInfo entry)
     {
-        if (!entry.Exists) return;
-        if (entry is FileInfo file) file.IsReadOnly = false;
-        if (entry is DirectoryInfo dir) dir.Delete(!entry.Attributes.HasFlag(FileAttributes.ReparsePoint));
+        if (!entry.Exists && entry.LinkTarget == null) return;
+        if (entry is FileInfo file && entry.Exists) file.IsReadOnly = false;
+        if (entry is DirectoryInfo dir) dir.Delete(dir.LinkTarget == null && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint));
         else entry.Delete();
     }
 
     private static void Junction(string path, string target)
     {
         var have = new DirectoryInfo(path);
-        if (have.Exists && have.LinkTarget is { } current && string.Equals(Path.TrimEndingDirectorySeparator(current), Path.TrimEndingDirectorySeparator(target), StringComparison.OrdinalIgnoreCase)) return;
+        if ((have.Exists || have.LinkTarget != null) && have.LinkTarget is { } current && string.Equals(Path.TrimEndingDirectorySeparator(current), Path.TrimEndingDirectorySeparator(target), StringComparison.OrdinalIgnoreCase)) return;
         Remove(have);
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(path, target);
+            return;
+        }
         Directory.CreateDirectory(path);
         byte[] substitute = Encoding.Unicode.GetBytes(@"\??\" + target), print = Encoding.Unicode.GetBytes(target);
         int data = 8 + substitute.Length + 2 + print.Length + 2;

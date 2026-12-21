@@ -144,12 +144,13 @@ internal sealed partial class MainWindow
         InputHint("##easyrpg_player", "Not chosen", ref _settings.EasyRpgPlayer, 1024);
         ImGui.SameLine();
         ImGui.PushID("easyrpg_player");
-        if (Glyphs.Button("Browse...", Glyph.Browse) && NativeDialogs.PickFile(Path.GetDirectoryName(_settings.EasyRpgPlayer.Trim()), "EasyRPG Player", "*.exe", out string player))
+        if (Glyphs.Button("Browse...", Glyph.Browse) && NativeDialogs.PickFile(Path.GetDirectoryName(_settings.EasyRpgPlayer.Trim()), "EasyRPG Player", OperatingSystem.IsWindows() ? "*.exe" : "*", out string player))
             _settings.EasyRpgPlayer = player;
         ImGui.PopID();
         HelpMarker("Plays the games that don't have EasyRPG Player's Player.exe in their own folder. A game's own Player.exe is still used first.");
         string chosen = _settings.EasyRpgPlayer.Trim();
-        if (chosen.Length > 0 && !File.Exists(chosen)) ColoredText(Yellow, "There is no such file.");
+        if (chosen.Length > 0 && !File.Exists(chosen) && !(OperatingSystem.IsMacOS() && Directory.Exists(chosen) && chosen.EndsWith(".app", StringComparison.OrdinalIgnoreCase)))
+            ColoredText(Yellow, "There is no such file.");
 
         ImGui.Spacing();
         ImGui.BeginDisabled(_work.Game == null);

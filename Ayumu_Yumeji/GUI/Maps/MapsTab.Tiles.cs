@@ -108,6 +108,21 @@ internal sealed partial class MapsTab
             return rows;
         }
         Array.Fill(rows, (0, -1));
+        if (!OperatingSystem.IsWindows())
+        {
+            double rx = width / 2.0, ry = height / 2.0;
+            for (int y = 0; y < height; y++)
+            {
+                double dy = (y + 0.5 - ry) / ry;
+                double under = 1.0 - dy * dy;
+                if (under < 0) continue;
+                double half = rx * Math.Sqrt(under);
+                int first = Math.Clamp((int)Math.Floor(rx - half + 0.5), 0, width - 1);
+                int last = Math.Clamp((int)Math.Ceiling(rx + half - 0.5) - 1, first - 1, width - 1);
+                if (first <= last) rows[y] = (first, last);
+            }
+            return rows;
+        }
         nint dc = CreateCompatibleDC(0);
         if (dc == 0) return rows;
         var header = new BitmapInfoHeader { Size = (uint)sizeof(BitmapInfoHeader), Width = width, Height = -height, Planes = 1, BitCount = 32 };

@@ -11,7 +11,7 @@ internal sealed unsafe class DrawDataRenderer : IDisposable
     private const int Sets = 3;
 
     private const string VertexShader = """
-        #version 130
+        #version 330 core
         uniform mat4 ProjMtx;
         in vec2 Position;
         in vec2 UV;
@@ -27,7 +27,7 @@ internal sealed unsafe class DrawDataRenderer : IDisposable
         """;
 
     private const string FragmentShader = """
-        #version 130
+        #version 330 core
         uniform sampler2D Texture;
         in vec2 Frag_UV;
         in vec4 Frag_Color;
@@ -39,7 +39,7 @@ internal sealed unsafe class DrawDataRenderer : IDisposable
         """;
 
     private const string LayerVertexShader = """
-        #version 130
+        #version 330 core
         void main()
         {
             vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
@@ -48,7 +48,7 @@ internal sealed unsafe class DrawDataRenderer : IDisposable
         """;
 
     private const string LayerFragmentShader = """
-        #version 130
+        #version 330 core
         uniform sampler2D Layer;
         uniform vec2 Size;
         uniform int Mode;

@@ -60,7 +60,10 @@ internal static unsafe class ImGuiApp
     private static float DisplayScale(SDLWindowPtr window)
     {
         float scale = SDL.GetWindowDisplayScale(window);
-        return scale > 0f ? scale : 1f;
+        if (scale <= 0f) return 1f;
+        // On macOS Retina, SDL reports logical points and already scales the framebuffer by pixel density.
+        float density = SDL.GetWindowPixelDensity(window);
+        return density > 0f ? scale / density : scale;
     }
 
 
@@ -76,9 +79,18 @@ internal static unsafe class ImGuiApp
 
 
     private static readonly string[] FallbackFonts = ["segoeui.ttf", "seguisym.ttf", "malgun.ttf", "msyh.ttc"];
+    private static readonly string[] MacFontDirs = ["/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts"];
+    private static readonly string[] MacFallbackFonts = ["Arial Unicode.ttf", "Apple Symbols.ttf", "AppleSDGothicNeo.ttc", "Hiragino Sans GB.ttc", "CJKSymbolsFallback.ttc"];
 
     private static (SDLWindowPtr Window, SDLGLContext Context) OpenWindow(float scale, nint source, int width, int height)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            SDL.GLSetAttribute(SDLGLAttr.ContextMajorVersion, 3);
+            SDL.GLSetAttribute(SDLGLAttr.ContextMinorVersion, 3);
+            SDL.GLSetAttribute(SDLGLAttr.ContextProfileMask, (int)SDL.SDL_GL_CONTEXT_PROFILE_CORE);
+            SDL.GLSetAttribute(SDLGLAttr.ContextFlags, (int)SDL.SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+        }
         uint props = SDL.CreateProperties();
         SDL.SetStringProperty(props, SDL.SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Ayumu Yumeji");
         SDL.SetNumberProperty(props, SDL.SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width > 0 ? width : (int)(1320 * scale));
@@ -126,17 +138,20 @@ internal static unsafe class ImGuiApp
         if (fontPath != null)
         {
             var main = ImGui.ImFontConfig();
-            string latin = Path.Combine(Path.GetDirectoryName(fontPath)!, FallbackFonts[0]);
-            if (File.Exists(latin) && !string.Equals(latin, fontPath, StringComparison.OrdinalIgnoreCase))
+            if (OperatingSystem.IsWindows())
             {
-                const uint backslash = 0x5C, degree = 0xB0;
-                // Japanese fonts draw the backslash as a yen sign and the degree sign at full width, so Segoe UI supplies both.
-                // ImGui keeps this pointer, so it is never freed.
-                uint* left = (uint*)NativeMemory.Alloc(5, sizeof(uint));
-                left[0] = left[1] = backslash;
-                left[2] = left[3] = degree;
-                left[4] = 0;
-                main.GlyphExcludeRanges = left;
+                string latin = Path.Combine(Path.GetDirectoryName(fontPath)!, FallbackFonts[0]);
+                if (File.Exists(latin) && !string.Equals(latin, fontPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    const uint backslash = 0x5C, degree = 0xB0;
+                    // Japanese fonts draw the backslash as a yen sign and the degree sign at full width, so Segoe UI supplies both.
+                    // ImGui keeps this pointer, so it is never freed.
+                    uint* left = (uint*)NativeMemory.Alloc(5, sizeof(uint));
+                    left[0] = left[1] = backslash;
+                    left[2] = left[3] = degree;
+                    left[4] = 0;
+                    main.GlyphExcludeRanges = left;
+                }
             }
             font = io.Fonts.AddFontFromFileTTF(fontPath, FontSize, main);
             ImGui.Destroy(main);
@@ -153,11 +168,22 @@ internal static unsafe class ImGuiApp
         var merged = ImGui.ImFontConfig();
         merged.MergeMode = true;
         string fontsDir = Path.GetDirectoryName(fontPath)!;
-        foreach (string name in FallbackFonts)
+        if (OperatingSystem.IsWindows())
         {
-            string path = Path.Combine(fontsDir, name);
-            if (File.Exists(path) && !string.Equals(path, fontPath, StringComparison.OrdinalIgnoreCase))
-                io.Fonts.AddFontFromFileTTF(path, FontSize, merged);
+            foreach (string name in FallbackFonts)
+            {
+                string path = Path.Combine(fontsDir, name);
+                if (File.Exists(path) && !string.Equals(path, fontPath, StringComparison.OrdinalIgnoreCase))
+                    io.Fonts.AddFontFromFileTTF(path, FontSize, merged);
+            }
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            foreach (string name in MacFallbackFonts)
+            {
+                if (FindMacFont(name) is { } path && !string.Equals(path, fontPath, StringComparison.OrdinalIgnoreCase))
+                    io.Fonts.AddFontFromFileTTF(path, FontSize, merged);
+            }
         }
         ImGui.Destroy(merged);
         var icons = ImGui.ImFontConfig();
@@ -174,13 +200,29 @@ internal static unsafe class ImGuiApp
         font.AddRemapChar(0xFE0E, 0x200B);
         font.AddRemapChar(0xFE0F, 0x200B);
         (font.EllipsisChar, font.EllipsisAutoBake) = (0x85, true);
-        SetupFixedFont(io, fontsDir);
+        SetupFixedFont(io, fontsDir, fontPath);
     }
 
     internal static ImFontPtr FixedFont { get; private set; }
 
-    private static void SetupFixedFont(ImGuiIOPtr io, string fontsDir)
+    private static void SetupFixedFont(ImGuiIOPtr io, string fontsDir, string? cjkFont)
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            string? mono = FindMacFont("Menlo.ttc") ?? FindMacFont("SFNSMono.ttf") ?? FindMacFont("Courier.ttc");
+            if (mono == null) return;
+            ImFontPtr macFont = io.Fonts.AddFontFromFileTTF(mono, FontSize);
+            if (macFont.IsNull) return;
+            if (cjkFont != null && !string.Equals(cjkFont, mono, StringComparison.OrdinalIgnoreCase))
+            {
+                var merged = ImGui.ImFontConfig();
+                merged.MergeMode = true;
+                io.Fonts.AddFontFromFileTTF(cjkFont, FontSize, merged);
+                ImGui.Destroy(merged);
+            }
+            FixedFont = macFont;
+            return;
+        }
         string gothic = Path.Combine(fontsDir, "msgothic.ttc"), latin = Path.Combine(fontsDir, "consola.ttf");
         if (!File.Exists(gothic)) return;
         bool backslash = File.Exists(latin);
@@ -210,11 +252,32 @@ internal static unsafe class ImGuiApp
 
     private static string? FindFont()
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            foreach (var name in new[] { "ヒラギノ角ゴシック W3.ttc", "ヒラギノ角ゴシック W4.ttc", "Hiragino Sans GB.ttc", "Arial Unicode.ttf", "AppleSDGothicNeo.ttc", "HelveticaNeue.ttc", "Helvetica.ttc" })
+                if (FindMacFont(name) is { } path) return path;
+            return null;
+        }
+        if (!OperatingSystem.IsWindows()) return null;
         string fontsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts");
         foreach (var name in new[] { "YuGothM.ttc", "YuGothR.ttc", "meiryo.ttc", "msgothic.ttc", "msmincho.ttc", "segoeui.ttf" })
         {
             string p = Path.Combine(fontsDir, name);
             if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    // macOS stores Japanese filenames in NFD form on APFS/HFS+, so match both NFC and NFD.
+    private static string? FindMacFont(string name)
+    {
+        string nfd = name.Normalize(System.Text.NormalizationForm.FormD);
+        foreach (string dir in MacFontDirs)
+        {
+            string direct = Path.Combine(dir, name);
+            if (File.Exists(direct)) return direct;
+            string decomposed = Path.Combine(dir, nfd);
+            if (File.Exists(decomposed)) return decomposed;
         }
         return null;
     }
@@ -274,7 +337,7 @@ internal static unsafe class ImGuiApp
         {
             float primaryScale = SDL.GetDisplayContentScale(SDL.GetPrimaryDisplay());
             if (primaryScale <= 0f) primaryScale = 1f;
-            float winScale = MathF.Min(primaryScale, 1.5f);
+            float winScale = OperatingSystem.IsMacOS() ? 1f : MathF.Min(primaryScale, 1.5f);
 
             guiContext = ImGui.CreateContext();
             ImGui.SetCurrentContext(guiContext);
@@ -324,7 +387,7 @@ internal static unsafe class ImGuiApp
             if (renderer == null)
             {
                 ImGuiImplOpenGL3.SetCurrentContext(guiContext);
-                if (!ImGuiImplOpenGL3.Init((byte*)null))
+                if (!ImGuiImplOpenGL3.Init(OperatingSystem.IsMacOS() ? "#version 330 core" : null))
                 {
                     log.LogError("Could not initialize the ImGui OpenGL3 backend.");
                     return 1;

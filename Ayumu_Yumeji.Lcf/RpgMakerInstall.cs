@@ -66,6 +66,11 @@ public static partial class RpgMakerInstall
             using var steam = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
             if (steam?.GetValue("SteamPath") is string path) roots.Add(path);
         }
+        else if (OperatingSystem.IsMacOS())
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (home.Length > 0) roots.Add(Path.Combine(home, "Library", "Application Support", "Steam"));
+        }
         foreach (string root in roots.ToList())
         {
             string list = Path.Combine(root, "steamapps", "libraryfolders.vdf");

@@ -7,7 +7,7 @@ namespace Ayumu_Yumeji.GUI;
 internal static unsafe class CardTiles
 {
     private const string VertexShader = """
-        #version 330
+        #version 330 core
         uniform vec2 Size;
         uniform int Side;
         layout(location = 0) in ivec3 Cell;
@@ -22,7 +22,7 @@ internal static unsafe class CardTiles
         """;
 
     private const string FragmentShader = """
-        #version 330
+        #version 330 core
         uniform sampler2D Atlas;
         uniform int Side;
         uniform int Detail;

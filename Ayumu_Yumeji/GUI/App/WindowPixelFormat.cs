@@ -88,6 +88,7 @@ internal sealed unsafe class WindowPixelFormat : IDisposable
 
     public static WindowPixelFormat Find()
     {
+        if (!OperatingSystem.IsWindows()) return new WindowPixelFormat(default, 0);
         var probe = SDL.CreateWindow("", 1, 1, (ulong)(SDLWindowFlags.Opengl | SDLWindowFlags.Hidden));
         if (probe.Handle == null) return new WindowPixelFormat(default, 0);
         var context = SDL.GLCreateContext(probe);
@@ -98,15 +99,19 @@ internal sealed unsafe class WindowPixelFormat : IDisposable
 
     // The first OpenGL context loads the driver, about 70 ms of the 100 ms SDL spends on its first window. Starting it here
     // overlaps that with reading settings and fonts. Nothing waits on it, and if it fails the window opens as usual.
-    public static void LoadDriver() =>
+    public static void LoadDriver()
+    {
+        if (!OperatingSystem.IsWindows()) return;
         new Thread(() =>
         {
             try { LoadDriverHere(); }
             catch { }
         }) { IsBackground = true, Name = "OpenGL driver load" }.Start();
+    }
 
     public static bool? MarkedSrgb(SDLWindowPtr window)
     {
+        if (!OperatingSystem.IsWindows()) return null;
         nint dc = Handle(window, SDL.SDL_PROP_WINDOW_WIN32_HDC_POINTER);
         var attributes = Attributes();
         if (dc == 0 || attributes == null || !Extensions(dc).Contains("WGL_EXT_colorspace")) return null;

@@ -1,3 +1,4 @@
+#if WINDOWS
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -415,3 +416,288 @@ internal sealed class SoundPlayer : IDisposable
 
     public void Dispose() => Stop();
 }
+#else
+using System.Runtime.InteropServices;
+
+namespace Ayumu_Yumeji.GUI;
+
+internal sealed class SoundPlayer : IDisposable
+{
+    private MidiPlayer? _midi;
+    private nint _avPlayer;
+    private (int Volume, int Tempo, int Balance) _how;
+    private bool _loop;
+    private double _fadeIn, _fadeFrom = double.NaN;
+    private int _given = -1;
+
+    public string Path { get; private set; } = "";
+
+    public bool Playing => Path.Length > 0;
+
+    public (int Volume, int Tempo, int Balance) Playback => _how;
+
+    public (TimeSpan At, TimeSpan Length) Time { get; private set; }
+
+    internal static int LetGo;
+
+    public static int Master { get; set; } = 100;
+
+    private int Heard => _how.Volume * Math.Clamp(Master, 0, 100) / 100;
+
+    private static readonly bool AvAudioLoaded = OperatingSystem.IsMacOS() &&
+        NativeLibrary.TryLoad("/System/Library/Frameworks/AVFAudio.framework/AVFAudio", out _);
+
+    public string? Play(string path, int volume = 100, int tempo = 100, int balance = 50, int fadeIn = 0, bool loop = false)
+    {
+        Stop();
+        _how = (Math.Clamp(volume, 0, 100), Math.Clamp(tempo, Lcf.PlayerLimits.LeastTempo, Lcf.PlayerLimits.MostTempo), Math.Clamp(balance, 0, 100));
+        (_fadeIn, _fadeFrom, _loop, _given) = (Math.Max(0, fadeIn), double.NaN, loop, Heard);
+
+        Span<byte> head = stackalloc byte[4];
+        try
+        {
+            using var file = File.OpenRead(path);
+            if (file.Read(head) < 4) return "The file is empty.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+
+        if (head[0] == 'M' && head[1] == 'T' && head[2] == 'h' && head[3] == 'd')
+        {
+            var midi = MidiPlayer.Start(path, Heard, _how.Tempo, _how.Balance, fadeIn);
+            if (midi == null) return "Could not read the MIDI file.";
+            midi.Loop = loop;
+            _midi = midi;
+            Path = path;
+            return null;
+        }
+
+        if (!OperatingSystem.IsMacOS() || !AvAudioLoaded)
+            return "Audio preview is not supported on this platform.";
+
+        byte[]? retimed = null;
+        if (_how.Tempo != 100 && path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+        {
+            try { retimed = WaveUnpacker.Retimed(File.ReadAllBytes(path), _how.Tempo); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        nint pool = objc_autoreleasePoolPush();
+        try
+        {
+            nint allocated = MsgSendNint(Cls("AVAudioPlayer"), Sel("alloc"));
+            if (allocated == 0) return "Could not create AVAudioPlayer.";
+            nint error = 0;
+            nint player;
+            if (retimed != null)
+            {
+                nint data = NsData(retimed);
+                player = MsgSendNintNintOut(allocated, Sel("initWithData:error:"), data, out error);
+            }
+            else
+            {
+                nint url = MsgSendNintNint(Cls("NSURL"), Sel("fileURLWithPath:"), NsString(path));
+                player = MsgSendNintNintOut(allocated, Sel("initWithContentsOfURL:error:"), url, out error);
+            }
+            if (player == 0)
+            {
+                string message = NsErrorMessage(error) ?? "macOS could not play this audio format.";
+                return message;
+            }
+            if (retimed == null && _how.Tempo != 100)
+            {
+                MsgSendVoidBool(player, Sel("setEnableRate:"), true);
+                MsgSendVoidFloat(player, Sel("setRate:"), (float)Math.Clamp(_how.Tempo / 100.0, 0.5, 2.0));
+            }
+            MsgSendVoidFloat(player, Sel("setPan:"), (float)((_how.Balance - 50) / 50.0));
+            MsgSendVoidFloat(player, Sel("setVolume:"), _fadeIn > 0 ? 0f : Heard / 100f);
+            MsgSendVoidNint(player, Sel("setNumberOfLoops:"), _loop ? -1 : 0);
+            MsgSendBool(player, Sel("prepareToPlay"));
+            if (!MsgSendBool(player, Sel("play")))
+            {
+                MsgSendVoid(player, Sel("release"));
+                return "macOS could not start playback.";
+            }
+            _avPlayer = player;
+            Path = path;
+            return null;
+        }
+        finally
+        {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    public string? Update(double now)
+    {
+        if (_midi != null)
+        {
+            if (_midi.Failed)
+            {
+                Stop();
+                return "macOS could not play this MIDI file.";
+            }
+            if (_midi.Ended)
+            {
+                Stop();
+                return null;
+            }
+            Give();
+            Time = (_midi.Position, _midi.Length);
+            return null;
+        }
+        if (_avPlayer == 0) return null;
+
+        nint pool = objc_autoreleasePoolPush();
+        try
+        {
+            if (!MsgSendBool(_avPlayer, Sel("isPlaying")))
+            {
+                Stop();
+                return null;
+            }
+            Give();
+            if (_fadeIn > 0)
+            {
+                if (double.IsNaN(_fadeFrom)) _fadeFrom = now;
+                double part = Math.Min(1.0, (now - _fadeFrom) / _fadeIn);
+                MsgSendVoidFloat(_avPlayer, Sel("setVolume:"), (float)(Heard / 100.0 * part));
+                if (part >= 1.0) _fadeIn = 0;
+            }
+            double at = MsgSendDouble(_avPlayer, Sel("currentTime"));
+            double length = MsgSendDouble(_avPlayer, Sel("duration"));
+            Time = (TimeSpan.FromSeconds(Math.Max(0, at)), TimeSpan.FromSeconds(Math.Max(0, length)));
+            return null;
+        }
+        finally
+        {
+            objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    public void SetVolume(int volume) => _how.Volume = Math.Clamp(volume, 0, 100);
+
+    public void SetLoop(bool loop)
+    {
+        _loop = loop;
+        if (_midi != null) _midi.Loop = loop;
+        if (_avPlayer != 0) MsgSendVoidNint(_avPlayer, Sel("setNumberOfLoops:"), loop ? -1 : 0);
+    }
+
+    private void Give()
+    {
+        int heard = Heard;
+        if (heard == _given) return;
+        _given = heard;
+        if (_midi != null) _midi.Volume = heard;
+        if (_avPlayer != 0 && _fadeIn <= 0)
+            MsgSendVoidFloat(_avPlayer, Sel("setVolume:"), heard / 100f);
+    }
+
+    public void Stop()
+    {
+        if (_midi != null)
+        {
+            _midi.Stop();
+            _midi = null;
+        }
+        if (_avPlayer != 0)
+        {
+            nint player = _avPlayer;
+            _avPlayer = 0;
+            nint pool = objc_autoreleasePoolPush();
+            try
+            {
+                MsgSendVoid(player, Sel("stop"));
+                MsgSendVoid(player, Sel("release"));
+            }
+            finally
+            {
+                objc_autoreleasePoolPop(pool);
+            }
+        }
+        (Path, _fadeIn, _fadeFrom, Time) = ("", 0, double.NaN, default);
+    }
+
+    public void Dispose() => Stop();
+
+    private static nint NsString(string text)
+    {
+        byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(text + "\0");
+        unsafe
+        {
+            fixed (byte* ptr = utf8)
+                return MsgSendNintPtr(Cls("NSString"), Sel("stringWithUTF8String:"), (nint)ptr);
+        }
+    }
+
+    private static nint NsData(byte[] bytes)
+    {
+        unsafe
+        {
+            fixed (byte* ptr = bytes)
+                return MsgSendNintPtrNint(Cls("NSData"), Sel("dataWithBytes:length:"), (nint)ptr, bytes.Length);
+        }
+    }
+
+    private static string? NsErrorMessage(nint error)
+    {
+        if (error == 0) return null;
+        nint desc = MsgSendNint(error, Sel("localizedDescription"));
+        if (desc == 0) return null;
+        nint utf8 = MsgSendNint(desc, Sel("UTF8String"));
+        return utf8 != 0 ? Marshal.PtrToStringUTF8(utf8) : null;
+    }
+
+    private static nint Cls(string name) => objc_getClass(name);
+    private static nint Sel(string name) => sel_registerName(name);
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern nint objc_autoreleasePoolPush();
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern void objc_autoreleasePoolPop(nint pool);
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern nint objc_getClass(string name);
+
+    [DllImport("/usr/lib/libobjc.dylib")]
+    private static extern nint sel_registerName(string name);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern void MsgSendVoid(nint receiver, nint selector);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern void MsgSendVoidBool(nint receiver, nint selector, [MarshalAs(UnmanagedType.I1)] bool arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern void MsgSendVoidFloat(nint receiver, nint selector, float arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern void MsgSendVoidNint(nint receiver, nint selector, nint arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    [return: MarshalAs(UnmanagedType.I1)]
+    private static extern bool MsgSendBool(nint receiver, nint selector);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern double MsgSendDouble(nint receiver, nint selector);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNint(nint receiver, nint selector);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNintPtr(nint receiver, nint selector, nint arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNintPtrNint(nint receiver, nint selector, nint arg1, nint arg2);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNintNint(nint receiver, nint selector, nint arg1);
+
+    [DllImport("/usr/lib/libobjc.dylib", EntryPoint = "objc_msgSend")]
+    private static extern nint MsgSendNintNintOut(nint receiver, nint selector, nint arg1, out nint error);
+}
+#endif
