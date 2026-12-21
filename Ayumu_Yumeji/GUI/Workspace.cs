@@ -476,13 +476,38 @@ internal sealed class Workspace(AppSettings settings, ILogger log)
 
     private void Launch(string? player, string own, string root, string project, IEnumerable<string> arguments, Func<string, string> started)
     {
-        var start = new System.Diagnostics.ProcessStartInfo(player ?? own) { WorkingDirectory = root, UseShellExecute = false };
-        bool beside = player == null || string.Equals(Path.GetDirectoryName(player), Path.TrimEndingDirectorySeparator(project), StringComparison.OrdinalIgnoreCase);
-        foreach (string argument in beside ? arguments : ["--project-path", project, .. arguments]) start.ArgumentList.Add(argument);
+        var start = new System.Diagnostics.ProcessStartInfo(player ?? own)
+        {
+            WorkingDirectory = root,
+            UseShellExecute = false,
+            RedirectStandardError = true
+        };
+        bool beside = player == null || string.Equals(Path.GetDirectoryName(player), Path.TrimEndingDirectorySeparator(project), StringComparison.Ordinal);
+        foreach (string argument in beside ? arguments : ["--project-path", project, .. arguments])
+            start.ArgumentList.Add(argument);
+
         try
         {
-            System.Diagnostics.Process.Start(start)?.Dispose();
-            Log.Log(started($"{Path.GetFileName(start.FileName)} {string.Join(' ', start.ArgumentList)}"));
+            var proc = System.Diagnostics.Process.Start(start);
+            if (proc is null)
+            {
+                Log.LogError($"Could not start {start.FileName}: process handle was null.");
+                return;
+            }
+
+            string cmd = $"{Path.GetFileName(start.FileName)} {string.Join(' ', start.ArgumentList)}";
+            Log.Log(started(cmd));
+
+            _ = Task.Run(async () =>
+            {
+                using (proc)
+                {
+                    string stderr = await proc.StandardError.ReadToEndAsync();
+                    await proc.WaitForExitAsync();
+                    if (proc.ExitCode != 0)
+                        Log.LogError($"{Path.GetFileName(start.FileName)} exited with code {proc.ExitCode}.{(string.IsNullOrWhiteSpace(stderr) ? "" : $" {stderr.Trim()}")}");
+                }
+            });
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {
